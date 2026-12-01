@@ -88,6 +88,9 @@ describe("gatedRecommendation", () => {
     // The Madhana Gopal case (REQ-2026-001, band 2–4): 1.3 years over used to
     // cost 13 (10/yr); now, like the under side, it costs 22/yr.
     expect(experienceScore(5.3, 2, 4)).toBe(71);
+    // "7+ years" (stored min 7, max 0): open-ended — 28 years is in band, 5 is short.
+    expect(experienceScore(28, 7, 0)).toBe(100);
+    expect(experienceScore(5, 7, 0)).toBe(56);
     expect(experienceScore(4.2, 2, 4)).toBe(96); // a slight overshoot still fits
     // Experience and pay move together: two years over costs what two under do.
     expect(experienceScore(6, 2, 4)).toBe(experienceScore(0, 2, 4));

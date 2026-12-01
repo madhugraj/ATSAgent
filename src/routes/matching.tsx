@@ -1002,7 +1002,7 @@ function Matching() {
                   </div>
 
                   {(result || stored) && (
-                    <div className="grid gap-3 border-t border-border bg-surface-2 p-5 sm:grid-cols-3 lg:grid-cols-6">
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-6 gap-y-4 border-t border-border bg-surface-2 p-5">
                       <ScoreBar
                         label="Skills"
                         score={result?.skills_score ?? stored!.skills_score}

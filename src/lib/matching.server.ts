@@ -162,6 +162,10 @@ export function harvestProfileLinks(resumeText: string | null | undefined) {
  * a hiring risk as one years below — they cost more than the band budgeted.
  */
 export function experienceScore(years: number, min: number, max: number) {
+  // "7+ years" is stored as min 7 with no maximum (null, or 0 below the
+  // minimum): open-ended, so any number of years at or above it is in band.
+  // A 0–0 band is a real band (a fresher role) and stays as it is.
+  if (!Number.isFinite(max) || max < min) max = Infinity;
   if (years >= min && years <= max) return 100;
   if (years < min) return clamp(100 - (min - years) * 22);
   return clamp(100 - (years - max) * 22);

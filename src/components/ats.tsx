@@ -138,9 +138,9 @@ export function ScoreBar({
   }[tone];
   return (
     <div className="min-w-0 space-y-1.5">
-      <div className="flex min-w-0 items-baseline justify-between gap-2">
+      <div className="flex min-w-0 items-baseline gap-2">
         <span className="truncate text-xs font-medium">{label}</span>
-        <span className="num shrink-0 text-sm font-semibold">{score}</span>
+        <span className="num ml-auto shrink-0 text-sm font-semibold">{score}</span>
       </div>
       {weight !== undefined || weighted !== undefined ? (
         <div className="num truncate text-[0.6875rem] text-muted-foreground">
@@ -148,7 +148,7 @@ export function ScoreBar({
           {weighted !== undefined ? `${weight !== undefined ? " · " : ""}+${weighted} pts` : null}
         </div>
       ) : null}
-      <div className="h-2 overflow-hidden rounded-full bg-muted">
+      <div className="h-2 overflow-hidden rounded-full bg-foreground/10">
         <div
           className={cn("h-full rounded-full transition-all", barClass)}
           style={{ width: `${score}%` }}
