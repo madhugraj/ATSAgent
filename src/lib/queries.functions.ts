@@ -7,7 +7,7 @@
  * snake_case column names, ISO date strings.
  */
 import { sharedFrom } from "./pool-share";
-import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
@@ -162,6 +162,9 @@ export const listLatestJdStatuses = createServerFn({ method: "POST" })
     }));
   });
 
+/** Characters of CV text the pool list carries (keyword pre-rank and "has a CV" checks). */
+const RESUME_PREVIEW_CHARS = 1500;
+
 export const listCandidates = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .handler(async ({ context }) => {
@@ -177,8 +180,15 @@ export const listCandidates = createServerFn({ method: "POST" })
     const fullOwners = shares.filter((s) => !isRedacted(s.scope)).map((s) => s.ownerOrg);
     const redactedOwners = shares.filter((s) => isRedacted(s.scope)).map((s) => s.ownerOrg);
 
+    // The pool list carries a CV preview, not the whole text: a large pool's full CVs
+    // (megabytes) made every page that lists candidates stall the server. Screens that
+    // need the full CV load the one candidate (getCandidate).
+    const listColumns = {
+      ...getTableColumns(candidates),
+      resumeText: sql<string | null>`left(${candidates.resumeText}, ${RESUME_PREVIEW_CHARS})`,
+    };
     const ownRows = await db
-      .select()
+      .select(listColumns)
       .from(candidates)
       // Absorbed rows are tombstones after a merge (plan row 1).
       .where(and(eq(candidates.orgId, context.orgId), isNull(candidates.mergedIntoId)))
@@ -186,7 +196,7 @@ export const listCandidates = createServerFn({ method: "POST" })
 
     const fullShared = fullOwners.length
       ? await db
-          .select()
+          .select(listColumns)
           .from(candidates)
           // CVs a portal limited to their role never leave the organisation (0045).
           .where(and(sharedFrom(fullOwners), isNull(candidates.mergedIntoId)))

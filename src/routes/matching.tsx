@@ -28,6 +28,7 @@ import {
   type MatchWire,
 } from "@/lib/matching.functions";
 import { addApplicationsToRequisition } from "@/lib/requisitions.functions";
+import { getCandidate } from "@/lib/queries.functions";
 import { moveStage } from "@/lib/lifecycle.functions";
 import { importCandidates } from "@/lib/integrations.functions";
 import { balanceWeights } from "@/lib/cv-extract";
@@ -56,6 +57,14 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
+
+/** The pool list carries only a CV preview; scoring reads the candidate's full CV. */
+async function fullResumeText(candidateId: string): Promise<string | null> {
+  const c = (await getCandidate({ data: { id: candidateId } })) as {
+    resume_text?: string | null;
+  } | null;
+  return c?.resume_text ?? null;
+}
 
 export const Route = createFileRoute("/matching")({
   beforeLoad: requireRouteCapability,
@@ -345,6 +354,7 @@ function Matching() {
     }
     setRunning(applicationId);
     try {
+      const resumeText = await fullResumeText(row.candidate.id);
       const result = await runMatch({
         data: {
           jd: {
@@ -371,7 +381,7 @@ function Matching() {
             skills: row.candidate.skills,
             experienceYears: Number(row.candidate.experience_years),
             education: row.candidate.education,
-            resumeText: row.candidate.resume_text,
+            resumeText,
             linkedinUrl: row.candidate.linkedin_url,
             githubUrl: row.candidate.github_url,
             websiteUrl: row.candidate.website_url,
@@ -489,6 +499,9 @@ function Matching() {
 
     setBulk({ done: 0, total: targets.length });
     try {
+      const fullTexts = new Map<string, string | null>();
+      for (const r of targets)
+        fullTexts.set(r.candidate!.id, await fullResumeText(r.candidate!.id));
       const rows = await runPipeline({
         data: {
           jd: {
@@ -521,7 +534,7 @@ function Matching() {
               skills: r.candidate!.skills,
               experienceYears: Number(r.candidate!.experience_years),
               education: r.candidate!.education,
-              resumeText: r.candidate!.resume_text,
+              resumeText: fullTexts.get(r.candidate!.id) ?? r.candidate!.resume_text,
               linkedinUrl: r.candidate!.linkedin_url,
               githubUrl: r.candidate!.github_url,
               websiteUrl: r.candidate!.website_url,
