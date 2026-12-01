@@ -220,6 +220,8 @@ const SECTIONS: ManualSection[] = [
       "Your own dimensions are scored in the same pass, with cited CV evidence, and roll up into the score like the built-in ones.",
       "Some checks hold a candidate for a person to decide instead of advancing them automatically: a missing must-have, a career pointing at a different role family from the JD (for example an AI career against a backend JD — the skills still count in the score), or an expected salary more than 20% above the approved band. A missing salary never holds anyone, and experience above or below the band lowers the score either way.",
       "A recruiter can override the AI recommendation with a reason; the original score and the override are both retained.",
+      "Shortlists (/shortlists) lists every role ranked against the talent pool. Open a role to see candidates in score order with each requirement's verdict and the CV passages behind it; Shortlist or Reject each one. CSV downloads the shortlist with a verdict and evidence column per requirement (filter by score first, default 40 and above).",
+      "View CV (on each shortlist row, the Candidates list and a candidate's page) opens the original CV in place — PDFs as they are, Word files as formatted text — with Download in the same window.",
     ],
   },
   {
@@ -703,3 +705,61 @@ export const MANUAL_TEXT = MANUAL_SECTIONS.map(
       s.flows?.length ? `\n${s.flows.map((f) => `Flow — ${flowText(f)}`).join("\n")}` : ""
     }`,
 ).join("\n\n");
+
+function sectionText(s: ManualSection): string {
+  return `${s.title}\n${s.summary}\n${s.steps.map((t) => `- ${t}`).join("\n")}${
+    s.flows?.length ? `\n${s.flows.map((f) => `Flow — ${flowText(f)}`).join("\n")}` : ""
+  }`;
+}
+
+const STOP = new Set(
+  "a an and are as at be by can do does for from how i in is it me my of on or the this to was what when where which who why will with you your".split(
+    " ",
+  ),
+);
+const terms = (t: string) =>
+  t
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2 && !STOP.has(w))
+    .map((w) => w.replace(/(ies|es|s)$/, ""));
+
+/**
+ * The manual chapters relevant to a question, for the copilot prompt. Sending the
+ * whole manual (~96k characters) on every model step made each reply slow; the
+ * copilot gets every chapter title plus the best-matching chapters in full.
+ */
+export function manualFor(question: string, maxSections = 4, maxChars = 28_000): string {
+  const q = new Set(terms(question));
+  // Rare words decide: "role" or "candidate" appear in most chapters, "invite" in few.
+  const docs = MANUAL_SECTIONS.map((s) => ({
+    s,
+    title: new Set(terms(s.title)),
+    body: new Set(terms(sectionText(s))),
+  }));
+  const idf = (w: string) =>
+    Math.log((docs.length + 1) / (1 + docs.filter((d) => d.body.has(w)).length));
+  const scored = docs
+    .map(({ s, title, body }) => {
+      let score = 0;
+      for (const w of q) {
+        if (body.has(w)) score += idf(w);
+        if (title.has(w)) score += 2 * idf(w) + 0.5;
+      }
+      return { s, score };
+    })
+    .filter((x) => x.score > 0.3)
+    .sort((a, b) => b.score - a.score);
+  const picked: string[] = [];
+  let used = 0;
+  for (const { s } of scored.slice(0, maxSections)) {
+    const t = sectionText(s);
+    if (picked.length && used + t.length > maxChars) break;
+    picked.push(t);
+    used += t.length;
+  }
+  const index = MANUAL_SECTIONS.map((s) => `- ${s.title}: ${s.summary}`).join("\n");
+  return `Chapters (titles and summaries):\n${index}${
+    picked.length ? `\n\nRelevant chapters in full:\n\n${picked.join("\n\n")}` : ""
+  }`;
+}

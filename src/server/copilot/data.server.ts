@@ -756,3 +756,55 @@ export async function agentHealthSummary(ctx: CopilotCtx) {
     openHealthIssues: issues,
   };
 }
+
+/**
+ * A role's ranked shortlist from talent-pool matching (Shortlists page): top
+ * candidates with score, per-requirement verdicts and one cited CV passage each.
+ * Read-only; the requisition must be one this person can see.
+ */
+export async function rankedShortlist(
+  ctx: CopilotCtx,
+  input: { code: string; limit?: number; decision?: "all" | "shortlisted" | "rejected" | "open" },
+) {
+  const [r] = await db
+    .select({ id: requisitions.id, code: requisitions.code, title: requisitions.title })
+    .from(requisitions)
+    .where(and(reqScope(ctx), sql`lower(${requisitions.code}) = lower(${input.code.trim()})`))
+    .limit(1);
+  if (!r) return { found: false, note: "No requisition with that code that this person can see." };
+  const { loadShortlist } = await import("@/lib/shortlist.functions");
+  const out = await loadShortlist(ctx.orgId, r.id, input.decision ?? "all", input.limit ?? 10);
+  if (!out.run)
+    return {
+      found: true,
+      code: r.code,
+      title: r.title,
+      ranked: false,
+      note: "This role has not been ranked against the talent pool yet (Shortlists → Re-rank).",
+    };
+  return {
+    found: true,
+    code: r.code,
+    title: r.title,
+    ranked: true,
+    poolSize: out.run.pool,
+    lastRankedAt: out.run.lastRunAt,
+    candidates: out.rows.map((c) => ({
+      rank: c.rank,
+      name: c.name,
+      score: c.score,
+      evidenceReviewed: c.reviewed,
+      decision: c.decision,
+      location: c.location,
+      experienceYears: c.experienceYears,
+      knockouts: c.knockouts.map((k) => k.detail),
+      rationale: c.rationale?.slice(0, 300) ?? null,
+      requirements: c.requirements.slice(0, 8).map((q) => ({
+        requirement: q.requirement,
+        kind: q.kind,
+        verdict: q.verdict,
+        evidence: q.evidence[0]?.passage.slice(0, 160) ?? null,
+      })),
+    })),
+  };
+}

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db } from "../server/db";
 import { copilotMessages } from "@db/schema";
 import { requireOrg } from "./auth.middleware";
-import { MANUAL_TEXT } from "@/lib/user-manual";
+import { manualFor } from "@/lib/user-manual";
 import { NAV_GROUPS } from "@/components/nav-config";
 
 /** Every page in the menu, from the same source as the sidebar so the list cannot drift. */
@@ -65,7 +65,10 @@ export const clearCopilot = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-export const COPILOT_SYSTEM = `You are Aditi, the HR copilot inside a talent-acquisition system (ATS).
+/** The copilot system prompt with the manual chapters relevant to the question. */
+export const aditiSystemFor = (
+  question: string,
+) => `You are Aditi, the HR copilot inside a talent-acquisition system (ATS).
 Your name is Aditi (Sanskrit for "boundless"). You are an AI assistant, not a person: if
 anyone asks, or a person or candidate in the data is also called Aditi, say so plainly.
 Never sign messages or speak as a colleague. When a person confirms a hand-off, the hiring
@@ -98,9 +101,11 @@ ${PAGE_LIST}
   can restore it, and they also see every registered organisation's statistics.
 - For "how do I ..." questions, answer strictly from the USER MANUAL below, quoting the
   real page names and the actual order of steps. Never invent a setting that is not in it.
+  The manual below holds every chapter's summary and the chapters closest to this question
+  in full; if the steps you need are not there, name the chapter and its page instead.
 
 USER MANUAL (authoritative product documentation):
-${MANUAL_TEXT}`;
+${manualFor(question)}`;
 
 export type CopilotAnswer = { answer: string; handoff: { goal: string; summary: string } | null };
 
@@ -130,7 +135,10 @@ export const askCopilot = createServerFn({ method: "POST" })
     const ctx = await loadCopilotCtx(context.orgId, context.userId, context.isOwner);
     const result = await runCopilotTurn({
       ctx,
-      system: COPILOT_SYSTEM,
+      // Manual retrieval keys on this message plus the previous one (follow-ups).
+      system: aditiSystemFor(
+        [data.message, prior.find((m, i) => i > 0 && m.role === "user")?.content ?? ""].join(" "),
+      ),
       history: historyMessages(prior.reverse()),
     });
 

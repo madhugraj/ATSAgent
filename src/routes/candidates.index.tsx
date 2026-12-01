@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { CvPreviewButton } from "@/components/CvPreview";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
@@ -1311,17 +1312,7 @@ function Candidates() {
                             </Link>
                           )}
                           {c.resume_file_path ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={async () => {
-                                const out = await getResumeUrl({ data: { candidateId: c.id } });
-                                if (out.ok) downloadResume(out);
-                                else toast.error(out.error);
-                              }}
-                            >
-                              <Download className="size-4" /> Open CV
-                            </Button>
+                            <CvPreviewButton candidateId={c.id} candidateName={c.full_name} />
                           ) : null}
                         </div>
                       </div>
