@@ -494,6 +494,43 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "skills.ai_fields_lost",
+    element: "skills",
+    severity: "serious",
+    description:
+      "AI answers are losing fields in the last 24 hours: a field the model returned was blanked by validation because it came in an unexpected shape, or a field the input clearly has (a CV's education) came back empty. Records are saved incomplete — a scoring dimension can silently read as missing. Flagged at 5 or more issues on one field that also affect at least 5% of that feature's requests.",
+    evaluate: async (orgId) => {
+      const r = await rows<{
+        feature: string;
+        field: string;
+        kind: string;
+        n: number;
+        calls: number;
+      }>(sql`
+        select i.feature, i.field, i.kind, count(*)::int n,
+          (select count(*)::int from ai_usage_events u
+            where u.org_id = ${orgId} and u.feature = i.feature and u.status = 'ok'
+              and u.created_at >= now() - interval '24 hours') calls
+        from ai_field_issues i
+        where i.org_id = ${orgId} and i.created_at >= now() - interval '24 hours'
+        group by i.feature, i.field, i.kind
+        having count(*) >= 5`);
+      return r
+        .filter((x) => x.n / Math.max(x.calls, x.n) >= 0.05)
+        .map((x) => ({
+          agentType: "ai_gateway",
+          title: `${x.feature}: "${x.field}" ${x.kind === "dropped" ? "blanked by validation" : "left empty though present"} in ${x.n} of ${Math.max(x.calls, x.n)} answers (24 h)`,
+          detail: {
+            feature: x.feature,
+            field: x.field,
+            kind: x.kind,
+            issues: x.n,
+            requests: x.calls,
+          },
+        }));
+    },
+  },
+  {
     id: "skills.ai_fallback",
     element: "skills",
     severity: "warning",

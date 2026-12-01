@@ -182,6 +182,15 @@ export const submitApplicationImpl = createServerOnlyFn(async function submitApp
       (parsed.ok && parsed.data.suspected_prompt_injection) || looksLikeInjection(data.resumeText);
 
     const p = parsed.ok ? parsed.data : null;
+    if (p) {
+      const { checkCvParse } = await import("../server/ai-field-issues");
+      await checkCvParse({
+        orgId: r.orgId,
+        feature: "resume_parse",
+        resumeText: data.resumeText,
+        education: p.education as string | null,
+      });
+    }
     const email = (data.email ?? p?.email ?? "").trim().toLowerCase();
     if (!email)
       throw new Error("We could not read an email address — please type yours in the form.");

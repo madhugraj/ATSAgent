@@ -1892,6 +1892,25 @@ export const aiProviderCredentials = pgTable(
 export type AiUsageStatus = "ok" | "error";
 
 /** One row per provider request — the R&D ledger behind the platform console. */
+/**
+ * Field guard (migration 0102): an AI answer field that validation blanked
+ * ('dropped') or the model left empty although the input has it ('missing').
+ * Field name and value shape only — never content.
+ */
+export const aiFieldIssues = pgTable(
+  "ai_field_issues",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
+    feature: text("feature").notNull(),
+    field: text("field").notNull(),
+    kind: text("kind").$type<"dropped" | "missing">().notNull(),
+    shape: text("shape"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_field_issues_org_time_idx").on(t.orgId, t.createdAt)],
+);
+
 export const aiUsageEvents = pgTable(
   "ai_usage_events",
   {

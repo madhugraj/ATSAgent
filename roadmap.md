@@ -65,6 +65,10 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
       weights; reruns re-review only candidates whose profile changed; new evidence
       re-queues the organisation's requisitions. Merged, non-consented and portal-terms
       people stay out of the pool. The pool-match agent's own limits are unchanged
+- [x] AI field guard (migration 0102): fields an AI answer returned but validation
+      blanked, and CV education left empty while the CV names a degree, are recorded
+      (`ai_field_issues`, shape only) and raise `skills.ai_fields_lost`. `fix-drift`
+      workflow lists fixes production has that main lacks.
 - [x] AI fallback provider (migration 0101): Integrations → AI model holds a second
       provider/model; the gateway retries a provider-side failure once on it with the
       organisation's own key. Ledger marks `served_by_fallback`; Agent health

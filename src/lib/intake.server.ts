@@ -119,7 +119,15 @@ export async function parseCv(
     feature: "resume_parse",
     schema: ParsedCvSchema,
   });
-  return parsed.ok ? parsed.data : null;
+  if (!parsed.ok) return null;
+  const { checkCvParse } = await import("../server/ai-field-issues");
+  await checkCvParse({
+    orgId,
+    feature: "resume_parse",
+    resumeText,
+    education: parsed.data.education,
+  });
+  return parsed.data;
 }
 
 export type IngestResult = {

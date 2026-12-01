@@ -1,0 +1,21 @@
+# Fixes that production (dev/combined) has but main does not. Runs daily and on
+# every PR to main; red until each listed fix is promoted to main. Not a required
+# check — it reports, it does not block unrelated PRs.
+name: fix-drift
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixes-missing-from-main:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git fetch origin main dev/combined
+      - run: node scripts/fixes-missing-from-main.mjs --base origin/main --head origin/dev/combined --max-age-days 7

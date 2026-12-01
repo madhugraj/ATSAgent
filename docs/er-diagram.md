@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-139 tables across 9 domains.
+140 tables across 9 domains.
 
 ## Identity & access
 
@@ -1231,6 +1231,7 @@ erDiagram
 | `agent_workflow_versions` | `workflow_id` | `agent_workflows` | cascade |
 | `agent_workflows` | `approved_by` | `users` | no action |
 | `agent_workflows` | `created_by` | `users` | no action |
+| `ai_field_issues` | `org_id` | `organizations` | cascade |
 | `ai_interviews` | `application_id` | `applications` | cascade |
 | `ai_interviews` | `org_id` | `organizations` | cascade |
 | `ai_provider_credentials` | `org_id` | `organizations` | cascade |
@@ -1555,6 +1556,7 @@ erDiagram
 | `agent_workflow_grants` | — | 6 | — |
 | `agent_workflow_versions` | — | 11 | (workflowId+version) |
 | `agent_workflows` | — | 14 | — |
+| `ai_field_issues` | — | 7 | — |
 | `ai_interviews` | Screening & interviews | 8 | — |
 | `ai_provider_credentials` | Communications & AI settings | 4 | (orgId+provider) |
 | `ai_redteam_checks` | — | 8 | — |

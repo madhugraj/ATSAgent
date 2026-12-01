@@ -500,3 +500,11 @@ mandatory document type has been validated.
   that force a config (model test, evals) never fail over.
 - Every fallback request is its own `ai_usage_events` row with `served_by_fallback`;
   setting or clearing the fallback is audited (`ai.settings.save`).
+
+## AI field guard (migration 0102)
+
+- After every schema-validated AI answer the gateway compares the model's raw JSON with
+  the validated result; a returned field that validation blanked is recorded in
+  `ai_field_issues` with its name and value shape only — never the content.
+- A CV parse that leaves education empty while the CV names a degree is recorded as
+  `missing`. Agent health `skills.ai_fields_lost` turns repeated losses into a serious issue.

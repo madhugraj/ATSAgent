@@ -16,6 +16,7 @@ const {
   agentRuntimeHeartbeat,
   agentSteps,
   agentTasks,
+  aiFieldIssues,
   aiUsageEvents,
   auditLog,
   organizations,
@@ -498,6 +499,36 @@ describe("rules", () => {
       expect(issue).toMatchObject({ agentType: "copilot", severity: "serious" });
       expect(issue!.detail).toMatchObject({ requests: 6, errors: 4 });
     } finally {
+      await db.delete(aiUsageEvents).where(eq(aiUsageEvents.orgId, orgId));
+    }
+  });
+
+  test("AI answers losing a field raise a serious issue", async () => {
+    await db.insert(aiFieldIssues).values(
+      Array.from({ length: 6 }, () => ({
+        orgId,
+        feature: "resume_parse",
+        field: "education",
+        kind: "dropped" as const,
+        shape: "array of object",
+      })),
+    );
+    await db.insert(aiUsageEvents).values(
+      Array.from({ length: 10 }, () => ({
+        orgId,
+        feature: "resume_parse",
+        provider: "x",
+        model: "x",
+        status: "ok" as never,
+      })),
+    );
+    try {
+      await evaluate();
+      const issue = (await open()).find((i) => i.rule === "skills.ai_fields_lost");
+      expect(issue).toMatchObject({ agentType: "ai_gateway", severity: "serious" });
+      expect(issue!.detail).toMatchObject({ field: "education", issues: 6, requests: 10 });
+    } finally {
+      await db.delete(aiFieldIssues).where(eq(aiFieldIssues.orgId, orgId));
       await db.delete(aiUsageEvents).where(eq(aiUsageEvents.orgId, orgId));
     }
   });

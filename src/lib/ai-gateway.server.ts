@@ -573,7 +573,10 @@ async function aiJsonValidated<T>(opts: {
   if (!first.ok) return first;
 
   const check = opts.schema.safeParse(first.data);
-  if (check.success) return { ...first, data: check.data };
+  if (check.success) {
+    await guardFields(opts, first.data, check.data);
+    return { ...first, data: check.data };
+  }
 
   const issues = check.error.issues
     .slice(0, 5)
@@ -591,7 +594,24 @@ async function aiJsonValidated<T>(opts: {
   if (!recheck.success) {
     return { ok: false, status: 502, message: "AI response failed schema validation." };
   }
+  await guardFields(opts, retry.data, recheck.data);
   return { ...retry, data: recheck.data };
+}
+
+/**
+ * Field guard: record every field the model returned that validation blanked
+ * (src/lib/ai-field-guard.ts), so a lenient schema can never hide data silently.
+ */
+async function guardFields(
+  opts: { orgId?: string | null | undefined; feature: string },
+  raw: unknown,
+  parsed: unknown,
+) {
+  const { droppedFields } = await import("./ai-field-guard");
+  const fields = droppedFields(raw, parsed);
+  if (!fields.length) return;
+  const { recordFieldIssues } = await import("../server/ai-field-issues");
+  await recordFieldIssues({ orgId: opts.orgId, feature: opts.feature, kind: "dropped", fields });
 }
 
 async function aiJsonOnce<T>(
