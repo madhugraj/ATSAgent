@@ -559,9 +559,16 @@ export const requisitions = pgTable(
     paysByLocation: boolean("pays_by_location").notNull().default(false),
     /** The date the role must be filled by — its urgency (joining after it is checked). */
     neededBy: date("needed_by"),
+    /**
+     * The organisation's own job reference (e.g. a client quoting code), read
+     * from an imported JD (migration 0097). Indexed, deliberately not unique:
+     * codes are legitimately reused after a role closes.
+     */
+    externalJobCode: text("external_job_code"),
   },
   (t) => [
     uniqueIndex("requisitions_org_code_key").on(t.orgId, t.code),
+    index("requisitions_org_external_job_code_idx").on(t.orgId, t.externalJobCode),
     check("requisitions_pay_currency_check", sql`${t.payCurrency} ~ '^[A-Z]{3}$'`),
     check(
       "requisitions_pay_basis_check",
@@ -807,7 +814,9 @@ export const candidateIdentityKeys = pgTable(
       .notNull(),
     keyValue: text("key_value").notNull(),
     /** The CV version that produced this key (uuid until A2 adds the FK). */
-    sourceVersionId: uuid("source_version_id"),
+    sourceVersionId: uuid("source_version_id").references(() => candidateCvVersions.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -896,6 +905,162 @@ export const candidateMerges = pgTable(
     undoNote: text("undo_note"),
   },
   (t) => [index("candidate_merges_candidate_idx").on(t.orgId, t.survivorId, t.mergedId)],
+);
+
+/**
+ * Every CV a person sent, kept (docs/candidate-identification/track-a-design.md
+ * §2.1). `accepted` is false for CVs that arrived on an unauthenticated surface
+ * and matched an existing person: they stay out of the profile until a recruiter
+ * accepts them (M0 verdict, finding 2). candidates.resumeText/resumeFilePath stay
+ * the denormalised copy of the newest accepted version.
+ */
+export const candidateCvVersions = pgTable(
+  "candidate_cv_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    requisitionId: uuid("requisition_id").references(() => requisitions.id, {
+      onDelete: "set null",
+    }),
+    source: text("source").notNull(),
+    fileHash: text("file_hash"),
+    filePath: text("file_path"),
+    fileName: text("file_name"),
+    parsedText: text("parsed_text").notNull().default(""),
+    accepted: boolean("accepted").notNull().default(true),
+    extractionStatus: text("extraction_status")
+      .$type<"pending" | "running" | "done" | "failed" | "skipped">()
+      .notNull()
+      .default("pending"),
+    extractionAttempts: integer("extraction_attempts").notNull().default(0),
+    extractionLeaseUntil: timestamp("extraction_lease_until", { withTimezone: true }),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("candidate_cv_versions_candidate_idx").on(t.orgId, t.candidateId, t.submittedAt),
+    index("candidate_cv_versions_extract_idx").on(t.extractionStatus, t.createdAt),
+    check(
+      "candidate_cv_versions_status_check",
+      sql`${t.extractionStatus} in ('pending','running','done','failed','skipped')`,
+    ),
+  ],
+);
+
+/** One evidenced statement a CV version makes (design §2.1). */
+export const candidateClaims = pgTable(
+  "candidate_claims",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id")
+      .notNull()
+      .references(() => candidateCvVersions.id, { onDelete: "cascade" }),
+    claimType: text("claim_type")
+      .$type<"skill" | "role" | "project" | "cert" | "achievement">()
+      .notNull(),
+    normalisedValue: text("normalised_value").notNull(),
+    rawValue: text("raw_value").notNull(),
+    evidenceStrength: text("evidence_strength")
+      .$type<"demonstrated" | "listed" | "inferred">()
+      .notNull(),
+    passage: text("passage").notNull(),
+    employer: text("employer"),
+    startText: text("start_text"),
+    endText: text("end_text"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("candidate_claims_candidate_idx").on(t.orgId, t.candidateId),
+    index("candidate_claims_version_idx").on(t.versionId),
+    index("candidate_claims_value_idx").on(t.orgId, t.normalisedValue),
+    check(
+      "candidate_claims_type_check",
+      sql`${t.claimType} in ('skill','role','project','cert','achievement')`,
+    ),
+    check(
+      "candidate_claims_strength_check",
+      sql`${t.evidenceStrength} in ('demonstrated','listed','inferred')`,
+    ),
+  ],
+);
+
+/** One bulk archive import (A3, design §3.1). */
+export const candidateArchiveImports = pgTable(
+  "candidate_archive_imports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdBy: uuid("created_by"),
+    status: text("status")
+      .$type<"staging" | "running" | "paused" | "done" | "cancelled">()
+      .notNull()
+      .default("staging"),
+    trialRun: boolean("trial_run").notNull().default(false),
+    trialLimit: integer("trial_limit"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("candidate_archive_imports_org_idx").on(t.orgId, t.createdAt),
+    check(
+      "candidate_archive_imports_status_check",
+      sql`${t.status} in ('staging','running','paused','done','cancelled')`,
+    ),
+  ],
+);
+
+export type ArchiveItemStatus =
+  "pending" | "running" | "done" | "merged" | "needs_review" | "skipped" | "failed";
+
+/** One file of an archive import; its staged bytes are deleted at every terminal state. */
+export const candidateArchiveItems = pgTable(
+  "candidate_archive_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    importId: uuid("import_id")
+      .notNull()
+      .references(() => candidateArchiveImports.id, { onDelete: "cascade" }),
+    fileName: text("file_name").notNull(),
+    fileHash: text("file_hash").notNull(),
+    fileSize: integer("file_size").notNull().default(0),
+    stagedPath: text("staged_path"),
+    status: text("status").$type<ArchiveItemStatus>().notNull().default("pending"),
+    candidateId: uuid("candidate_id").references(() => candidates.id, { onDelete: "set null" }),
+    detail: text("detail"),
+    trial: jsonb("trial").$type<Record<string, unknown>>(),
+    attempts: integer("attempts").notNull().default(0),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("candidate_archive_items_import_hash_key").on(t.importId, t.fileHash),
+    index("candidate_archive_items_queue_idx").on(t.status, t.updatedAt),
+    index("candidate_archive_items_import_idx").on(t.importId, t.status),
+    check(
+      "candidate_archive_items_status_check",
+      sql`${t.status} in ('pending','running','done','merged','needs_review','skipped','failed')`,
+    ),
+  ],
 );
 
 /**
@@ -2143,7 +2308,7 @@ export const contentTemplates = pgTable(
       .notNull()
       .default(sql`'{}'::jsonb`),
     instructions: text("instructions"),
-    /** job_card only — stored object key under `${orgId}/branding/`. */
+    /** Letterhead logo for job_card, offer_letter and jd exports — object key under `${orgId}/branding/`. */
     logoPath: text("logo_path"),
     logoContentType: text("logo_content_type"),
     /** job_card — full-bleed background artwork; job text renders on top. */
@@ -5124,4 +5289,212 @@ export const policyBriefings = pgTable(
       sql`${t.status} in ('pending','approved','rejected','superseded')`,
     ),
   ],
+);
+
+/* ------------------------------------------- bulk JD import (B3, 0097) */
+
+/**
+ * One JD's structured requirements (docs/candidate-identification/track-b-design.md
+ * §3.3). Created at extraction time — before any requisition exists — and
+ * linked to its job description once the requisition is created; rows held
+ * for a duplicate review stay standalone until the recruiter decides.
+ */
+export const jdRequirementProfiles = pgTable(
+  "jd_requirement_profiles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    jobDescriptionId: uuid("job_description_id").references(() => jobDescriptions.id, {
+      onDelete: "cascade",
+    }),
+    requisitionId: uuid("requisition_id").references(() => requisitions.id, {
+      onDelete: "cascade",
+    }),
+    profile: jsonb("profile")
+      .$type<import("../src/lib/jd-requirements").RequirementProfile>()
+      .notNull(),
+    roleFamily: text("role_family"),
+    sector: text("sector"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("jd_requirement_profiles_jd_key")
+      .on(t.jobDescriptionId)
+      .where(sql`${t.jobDescriptionId} is not null`),
+    index("jd_requirement_profiles_org_family_idx").on(t.orgId, t.roleFamily),
+    index("jd_requirement_profiles_req_idx").on(t.requisitionId),
+  ],
+);
+
+/**
+ * One file of a bulk JD import and where it stands (§3.2). Kept server-side so
+ * a pending duplicate review survives a closed tab; pending rows are deleted
+ * when the import is closed.
+ */
+export const jdImportItems = pgTable(
+  "jd_import_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    importId: uuid("import_id").notNull(),
+    fileName: text("file_name").notNull(),
+    /** created | review | linked | error */
+    status: text("status").notNull(),
+    profileId: uuid("profile_id").references(() => jdRequirementProfiles.id, {
+      onDelete: "set null",
+    }),
+    /** The existing requisition the check matched (review / linked). */
+    matchRequisitionId: uuid("match_requisition_id").references(() => requisitions.id, {
+      onDelete: "set null",
+    }),
+    /** The requisition this file created (created). */
+    requisitionId: uuid("requisition_id").references(() => requisitions.id, {
+      onDelete: "set null",
+    }),
+    /** duplicate | variant | distinct — the system's proposal. */
+    proposedVerdict: text("proposed_verdict"),
+    /** duplicate | variant | distinct — the recruiter's decision. */
+    decidedVerdict: text("decided_verdict"),
+    similarity: numeric("similarity", { precision: 4, scale: 3 }),
+    /** { reasons, fieldDiffs, hardDifferences, notCompared, jobCodeMatch }. */
+    comparison: jsonb("comparison"),
+    comparisons: integer("comparisons").notNull().default(0),
+    error: text("error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("jd_import_items_org_import_idx").on(t.orgId, t.importId),
+    check(
+      "jd_import_items_status_check",
+      sql`${t.status} in ('created','review','linked','error')`,
+    ),
+  ],
+);
+
+/**
+ * The tenant's sector taxonomy (§3.3): seeded with the platform default on
+ * first use, edited by tenant governance. JD extraction maps to it; the
+ * matching engine (C1) reads it as its sector factor.
+ */
+export const sectorTaxonomyTerms = pgTable(
+  "sector_taxonomy_terms",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    term: text("term").notNull(),
+    parentId: uuid("parent_id"),
+    seededDefault: boolean("seeded_default").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("sector_taxonomy_terms_org_term_key").on(t.orgId, t.term)],
+);
+
+/* ------------------------------------------- profile matching (C1, row 8) */
+
+export type MatchEvidenceRef = { claimId: string; versionId: string; passage: string };
+export type MatchFactor = {
+  key: "must" | "nice" | "experience" | "sector" | "location";
+  score: number;
+  weight: number;
+  evidence: MatchEvidenceRef[];
+};
+export type MatchRequirement = {
+  requirement: string;
+  kind: "must" | "nice";
+  verdict: "met" | "partial" | "missing";
+  strength: "demonstrated" | "listed" | "inferred" | null;
+  evidence: MatchEvidenceRef[];
+  note: string | null;
+};
+export type MatchKnockout = {
+  kind: "location" | "right_to_work" | "language" | "experience";
+  detail: string;
+};
+
+/** One candidate scored against one requisition's requirement profile (C1). */
+export const profileMatchScores = pgTable(
+  "profile_match_scores",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    requisitionId: uuid("requisition_id")
+      .notNull()
+      .references(() => requisitions.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    coarseScore: numeric("coarse_score", { precision: 6, scale: 3 }).notNull().default("0"),
+    coarseRank: integer("coarse_rank"),
+    overallScore: integer("overall_score"),
+    reviewStage: text("review_stage").$type<"coarse" | "judged">().notNull().default("coarse"),
+    factors: jsonb("factors")
+      .$type<MatchFactor[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    requirements: jsonb("requirements")
+      .$type<MatchRequirement[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    knockouts: jsonb("knockouts")
+      .$type<MatchKnockout[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    rationale: text("rationale"),
+    profileStamp: text("profile_stamp").notNull().default(""),
+    decision: text("decision").$type<"shortlisted" | "rejected">(),
+    decidedBy: uuid("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    judgedAt: timestamp("judged_at", { withTimezone: true }),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("profile_match_scores_req_cand_key").on(t.requisitionId, t.candidateId),
+    index("profile_match_scores_rank_idx").on(t.orgId, t.requisitionId),
+    check("profile_match_scores_stage_check", sql`${t.reviewStage} in ('coarse','judged')`),
+    check(
+      "profile_match_scores_decision_check",
+      sql`${t.decision} is null or ${t.decision} in ('shortlisted','rejected')`,
+    ),
+  ],
+);
+
+/** Per-requisition matching state: cached term expansions and the last run. */
+export const profileMatchRuns = pgTable(
+  "profile_match_runs",
+  {
+    requisitionId: uuid("requisition_id")
+      .primaryKey()
+      .references(() => requisitions.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    expansions: jsonb("expansions")
+      .$type<{ requirement: string; kind: "must" | "nice"; terms: string[] }[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    expansionsStamp: text("expansions_stamp").notNull().default(""),
+    poolSize: integer("pool_size").notNull().default(0),
+    judged: integer("judged").notNull().default(0),
+    status: text("status")
+      .$type<"idle" | "queued" | "running" | "failed">()
+      .notNull()
+      .default("idle"),
+    lastError: text("last_error"),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    requestedAt: timestamp("requested_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("profile_match_runs_org_idx").on(t.orgId)],
 );

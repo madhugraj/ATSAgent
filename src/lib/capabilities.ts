@@ -33,6 +33,12 @@ export type WorkflowProfileSettings = {
   jdDuplicateLookbackDays?: number;
   /** Duplicate check: pay bands diverging more than this fraction can never be duplicates. */
   payVarianceTolerance?: number;
+  /** Profile matching: how many top candidates per requisition get the AI review. */
+  profileMatchTopK?: number;
+  /** Profile matching: factor weights (normalised at use). */
+  profileMatchWeights?: Partial<
+    Record<"must" | "nice" | "experience" | "sector" | "location", number>
+  >;
 };
 
 export const DEFAULT_PROFILE_SETTINGS: Required<Pick<WorkflowProfileSettings, never>> & {
@@ -58,6 +64,8 @@ export const SETTING_CAPABILITIES: {
   },
   jdDuplicateLookbackDays: {},
   payVarianceTolerance: {},
+  profileMatchTopK: {},
+  profileMatchWeights: {},
 };
 
 /** Capabilities a setting value depends on (empty when it has none). */
@@ -80,7 +88,7 @@ export const AGENT_CAPABILITIES: Record<string, Capability[]> = {
   jd: ["pipeline.requisitions"],
   publishing: ["sourcing.distribution"],
   distribution: ["sourcing.distribution"],
-  intake: ["matching.pool", "recruiting.screening"],
+  intake: ["matching.pool", "recruiting.screening", "matching.shortlist"],
   screening: ["recruiting.screening"],
   screening_call: ["recruiting.voice"],
   interview: ["recruiting.interviews"],
@@ -95,7 +103,7 @@ export const AGENT_CAPABILITIES: Record<string, Capability[]> = {
   offer: ["recruiting.offers"],
   evaluation: ["recruiting.interviews"],
   onboarding: ["recruiting.offers"],
-  sourcing: ["matching.pool"],
+  sourcing: ["matching.pool", "matching.shortlist"],
   voice_guard: ["recruiting.voice"],
   // Shared or cross-cutting agents: not capability-restricted as a whole;
   // the tools they call carry their own capability and are gated per call.
@@ -119,6 +127,8 @@ export type RouteCapabilityRule = {
 
 export const ROUTE_CAPABILITIES: RouteCapabilityRule[] = [
   { prefix: "/requisitions", capability: "pipeline.requisitions" },
+  { prefix: "/jd-import", capability: "pipeline.requisitions" },
+  { prefix: "/shortlists", capability: "matching.shortlist" },
   { prefix: "/matching", capability: "matching.pool" },
   { prefix: "/screening", capability: "recruiting.screening" },
   { prefix: "/interviews", capability: "recruiting.interviews" },
@@ -306,6 +316,7 @@ export const TOOL_EXEMPT: ReadonlySet<string> = new Set([
 export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   // Pipeline — requisitions & JD.
   "requisitions.functions.ts": "pipeline.requisitions",
+  "jd-import.functions.ts": "pipeline.requisitions",
   "lifecycle.functions.ts": "pipeline.requisitions",
   "role-hiring-manager.functions.ts": "pipeline.requisitions",
   "role-profile.functions.ts": "pipeline.requisitions",
@@ -313,6 +324,9 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   "matching.functions.ts": "matching.pool",
   "candidates.functions.ts": "matching.pool",
   "candidates.identity.functions.ts": "matching.pool",
+  "candidates.profile.functions.ts": "matching.pool",
+  "candidates.archive.functions.ts": "matching.pool",
+  "shortlist.functions.ts": "matching.shortlist",
   "resume.functions.ts": "matching.pool",
   "intake.functions.ts": "matching.pool",
   "dedupe.functions.ts": "matching.pool",
@@ -362,8 +376,11 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   "hrms.functions.ts": null,
   "collect.functions.ts": null, // public collection links
   "verification.functions.ts": null, // public candidate sync shares this module
-  "negotiation.functions.ts": null, // public candidate link /negotiate/:token
-  "compensation.functions.ts": null, // public candidate link /pay/:token
+  // Mixed modules (B1b review follow-up): the public token fns (candidate
+  // pages /negotiate/:token, /pay/:token) stay ungated — the token is the key;
+  // the logged-in, offer-related fns carry recruiting.offers.
+  "negotiation.functions.ts": "recruiting.offers",
+  "compensation.functions.ts": "recruiting.offers",
   "master.functions.ts": null, // Masters (governance)
   "org-profile.functions.ts": null, // Organisation profile (governance)
   "org-agreements.functions.ts": null, // governance

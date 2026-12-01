@@ -31,8 +31,11 @@ import {
   Target,
   Settings,
   SlidersHorizontal,
+  FileStack,
   Users,
   Waypoints,
+  Upload,
+  ListOrdered,
 } from "lucide-react";
 
 import type { Capability } from "@/lib/capabilities";
@@ -184,6 +187,24 @@ export const NAV_GROUPS: NavGroup[] = [
         cap: "pipeline.requisitions",
         mode: "manual",
       },
+      {
+        to: "/jd-import",
+        label: "JD import",
+        icon: FileStack,
+        show: (c) =>
+          c.recruiterView && (!c.capabilities || c.capabilities.includes("pipeline.requisitions")),
+        cap: "pipeline.requisitions",
+        mode: "manual",
+      },
+      {
+        to: "/shortlists",
+        label: "Shortlists",
+        icon: ListOrdered,
+        show: (c) =>
+          c.recruiterView && (!c.capabilities || c.capabilities.includes("matching.shortlist")),
+        cap: "matching.shortlist",
+        mode: "manual",
+      },
       // Matching is a hiring-team tool: recruiters run it, hiring managers and
       // department heads review the results for their own requisitions.
       {
@@ -233,6 +254,15 @@ export const NAV_GROUPS: NavGroup[] = [
         to: "/candidates",
         label: "Talent pool",
         icon: Users,
+        show: (c) =>
+          c.recruiterView && (!c.capabilities || c.capabilities.includes("matching.pool")),
+        cap: "matching.pool",
+        mode: "manual",
+      },
+      {
+        to: "/candidates/import",
+        label: "Archive import",
+        icon: Upload,
         show: (c) =>
           c.recruiterView && (!c.capabilities || c.capabilities.includes("matching.pool")),
         cap: "matching.pool",

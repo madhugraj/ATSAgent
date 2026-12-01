@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-130 tables across 9 domains.
+139 tables across 9 domains.
 
 ## Identity & access
 
@@ -332,6 +332,7 @@ erDiagram
     text contract_type "nullable"
     boolean pays_by_location
     date needed_by "nullable"
+    text external_job_code "nullable"
   }
   job_descriptions {
     uuid id PK
@@ -1246,12 +1247,23 @@ erDiagram
 | `call_reviews` | `agent_run_id` | `agent_runs` | no action |
 | `call_reviews` | `call_id` | `screening_calls` | cascade |
 | `call_reviews` | `org_id` | `organizations` | cascade |
+| `candidate_archive_imports` | `org_id` | `organizations` | cascade |
+| `candidate_archive_items` | `candidate_id` | `candidates` | no action |
+| `candidate_archive_items` | `import_id` | `candidate_archive_imports` | cascade |
+| `candidate_archive_items` | `org_id` | `organizations` | cascade |
 | `candidate_assessments` | `application_id` | `applications` | no action |
 | `candidate_assessments` | `candidate_id` | `candidates` | cascade |
 | `candidate_assessments` | `org_id` | `organizations` | cascade |
 | `candidate_assessments` | `requisition_id` | `requisitions` | no action |
+| `candidate_claims` | `candidate_id` | `candidates` | cascade |
+| `candidate_claims` | `org_id` | `organizations` | cascade |
+| `candidate_claims` | `version_id` | `candidate_cv_versions` | cascade |
+| `candidate_cv_versions` | `candidate_id` | `candidates` | cascade |
+| `candidate_cv_versions` | `org_id` | `organizations` | cascade |
+| `candidate_cv_versions` | `requisition_id` | `requisitions` | no action |
 | `candidate_identity_keys` | `candidate_id` | `candidates` | cascade |
 | `candidate_identity_keys` | `org_id` | `organizations` | cascade |
+| `candidate_identity_keys` | `source_version_id` | `candidate_cv_versions` | no action |
 | `candidate_identity_settings` | `org_id` | `organizations` | cascade |
 | `candidate_merge_suggestions` | `candidate_a_id` | `candidates` | cascade |
 | `candidate_merge_suggestions` | `candidate_b_id` | `candidates` | cascade |
@@ -1323,6 +1335,15 @@ erDiagram
 | `interview_transcripts` | `org_id` | `organizations` | cascade |
 | `interviews` | `application_id` | `applications` | cascade |
 | `interviews` | `org_id` | `organizations` | cascade |
+| `jd_import_items` | `created_by` | `users` | no action |
+| `jd_import_items` | `decided_by` | `users` | no action |
+| `jd_import_items` | `match_requisition_id` | `requisitions` | no action |
+| `jd_import_items` | `org_id` | `organizations` | cascade |
+| `jd_import_items` | `profile_id` | `jd_requirement_profiles` | no action |
+| `jd_import_items` | `requisition_id` | `requisitions` | no action |
+| `jd_requirement_profiles` | `job_description_id` | `job_descriptions` | cascade |
+| `jd_requirement_profiles` | `org_id` | `organizations` | cascade |
+| `jd_requirement_profiles` | `requisition_id` | `requisitions` | cascade |
 | `job_descriptions` | `org_id` | `organizations` | cascade |
 | `job_descriptions` | `requisition_id` | `requisitions` | cascade |
 | `job_index_notifications` | `org_id` | `organizations` | cascade |
@@ -1410,6 +1431,11 @@ erDiagram
 | `policy_sources` | `org_id` | `organizations` | cascade |
 | `policy_sources` | `zone_id` | `pay_zones` | cascade |
 | `pooling_regions` | `org_id` | `organizations` | cascade |
+| `profile_match_runs` | `org_id` | `organizations` | cascade |
+| `profile_match_runs` | `requisition_id` | `requisitions` | cascade |
+| `profile_match_scores` | `candidate_id` | `candidates` | cascade |
+| `profile_match_scores` | `org_id` | `organizations` | cascade |
+| `profile_match_scores` | `requisition_id` | `requisitions` | cascade |
 | `requisition_board_postings` | `org_id` | `organizations` | cascade |
 | `requisition_board_postings` | `requisition_id` | `requisitions` | cascade |
 | `requisitions` | `created_by` | `users` | no action |
@@ -1457,6 +1483,7 @@ erDiagram
 | `screening_runs` | `kit_id` | `screening_kits` | cascade |
 | `screening_runs` | `org_id` | `organizations` | cascade |
 | `screening_runs` | `requisition_id` | `requisitions` | no action |
+| `sector_taxonomy_terms` | `org_id` | `organizations` | cascade |
 | `sessions` | `user_id` | `users` | cascade |
 | `skill_edges` | `org_id` | `organizations` | cascade |
 | `skill_evidence` | `candidate_id` | `candidates` | cascade |
@@ -1535,7 +1562,11 @@ erDiagram
 | `board_sync_state` | — | 11 | (integration_id) |
 | `board_webhook_events` | — | 15 | (dedupe_key) |
 | `call_reviews` | — | 22 | (call_id) |
+| `candidate_archive_imports` | — | 11 | — |
+| `candidate_archive_items` | — | 15 | (importId+fileHash) |
 | `candidate_assessments` | Candidates & pipeline | 23 | (token) |
+| `candidate_claims` | — | 13 | — |
+| `candidate_cv_versions` | — | 15 | — |
 | `candidate_identity_keys` | — | 7 | — |
 | `candidate_identity_settings` | — | 8 | — |
 | `candidate_merge_suggestions` | — | 12 | — |
@@ -1569,6 +1600,8 @@ erDiagram
 | `interview_slot_offers` | — | 23 | (token) |
 | `interview_transcripts` | — | 8 | (interview_id) |
 | `interviews` | Screening & interviews | 25 | — |
+| `jd_import_items` | — | 18 | — |
+| `jd_requirement_profiles` | — | 8 | — |
 | `job_descriptions` | Requisitions & job content | 17 | — |
 | `job_index_notifications` | — | 10 | — |
 | `master_items` | Organisations & masters | 8 | — |
@@ -1605,9 +1638,11 @@ erDiagram
 | `policy_sources` | — | 12 | (orgId+url) |
 | `pooling_regions` | — | 5 | (orgId+name) |
 | `product_catalogue_commercials` | Organisations & masters | 8 | — |
+| `profile_match_runs` | — | 11 | — |
+| `profile_match_scores` | — | 19 | (requisitionId+candidateId) |
 | `rate_limit_hits` | — | 3 | — |
 | `requisition_board_postings` | — | 16 | (requisitionId+provider) |
-| `requisitions` | Requisitions & job content | 55 | (orgId+code) |
+| `requisitions` | Requisitions & job content | 56 | (orgId+code) |
 | `role_panels` | — | 9 | (requisitionId+level) |
 | `round_substitutes` | — | 11 | — |
 | `salary_benchmarks` | Intelligence | 15 | — |
@@ -1616,6 +1651,7 @@ erDiagram
 | `screening_kits` | Screening & interviews | 11 | — |
 | `screening_prep_jobs` | Screening & interviews | 10 | (application_id) |
 | `screening_runs` | Screening & interviews | 23 | — |
+| `sector_taxonomy_terms` | — | 6 | (orgId+term) |
 | `service_request_minutes` | — | 7 | — |
 | `sessions` | Identity & access | 9 | (token_hash) |
 | `skill_edges` | Intelligence | 8 | — |
