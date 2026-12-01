@@ -7,10 +7,11 @@
  * organisation, the last four digits on file. Saving is audited as the
  * panellist; they may also say "no AI calls".
  *
- * Asking is part of the process, not a one-off: an active panellist with no
- * mobile is e-mailed the link at most twice, 14 days apart (the agent tick, in
- * organisations that use the panel time check), and every interviewer brief
- * carries the link until a number is saved.
+ * Every panellist must add one: an active panellist with no mobile is e-mailed
+ * the link every 2 days until they do (the agent tick, in every organisation —
+ * a silent panellist can then be phoned), the HR heads (else the owners) are
+ * told after two unanswered asks, and every interviewer brief carries the link
+ * until a number is saved. "No AI calls" on the same page stops the asks.
  */
 import { createHash, createHmac } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
@@ -18,7 +19,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { organizations, panelists } from "@db/schema";
 import { db } from "../server/db";
 
-export const MOBILE_ASK = { maxAsks: 2, everyDays: 14 } as const;
+export const MOBILE_ASK = { everyDays: 2, hrAfterAsks: 2 } as const;
 
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
 
@@ -102,7 +103,7 @@ export async function saveMobileByLink(
   return { ok: true, phoneLast4: n?.last4 ?? null };
 }
 
-/** Whether an ask is due (pure): never answered, under the cap, spaced out. */
+/** Whether an ask is due (pure): no number yet, not opted out, spaced out. */
 export function askDue(
   p: {
     phone: string | null;
@@ -113,7 +114,6 @@ export function askDue(
   now: number,
 ): boolean {
   if (p.phone || p.aiCallOptOutAt) return false;
-  if (p.phoneAskCount >= MOBILE_ASK.maxAsks) return false;
   return !p.phoneAskedAt || now - p.phoneAskedAt.getTime() >= MOBILE_ASK.everyDays * 864e5;
 }
 
@@ -152,12 +152,37 @@ export async function askForMobile(
       again: claimed.n > 1 ? "yes" : undefined,
     },
   });
+  // Two asks unanswered: HR hears, once, so a person follows it up.
+  if (claimed.n === MOBILE_ASK.hrAfterAsks + 1) {
+    const heads = (await db.execute(sql`
+      select distinct u.email from user_roles ur join users u on u.id = ur.user_id
+       where ur.org_id = ${orgId} and ur.role = 'hr_head'
+      union
+      select distinct m.email from org_members m
+       where m.org_id = ${orgId} and m.is_owner and m.email is not null
+         and not exists (select 1 from user_roles x where x.org_id = ${orgId} and x.role = 'hr_head')
+    `)) as unknown as { email: string }[];
+    const { env } = await import("../server/env");
+    for (const { email } of heads)
+      await enqueueEmail({
+        orgId,
+        kind: "member_reminder",
+        templateName: "member_reminder",
+        toEmail: email,
+        idempotencyKey: `panel-mobile-missing:${panelistId}:${email}`,
+        templateData: {
+          heading: `${p.p.fullName} has not added their mobile`,
+          message: `${p.p.fullName} (${p.p.email}) is on interview panels and has been asked ${MOBILE_ASK.hrAfterAsks} times to add a mobile number, without an answer. Without it the assistant cannot phone them when they have not confirmed an interview time. Please follow up, or add it in the panel directory.`,
+          actionUrl: `${env.PUBLIC_SITE_URL.replace(/\/$/, "")}/organization`,
+        },
+      });
+  }
   return true;
 }
 
 /**
- * Run by the agent tick: in organisations that use the panel time check, ask
- * every active panellist with no mobile (at most twice, 14 days apart).
+ * Run by the agent tick, in every organisation: ask every active panellist
+ * with no mobile, every 2 days, until they add one (or say no AI calls).
  */
 export async function sweepMobileAsks(orgId?: string, now = Date.now()): Promise<number> {
   const rows = await db
@@ -169,10 +194,7 @@ export async function sweepMobileAsks(orgId?: string, now = Date.now()): Promise
         eq(panelists.active, true),
         sql`${panelists.phone} is null`,
         sql`${panelists.aiCallOptOutAt} is null`,
-        sql`${panelists.phoneAskCount} < ${MOBILE_ASK.maxAsks}`,
         sql`(${panelists.phoneAskedAt} is null or ${panelists.phoneAskedAt} <= ${new Date(now - MOBILE_ASK.everyDays * 864e5).toISOString()}::timestamptz)`,
-        sql`exists (select 1 from agent_policies a where a.org_id = ${panelists.orgId}
-          and a.agent_type = 'panel_check_call' and a.enabled)`,
       ),
     )
     .limit(100);

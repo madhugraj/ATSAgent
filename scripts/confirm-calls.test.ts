@@ -12,7 +12,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, like } from "drizzle-orm";
 
 process.env["SECRET_ENCRYPTION_KEY"] ??= randomBytes(32).toString("base64");
 process.env["SIP_SERVER"] ??= "127.0.0.1";
@@ -31,6 +31,7 @@ const {
   orgMembers,
   organizations,
   panelists,
+  emailOutbox,
   requisitions,
   screeningCalls,
   users,
@@ -695,20 +696,21 @@ describe("whole calls (fake line)", () => {
 describe("panel members add their own mobile", () => {
   const mobile = () => import("../src/lib/panelist-mobile.server");
 
-  test("asked at most twice, 14 days apart; never once they have a number or said no calls", async () => {
+  test("asked every 2 days until they add one; never once they have a number or said no calls", async () => {
     const { askDue } = await mobile();
     const now = Date.now();
     const base = { phone: null, aiCallOptOutAt: null, phoneAskCount: 0, phoneAskedAt: null };
     expect(askDue(base, now)).toBe(true);
     expect(
-      askDue({ ...base, phoneAskCount: 1, phoneAskedAt: new Date(now - 3 * 864e5) }, now),
+      askDue({ ...base, phoneAskCount: 1, phoneAskedAt: new Date(now - 1 * 864e5) }, now),
     ).toBe(false);
     expect(
-      askDue({ ...base, phoneAskCount: 1, phoneAskedAt: new Date(now - 15 * 864e5) }, now),
+      askDue({ ...base, phoneAskCount: 1, phoneAskedAt: new Date(now - 2 * 864e5) }, now),
     ).toBe(true);
+    // No cap: a panellist who keeps ignoring it keeps being asked.
     expect(
-      askDue({ ...base, phoneAskCount: 2, phoneAskedAt: new Date(now - 30 * 864e5) }, now),
-    ).toBe(false);
+      askDue({ ...base, phoneAskCount: 6, phoneAskedAt: new Date(now - 3 * 864e5) }, now),
+    ).toBe(true);
     expect(askDue({ ...base, phone: "+91 98400 11122" }, now)).toBe(false);
     expect(askDue({ ...base, aiCallOptOutAt: new Date() }, now)).toBe(false);
   });
@@ -762,5 +764,33 @@ describe("panel members add their own mobile", () => {
     expect(await m.askForMobile(orgId, p!.id)).toBe(false);
     const [after] = await db.select().from(panelists).where(eq(panelists.id, p!.id));
     expect(after).toMatchObject({ phoneAskCount: 1 });
+  });
+
+  test("after two unanswered asks, HR is told once", async () => {
+    const m = await mobile();
+    const [p] = await db
+      .insert(panelists)
+      .values({ orgId, kind: "internal", fullName: "Saranya R", email: `sr-${stamp}@test.local` })
+      .returning();
+    const hr = () =>
+      db
+        .select({ to: emailOutbox.toEmail })
+        .from(emailOutbox)
+        .where(
+          and(
+            eq(emailOutbox.orgId, orgId),
+            like(emailOutbox.idempotencyKey, `panel-mobile-missing:${p!.id}:%`),
+          ),
+        );
+    for (let i = 0; i < 4; i++) {
+      await db.update(panelists).set({ phoneAskedAt: null }).where(eq(panelists.id, p!.id));
+      expect(await m.askForMobile(orgId, p!.id)).toBe(true);
+      expect((await hr()).length > 0).toBe(i >= 2);
+    }
+    const once = (await hr()).length;
+    expect(once).toBeGreaterThan(0);
+    await db.update(panelists).set({ phoneAskedAt: null }).where(eq(panelists.id, p!.id));
+    await m.askForMobile(orgId, p!.id);
+    expect((await hr()).length).toBe(once);
   });
 });
