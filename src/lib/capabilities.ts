@@ -369,6 +369,7 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   "ai-settings.functions.ts": null, // Integrations (governance)
   "email-brand.functions.ts": null,
   "email-settings.functions.ts": null,
+  "scoring-template.functions.ts": null, // Organisation → Rules & policy
   "integrations.functions.ts": null,
   "integrations-oauth.functions.ts": null,
   "linkedin.functions.ts": null, // integration + public callback
