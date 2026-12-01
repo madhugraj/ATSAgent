@@ -65,6 +65,9 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
       weights; reruns re-review only candidates whose profile changed; new evidence
       re-queues the organisation's requisitions. Merged, non-consented and portal-terms
       people stay out of the pool. The pool-match agent's own limits are unchanged
+- [x] Experience years computed in code from the parsed job dates (merged ranges, to
+      today; `src/lib/experience-years.ts`) in the intake and public-apply parses — the
+      model's free-hand total disagreed with its own dates on ~28% of CVs.
 - [x] AI field guard (migration 0102): fields an AI answer returned but validation
       blanked, and CV education left empty while the CV names a degree, are recorded
       (`ai_field_issues`, shape only) and raise `skills.ai_fields_lost`. `fix-drift`
