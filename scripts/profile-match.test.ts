@@ -237,6 +237,26 @@ describe("evidence pass", () => {
   });
 });
 
+describe("review output", () => {
+  test("the model's own field names and long citation lists are accepted", () => {
+    const out = pm.JudgeSchema.parse({
+      requirements: [
+        {
+          requirement_id: "R1",
+          verdict: "Met",
+          supporting_claims: ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"],
+        },
+        { id: "R2", verdict: "missing", supporting_claims: [] },
+      ],
+      dimensions: [{ dimension_id: "D1", verdict: "partial", claim_ids: ["C2"] }],
+      rationale: "Strong delivery record.",
+    });
+    expect(out.requirements[0]).toMatchObject({ id: "R1", verdict: "met" });
+    expect(out.requirements[0]!.claimIds).toHaveLength(6);
+    expect(out.dimensions[0]).toMatchObject({ id: "D1", claimIds: ["C2"] });
+  });
+});
+
 describe("requisition weights", () => {
   const base = { skills: 40, experience: 15, career: 10, impact: 10, education: 10, social: 15 };
   test("skills splits into must/nice, social is redistributed, 0 switches a dimension off", () => {

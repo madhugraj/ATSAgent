@@ -326,28 +326,35 @@ export function coarseScore(
 
 /* -------------------------------------------------- requirement review */
 
-const JudgeSchema = z.object({
-  requirements: z
-    .array(
-      z.object({
-        id: z.string().max(8),
-        verdict: z.enum(["met", "partial", "missing"]),
-        claimIds: z.array(z.string().max(8)).max(6).default([]),
-        note: z.string().max(240).nullish().catch(null),
-      }),
-    )
-    .max(60),
-  dimensions: z
-    .array(
-      z.object({
-        id: z.string().max(8),
-        verdict: z.enum(["met", "partial", "missing"]),
-        claimIds: z.array(z.string().max(8)).max(6).default([]),
-        note: z.string().max(240).nullish().catch(null),
-      }),
-    )
-    .max(12)
-    .default([]),
+/**
+ * One verdict. Models name the fields inconsistently (requirement_id,
+ * supporting_claims, …) and may cite more than six claims: both are
+ * normalised here rather than rejecting the whole review.
+ */
+const Verdict = z.preprocess(
+  (v) => {
+    if (!v || typeof v !== "object") return v;
+    const o = v as Record<string, unknown>;
+    const ids =
+      o["claimIds"] ?? o["claim_ids"] ?? o["supporting_claims"] ?? o["claims"] ?? o["evidence"];
+    return {
+      id: o["id"] ?? o["requirement_id"] ?? o["dimension_id"] ?? o["requirementId"],
+      verdict: typeof o["verdict"] === "string" ? o["verdict"].toLowerCase() : o["verdict"],
+      claimIds: Array.isArray(ids) ? ids.filter((x) => typeof x === "string").slice(0, 6) : [],
+      note: o["note"] ?? null,
+    };
+  },
+  z.object({
+    id: z.string().max(8),
+    verdict: z.enum(["met", "partial", "missing"]),
+    claimIds: z.array(z.string().max(8)).max(6).default([]),
+    note: z.string().max(240).nullish().catch(null),
+  }),
+);
+
+export const JudgeSchema = z.object({
+  requirements: z.array(Verdict).max(60),
+  dimensions: z.array(Verdict).max(12).default([]),
   knockouts: z
     .array(
       z.object({
@@ -356,8 +363,9 @@ const JudgeSchema = z.object({
       }),
     )
     .max(6)
+    .catch([])
     .default([]),
-  rationale: z.string().max(700),
+  rationale: z.string().max(700).catch(""),
 });
 type JudgeOut = z.infer<typeof JudgeSchema>;
 
@@ -371,7 +379,10 @@ const JUDGE_SYSTEM =
   "dimension's description of what counts, and cite the supporting claim ids. " +
   "List knockouts only for location, right to work, language or experience clearly in conflict with the job. " +
   "rationale: 2–3 plain sentences a recruiter can read, naming the strongest evidence and the main gap. " +
-  "Judge only what the profile shows; never assume. Respond with JSON only.";
+  "Judge only what the profile shows; never assume. Respond with JSON only, exactly in this shape: " +
+  '{"requirements":[{"id":"R1","verdict":"met","claimIds":["C3","C7"],"note":null}],' +
+  '"dimensions":[{"id":"D1","verdict":"partial","claimIds":["C2"],"note":null}],' +
+  '"knockouts":[{"kind":"location","detail":"…"}],"rationale":"…"} — at most 6 claim ids per item.';
 
 function stableId(prefix: string, i: number) {
   return `${prefix}${i + 1}`;
