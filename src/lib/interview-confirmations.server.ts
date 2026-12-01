@@ -47,7 +47,8 @@ export const candidatePicked = (actor: string) => /^candidate\b/i.test(actor);
  */
 export function panelAgreed(rows: { party: string; state: string }[]): boolean {
   const live = rows.filter((r) => r.party === "panelist" && r.state !== "superseded");
-  return live.every((r) => r.state === "accepted" || r.state === "lapsed");
+  // Only a yes is a yes: a lapsed (silent) panelist has not agreed.
+  return live.every((r) => r.state === "accepted");
 }
 
 /** Old answers no longer apply once the round moves to another time. */
@@ -442,11 +443,9 @@ export function commonTimes(
   times: string[],
   rows: { party: string; state: string; okSlots: string[] | null }[],
 ): string[] {
-  // A panelist whose answer window lapsed does not hold the others up; they are
-  // asked again for the booked time.
-  const panel = rows.filter(
-    (r) => r.party === "panelist" && r.state !== "superseded" && r.state !== "lapsed",
-  );
+  // Silence is never a yes: a panelist whose answer window lapsed has agreed to
+  // no time, so no time is common until they answer (or are replaced).
+  const panel = rows.filter((r) => r.party === "panelist" && r.state !== "superseded");
   return times.filter((t) =>
     panel.every((r) => {
       if (r.state !== "accepted") return false;
@@ -471,7 +470,8 @@ export async function answerConfirmation(
   const c = await contextOf(r);
   if (!c || c.closed || r.state === "superseded")
     return { ok: false, error: "This time no longer stands; the team will be in touch." };
-  if (r.state !== "pending")
+  // A lapsed panelist may still answer: their late yes is what was waited for.
+  if (r.state !== "pending" && r.state !== "lapsed")
     return { ok: false, error: `You already ${r.state === "accepted" ? "accepted" : "declined"}.` };
   const okSlots = r.offerId ? workableTimes(c.times, a) : null;
   // Ticking none of the offered times is a "no".
@@ -490,7 +490,12 @@ export async function answerConfirmation(
   const [updated] = await db
     .update(interviewConfirmations)
     .set({ state, note: clean, okSlots, suggestedAt, respondedAt: new Date() })
-    .where(and(eq(interviewConfirmations.id, r.id), eq(interviewConfirmations.state, "pending")))
+    .where(
+      and(
+        eq(interviewConfirmations.id, r.id),
+        inArray(interviewConfirmations.state, ["pending", "lapsed"]),
+      ),
+    )
     .returning({ id: interviewConfirmations.id });
   if (!updated) return { ok: false, error: "You already answered." };
 
@@ -527,7 +532,9 @@ type Row = typeof interviewConfirmations.$inferSelect;
  */
 async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx) {
   const rows = await liveRows(orgId, { offerId });
-  if (rows.some((x) => x.party === "panelist" && x.state === "pending")) return;
+  // Wait for every panelist who has not answered — a lapsed one too.
+  if (rows.some((x) => x.party === "panelist" && (x.state === "pending" || x.state === "lapsed")))
+    return;
   const common = commonTimes(c.times, rows);
   const { SLOT_OFFER, contactCandidate, withdrawOfferEmails } =
     await import("./slot-offers.server");
@@ -1022,8 +1029,49 @@ async function remind(r: Row, c: Ctx, now: number) {
   });
 }
 
+/** HR heads hear, once per ask, that a panelist has not answered an interview time. */
+async function alertHrUnanswered(r: Row, c: Ctx, who: string) {
+  const { enqueueEmail, formatInOrgTZ, getOrgEmailSettings } =
+    await import("./email-outbox.server");
+  const { env } = await import("../server/env");
+  const tz = (await getOrgEmailSettings(r.orgId)).timezone;
+  const [ctx] = await db
+    .select({ candidateName: candidates.fullName })
+    .from(applications)
+    .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+    .where(and(eq(applications.id, c.applicationId), eq(applications.orgId, r.orgId)))
+    .limit(1);
+  const heads = (await db.execute(sql`
+    select distinct u.email from user_roles ur join users u on u.id = ur.user_id
+     where ur.org_id = ${r.orgId} and ur.role = 'hr_head'
+    union
+    select distinct m.email from org_members m
+     where m.org_id = ${r.orgId} and m.is_owner and m.email is not null
+       and not exists (select 1 from user_roles x where x.org_id = ${r.orgId} and x.role = 'hr_head')`)) as unknown as {
+    email: string;
+  }[];
+  const cand = ctx?.candidateName ?? "a candidate";
+  const times = c.times.map((t) => formatInOrgTZ(new Date(t), tz)).join(", ");
+  for (const { email } of heads)
+    await enqueueEmail({
+      orgId: r.orgId,
+      kind: "member_reminder",
+      templateName: "member_reminder",
+      toEmail: email,
+      applicationId: c.applicationId,
+      idempotencyKey: `panel-unanswered:${r.id}:${email}`,
+      templateData: {
+        heading: `${who} has not answered ${cand}'s L${c.level} interview time`,
+        message: `${who} was asked ${PANEL_ANSWER.windowHours} hours ago to confirm ${cand}'s L${c.level} interview (${times}) and has not answered. Nothing is booked or sent to the candidate on their silence: get their yes, or replace them on the round.`,
+        actionUrl: `${env.PUBLIC_SITE_URL.replace(/\/$/, "")}/interviews`,
+      },
+    });
+}
+
 async function closeWindow(r: Row, c: Ctx) {
-  // Which of the times their calendar shows them free for (when it can be read).
+  // Whether their calendar is free changes nothing: only the panelist's own
+  // answer is a yes (two candidates waited in empty interviews booked on
+  // silence and a free calendar). It is only said, to help HR chase them.
   const exceptId = r.interviewId ?? undefined;
   const freeTimes: string[] = [];
   let checked = true;
@@ -1035,40 +1083,10 @@ async function closeWindow(r: Row, c: Ctx) {
   const who = r.name ?? r.email;
   const hours = PANEL_ANSWER.windowHours;
   const { writeAudit } = await import("../server/audit");
-  if (checked && freeTimes.length) {
-    // Silence with a free calendar counts as yes.
-    const [done] = await db
-      .update(interviewConfirmations)
-      .set({
-        state: "accepted",
-        okSlots: r.offerId ? freeTimes : null,
-        note: `No answer within ${hours} hours; their calendar shows them free — counted as yes.`,
-        respondedAt: new Date(),
-        lapsedAt: new Date(),
-      })
-      .where(and(eq(interviewConfirmations.id, r.id), eq(interviewConfirmations.state, "pending")))
-      .returning({ id: interviewConfirmations.id });
-    if (!done) return;
-    await writeAudit({
-      actor: "system:panel-answer-window",
-      orgId: r.orgId,
-      action: "interview.time_accepted_by_calendar",
-      entityType: r.interviewId ? "interview" : "interview_slot_offer",
-      entityId: (r.interviewId ?? r.offerId)!,
-      detail: { email: r.email, level: c.level, freeTimes },
-    });
-    if (r.offerId) await afterOfferAnswer(r.orgId, r.offerId, r, c);
-    else await releaseIfAgreed(r.orgId, r.interviewId!);
-    await tellDesk(
-      r.orgId,
-      c.applicationId,
-      (cand) =>
-        `${who} did not answer ${cand}'s L${c.level} interview time within ${hours} hours; their calendar shows them free, so it counts as yes and the candidate is contacted.`,
-    );
-    return;
-  }
+  await alertHrUnanswered(r, c, who);
   if (r.offerId) {
-    // The candidate is not kept waiting on one silent panelist.
+    // Lapsed, not accepted: the times wait for their answer (their link still
+    // works) or for HR to replace them; the candidate is not contacted.
     const [done] = await db
       .update(interviewConfirmations)
       .set({ state: "lapsed", lapsedAt: new Date() })
@@ -1087,9 +1105,8 @@ async function closeWindow(r: Row, c: Ctx) {
       r.orgId,
       c.applicationId,
       (cand) =>
-        `${who} did not answer the L${c.level} times proposed for ${cand} within ${hours} hours${checked ? " and their calendar is busy for them" : " and their calendar could not be checked"}. The candidate is offered the times the rest of the panel agreed; ${who} is asked again for the booked time.`,
+        `${who} did not answer the L${c.level} times proposed for ${cand} within ${hours} hours${checked ? (freeTimes.length ? " (their calendar looks free, but only their own yes counts)" : " and their calendar is busy for them") : ""}. The times are not sent to the candidate until ${who} answers or is replaced; HR has been e-mailed.`,
     );
-    await afterOfferAnswer(r.orgId, r.offerId, r, c);
     return;
   }
   // A booked round: a person decides, in one click.
@@ -1110,6 +1127,6 @@ async function closeWindow(r: Row, c: Ctx) {
     r.orgId,
     c.applicationId,
     (cand) =>
-      `${who} has not answered ${cand}'s L${c.level} interview time within ${hours} hours${checked ? " and their calendar is busy then" : " and their calendar could not be checked"}. Approve the stand-in the Interview coordinator proposes, or press Send invite now on the Interviews page.`,
+      `${who} has not answered ${cand}'s L${c.level} interview time within ${hours} hours${checked ? (freeTimes.length ? " (their calendar looks free, but only their own yes counts)" : " and their calendar is busy then") : ""}. Get their yes, or approve the stand-in the Interview coordinator proposes; HR has been e-mailed.`,
   );
 }

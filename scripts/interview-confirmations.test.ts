@@ -7,7 +7,7 @@
  * Run: bun --env-file=.env.local test scripts/interview-confirmations.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const {
@@ -430,7 +430,7 @@ describe("interview confirmations", () => {
     expect((await invite(id)).filter((m) => m.status === "held")).toHaveLength(1);
   });
 
-  test("a silent panelist is reminded, then the offer goes ahead with the rest of the panel", async () => {
+  test("a silent panelist is reminded, then lapses: nothing reaches the candidate until their own yes", async () => {
     const r = await offerTwo([30, 31]);
     const tok = await tokensOf(r.offerId);
     await conf.answerConfirmation(tok[lead]!, { accept: true, okSlots: [r.slots[1]!] });
@@ -454,8 +454,8 @@ describe("interview confirmations", () => {
     expect((await reminders()).map((m) => m.to)).toEqual([second]);
     await conf.sweepPanelAnswers(orgId);
     expect(await reminders()).toHaveLength(1);
-    // The window closes; no calendar is connected, so the panelist lapses and the
-    // candidate is offered the time the rest of the panel agreed.
+    // The window closes: silence is never a yes. The panelist lapses, HR is
+    // e-mailed, and the candidate hears nothing yet.
     await back(2.5);
     await conf.sweepPanelAnswers(orgId);
     const [row] = await db
@@ -468,12 +468,61 @@ describe("interview confirmations", () => {
         ),
       );
     expect(row!.state).toBe("lapsed");
-    const [o] = await db
-      .select()
-      .from(interviewSlotOffers)
-      .where(eq(interviewSlotOffers.id, r.offerId));
-    expect(o!.slots.map((x) => Date.parse(x))).toEqual([Date.parse(r.slots[1]!)]);
-    expect(o!.linkEmailedAt).not.toBeNull();
+    const offerRow = async () =>
+      (
+        await db.select().from(interviewSlotOffers).where(eq(interviewSlotOffers.id, r.offerId))
+      )[0]!;
+    expect((await offerRow()).status).toBe("offered");
+    expect((await offerRow()).linkEmailedAt).toBeNull();
+    const hr = await db
+      .select({ heading: sql<string>`${emailOutbox.templateData}->>'heading'` })
+      .from(emailOutbox)
+      .where(
+        and(
+          eq(emailOutbox.orgId, orgId),
+          sql`${emailOutbox.idempotencyKey} like 'panel-unanswered:%'`,
+        ),
+      );
+    expect(hr.length).toBeGreaterThan(0);
+    expect(hr[0]!.heading).toContain("has not answered");
+    // Their late yes still counts: the candidate is then offered the common time.
+    const late = await conf.answerConfirmation(tok[second]!, {
+      accept: true,
+      okSlots: [r.slots[1]!],
+    });
+    expect(late).toMatchObject({ ok: true, state: "accepted" });
+    const o = await offerRow();
+    expect(o.slots.map((x) => Date.parse(x))).toEqual([Date.parse(r.slots[1]!)]);
+    expect(o.linkEmailedAt).not.toBeNull();
+  });
+
+  test("a time the candidate picked that the panel never approved holds their invite", async () => {
+    const r = await scheduleInterviewCore(
+      { orgId, actor: "candidate (AI scheduling call)" },
+      {
+        applicationId: app,
+        level: 1,
+        interviewer: "Priya",
+        interviewerEmail: lead,
+        scheduledAt: inDays(40, 11).toISOString(),
+        durationMins: 60,
+        mode: "online",
+      },
+    );
+    const mails = await invite(r.interviewId!);
+    expect(mails.length).toBeGreaterThan(0);
+    expect(mails.every((m) => m.status === "held")).toBe(true);
+  });
+
+  test("silence is never a yes (pure)", () => {
+    const t = ["2026-12-03T05:00:00.000Z"];
+    expect(conf.panelAgreed([{ party: "panelist", state: "lapsed" }])).toBe(false);
+    expect(
+      conf.commonTimes(t, [
+        { party: "panelist", state: "accepted", okSlots: null },
+        { party: "panelist", state: "lapsed", okSlots: null },
+      ]),
+    ).toEqual([]);
   });
 
   test("a silent panelist on a booked round: a stand-in is asked for, the invite stays held", async () => {

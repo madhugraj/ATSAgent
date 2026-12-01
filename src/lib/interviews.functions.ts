@@ -1165,8 +1165,8 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
     }
   }
 
-  /* Confirmations: on a round a person booked, the candidate's invite waits
-   * until every panelist accepts, then asks the candidate to confirm. A time the
+  /* Confirmations: the candidate's invite waits until every panelist accepts;
+   * on a round a person booked it then asks the candidate to confirm. A time the
    * candidate picked is theirs already (interview-confirmations.server.ts). */
   const panelPeople = [
     ...(row.interviewerEmail ? [{ name: row.interviewer, email: row.interviewerEmail }] : []),
@@ -1174,7 +1174,10 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
   ];
   const confirmations = await import("./interview-confirmations.server");
   const picked = confirmations.candidatePicked(actor);
-  const holdInvite = !picked && panelPeople.length > 0;
+  // Held until every panelist has said yes — a time the candidate picked too: a
+  // time from the offer the panel accepted is released at once (below); an
+  // alternate they never saw waits for their yes, never for their silence.
+  const holdInvite = panelPeople.length > 0;
   let candidateToken: string | null = null;
   if (interviewId) {
     try {

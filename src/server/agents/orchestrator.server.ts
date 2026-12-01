@@ -1143,8 +1143,11 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
   }
   // Booked rounds coming up: the candidate and the panel are reminded ~24 h and ~1 h before.
   try {
-    const { sweepInterviewReminders } = await import("@/lib/interview-reminders.server");
+    const { sweepInterviewReminders, sweepStartedRounds } =
+      await import("@/lib/interview-reminders.server");
     await sweepInterviewReminders(opts.orgId);
+    // A round past its start with no sign it happened: HR is asked at once.
+    await sweepStartedRounds(opts.orgId);
   } catch (err) {
     log.warn("interview.reminder_sweep_failed", { error: err as Error });
   }
