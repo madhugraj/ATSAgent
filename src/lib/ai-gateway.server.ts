@@ -1294,6 +1294,8 @@ function googleAgentBody(
   messages: AgentMessage[],
   tools: AgentToolSpec[],
   maxOutputTokens?: number,
+  thinking?: "low",
+  model?: string,
 ) {
   const contents: { role: "user" | "model"; parts: unknown[] }[] = [];
   const push = (role: "user" | "model", part: unknown) => {
@@ -1326,7 +1328,16 @@ function googleAgentBody(
     contents,
     // Thinking counts against maxOutputTokens on these models: at 8k an agent turn
     // (Voice Guard reviewing a call) spent all of it thinking and returned nothing.
-    generationConfig: { maxOutputTokens: maxOutputTokens ?? GEMINI_AGENT_MAX_OUTPUT_TOKENS },
+    generationConfig: {
+      maxOutputTokens: maxOutputTokens ?? GEMINI_AGENT_MAX_OUTPUT_TOKENS,
+      ...(thinking === "low"
+        ? {
+            thinkingConfig: /^gemini-(2\.|1\.)/.test(model ?? "")
+              ? { thinkingBudget: 512 }
+              : { thinkingLevel: "low" },
+          }
+        : {}),
+    },
     ...(tools.length
       ? {
           tools: [
@@ -1389,6 +1400,11 @@ async function aiAgentStepCall(opts: {
   feature: string;
   /** Output cap for this step (default 8192). Thinking models spend part of it on reasoning. */
   maxOutputTokens?: number;
+  /**
+   * "low" keeps a thinking model's reasoning short, for interactive turns where a
+   * person waits on the reply (the copilot). Default: the model decides.
+   */
+  thinking?: "low";
 }): Promise<AgentStepResult> {
   const cfg = opts.config ?? (await resolveAiConfig(opts.orgId));
   if (!cfg.apiKey) return NO_KEY_ERROR;
@@ -1418,7 +1434,14 @@ async function aiAgentStepCall(opts: {
   } else if (cfg.provider === "google") {
     url = `${GOOGLE_ENDPOINT}/${encodeURIComponent(cfg.model)}:generateContent`;
     headers = { ...headers, "x-goog-api-key": cfg.apiKey };
-    body = googleAgentBody(opts.system, opts.messages, tools, opts.maxOutputTokens);
+    body = googleAgentBody(
+      opts.system,
+      opts.messages,
+      tools,
+      opts.maxOutputTokens,
+      opts.thinking,
+      cfg.model,
+    );
   } else {
     url = OPENAI_ENDPOINT;
     headers = { ...headers, Authorization: `Bearer ${cfg.apiKey}` };

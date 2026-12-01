@@ -275,6 +275,8 @@ export async function runCopilotTurn(input: {
       messages,
       tools: last ? [] : specs,
       maxOutputTokens: COPILOT_MAX_OUTPUT_TOKENS,
+      // A person is waiting on the reply: keep the model's reasoning short.
+      thinking: "low",
     });
     if (!res.ok) return { answer: "", handoff: null, failed: res.message };
     if (!res.toolCalls.length) {
