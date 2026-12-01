@@ -120,6 +120,12 @@ export async function parseCv(
     schema: ParsedCvSchema,
   });
   if (!parsed.ok) return null;
+  // Years of experience come from the job dates the model extracted (merged
+  // ranges, to today), not the model's own total — models agree on dates far
+  // more than on a free-hand total, and their totals used different rules.
+  const { experienceFromJobs } = await import("./experience-years");
+  parsed.data.experience_years =
+    experienceFromJobs(parsed.data.employment_history) ?? parsed.data.experience_years;
   const { checkCvParse } = await import("../server/ai-field-issues");
   await checkCvParse({
     orgId,
