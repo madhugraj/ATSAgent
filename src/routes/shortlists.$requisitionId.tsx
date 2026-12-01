@@ -11,6 +11,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/ats";
+import { CvPreviewButton } from "@/components/CvPreview";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -273,6 +274,7 @@ function CandidateRow({
             >
               {row.name}
             </Link>
+            <CvPreviewButton candidateId={row.candidateId} candidateName={row.name} size="xs" />
             <span className="text-xs text-muted-foreground">
               {[
                 row.currentRole,

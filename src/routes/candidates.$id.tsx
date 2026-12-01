@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { CvPreviewButton } from "@/components/CvPreview";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
@@ -201,7 +202,8 @@ function CandidateDetail() {
       />
 
       {c.resume_file_path ? (
-        <div className="-mt-2">
+        <div className="-mt-2 flex gap-2">
+          <CvPreviewButton candidateId={c.id} candidateName={c.full_name} />
           <Button
             size="sm"
             variant="outline"
