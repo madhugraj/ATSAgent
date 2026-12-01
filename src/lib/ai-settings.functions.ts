@@ -274,3 +274,18 @@ export const testAiModel = createServerFn({ method: "POST" })
     }
     return outcome;
   });
+
+/**
+ * The models the organisation's stored key (or a key typed on screen, not yet
+ * saved) can use for a provider, newest first, from the provider's own list.
+ */
+export const listAiModels = createServerFn({ method: "POST" })
+  .middleware([requireRole("hr_head")])
+  .validator((data: unknown) =>
+    z.object({ provider: Provider, apiKey: z.string().max(400).optional() }).parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const { listProviderModels, readProviderKey } = await import("./ai-gateway.server");
+    const key = data.apiKey?.trim() || (await readProviderKey(context.orgId, data.provider));
+    return { models: await listProviderModels(data.provider, key) };
+  });

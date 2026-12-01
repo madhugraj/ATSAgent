@@ -229,6 +229,99 @@ async function withFallback<R extends { ok: boolean; status?: number; message?: 
   return run(fb);
 }
 
+export type ProviderModel = { id: string; label: string; created: string | null };
+
+const modelListCache = new Map<string, { at: number; models: ProviderModel[] }>();
+const MODEL_LIST_TTL_MS = 60 * 60 * 1000;
+
+/** Text-generation models only: no embeddings, speech, image, realtime or moderation models. */
+const NOT_CHAT =
+  /embed|tts|transcri|whisper|audio|realtime|image|dall-e|vision-preview|moderation|search|computer-use|aqa|imagen|veo|lyria|robotics|live|native-audio|babbage|davinci|instruct/i;
+
+/**
+ * The models this key can use, newest first, read from the provider's own model
+ * list (no tokens are spent, so there is no ledger row). Cached for an hour per
+ * key. Empty when the key is missing or the provider cannot be reached.
+ */
+export async function listProviderModels(
+  provider: AiProvider,
+  apiKey: string | null,
+): Promise<ProviderModel[]> {
+  if (!apiKey) return [];
+  const { createHash } = await import("node:crypto");
+  const cacheKey = `${provider}:${createHash("sha256").update(apiKey).digest("hex").slice(0, 16)}`;
+  const hit = modelListCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < MODEL_LIST_TTL_MS) return hit.models;
+  let models: ProviderModel[] = [];
+  try {
+    const signal = AbortSignal.timeout(15_000);
+    if (provider === "anthropic") {
+      const res = await fetch("https://api.anthropic.com/v1/models?limit=100", {
+        headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+        signal,
+      });
+      if (!res.ok) return [];
+      const j = (await res.json()) as {
+        data?: { id: string; display_name?: string; created_at?: string }[];
+      };
+      models = (j.data ?? []).map((m) => ({
+        id: m.id,
+        label: m.display_name || m.id,
+        created: m.created_at ?? null,
+      }));
+    } else if (provider === "openai") {
+      const res = await fetch("https://api.openai.com/v1/models", {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal,
+      });
+      if (!res.ok) return [];
+      const j = (await res.json()) as { data?: { id: string; created?: number }[] };
+      models = (j.data ?? [])
+        .filter((m) => /^(gpt-|o\d|chatgpt-)/i.test(m.id) && !NOT_CHAT.test(m.id))
+        .map((m) => ({
+          id: m.id,
+          label: m.id,
+          created: m.created ? new Date(m.created * 1000).toISOString() : null,
+        }));
+    } else {
+      const res = await fetch(`${GOOGLE_ENDPOINT}?pageSize=1000`, {
+        headers: { "x-goog-api-key": apiKey },
+        signal,
+      });
+      if (!res.ok) return [];
+      const j = (await res.json()) as {
+        models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[];
+      };
+      models = (j.models ?? [])
+        .filter(
+          (m) =>
+            m.name.startsWith("models/gemini") &&
+            (m.supportedGenerationMethods ?? []).includes("generateContent") &&
+            !NOT_CHAT.test(m.name),
+        )
+        .map((m) => ({
+          id: m.name.replace(/^models\//, ""),
+          label: m.displayName || m.name.replace(/^models\//, ""),
+          created: null,
+        }));
+    }
+  } catch {
+    return [];
+  }
+  // Newest first: by release date when the provider gives one, else by version in the id.
+  const version = (id: string) =>
+    (id.match(/\d+(?:[.-]\d+)?/g) ?? [])
+      .map((v) => Number(v.replace("-", ".")))
+      .find((n) => n > 0) ?? 0;
+  models.sort((a, b) =>
+    a.created && b.created
+      ? b.created.localeCompare(a.created)
+      : version(b.id) - version(a.id) || a.id.localeCompare(b.id),
+  );
+  modelListCache.set(cacheKey, { at: Date.now(), models });
+  return models;
+}
+
 /** Persist a bring-your-own-key for a provider. Blank value leaves it untouched. */
 /**
  * Denial-of-wallet guard (src/server/ai-spend-cap.ts): the refusal when the

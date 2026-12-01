@@ -30,6 +30,7 @@ import {
 import { ensureBoardIntegrations } from "@/lib/boards.functions";
 import {
   getAiSettings,
+  listAiModels,
   removeAiKey,
   saveAiLimits,
   saveAiSettings,
@@ -1313,9 +1314,10 @@ const PROVIDER_MODELS: Record<string, { id: string; label: string }[]> = {
     { id: "gpt-4o", label: "GPT-4o" },
   ],
   anthropic: [
-    { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
-    { id: "claude-opus-4-1", label: "Claude Opus 4.1" },
-    { id: "claude-3-5-haiku-latest", label: "Claude 3.5 Haiku" },
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+    { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
   ],
   google: [
     { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash — newest, fast" },
@@ -1328,6 +1330,36 @@ const PROVIDER_MODELS: Record<string, { id: string; label: string }[]> = {
     { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
   ],
 };
+
+/**
+ * Models for a provider: the live list the provider returns for this
+ * organisation's key (newest first), else the built-in list when no key is
+ * stored yet or the provider cannot be reached.
+ */
+function useProviderModels(provider: string, typedKey: string) {
+  const list = useServerFn(listAiModels);
+  const key = typedKey.trim();
+  const q = useQuery({
+    queryKey: ["ai_models", provider, key ? key.slice(-6) : "stored"],
+    enabled: Boolean(provider) && (!key || key.length > 20),
+    staleTime: 60 * 60 * 1000,
+    queryFn: () =>
+      list({
+        data: {
+          provider: provider as "openai" | "anthropic" | "google",
+          ...(key ? { apiKey: key } : {}),
+        },
+      }),
+  });
+  const live = q.data?.models ?? [];
+  return {
+    models: live.length
+      ? live.map((m) => ({ id: m.id, label: m.label }))
+      : (PROVIDER_MODELS[provider] ?? []),
+    live: live.length > 0,
+    loading: q.isFetching,
+  };
+}
 
 function HrmsConnectionCard({ row }: { row: HrmsConnection }) {
   const qc = useQueryClient();
@@ -1582,9 +1614,10 @@ function AiModelCard() {
 
   const s = settings.data;
   const activeProvider = provider ?? s?.provider ?? "openai";
-  const models = PROVIDER_MODELS[activeProvider] ?? [];
+  const { models } = useProviderModels(activeProvider, apiKey);
   const activeModel =
     model ?? (provider && provider !== s?.provider ? models[0]?.id : s?.model) ?? "";
+
   const keyStored = s?.keys?.[activeProvider as "openai" | "anthropic" | "google"];
 
   async function onSave() {
@@ -1671,7 +1704,7 @@ function AiModelCard() {
             value={activeProvider}
             onChange={(e) => {
               setProvider(e.target.value);
-              setModel(PROVIDER_MODELS[e.target.value]?.[0]?.id ?? "");
+              setModel(null);
             }}
           >
             <option value="openai">OpenAI — your own API key</option>
@@ -1814,7 +1847,7 @@ function AiFallbackBlock({
   const [busy, setBusy] = useState<"save" | "test" | null>(null);
 
   const active = provider ?? s.fallback_provider ?? "";
-  const models = active ? (PROVIDER_MODELS[active] ?? []) : [];
+  const { models } = useProviderModels(active, apiKey);
   const activeModel =
     model ??
     (provider && provider !== s.fallback_provider ? models[0]?.id : s.fallback_model) ??
@@ -1884,7 +1917,7 @@ function AiFallbackBlock({
             onChange={(e) => {
               const v = e.target.value as ProviderId | "";
               setProvider(v);
-              setModel(v ? (PROVIDER_MODELS[v]?.[0]?.id ?? "") : "");
+              setModel(null);
             }}
           >
             <option value="">None — no fallback</option>
