@@ -1781,9 +1781,187 @@ function AiModelCard() {
         ) : null}
       </div>
 
+      {s ? <AiFallbackBlock settings={s} /> : null}
       {s ? <VoiceCredentialBlock voice={s.voice} /> : null}
       {s ? <AiLimitsBlock limits={s.limits} /> : null}
     </article>
+  );
+}
+
+type ProviderId = "openai" | "anthropic" | "google";
+
+/**
+ * Secondary provider (migration 0101): when the primary refuses or fails a request
+ * (spending cap, rejected key, outage, timeout), the request is retried once here.
+ */
+function AiFallbackBlock({
+  settings: s,
+}: {
+  settings: {
+    provider: ProviderId;
+    model: string;
+    fallback_provider: ProviderId | null;
+    fallback_model: string | null;
+    keys: Record<ProviderId, boolean>;
+  };
+}) {
+  const qc = useQueryClient();
+  const save = useServerFn(saveAiSettings);
+  const test = useServerFn(testAiModel);
+  const [provider, setProvider] = useState<ProviderId | "" | null>(null);
+  const [model, setModel] = useState<string | null>(null);
+  const [apiKey, setApiKey] = useState("");
+  const [busy, setBusy] = useState<"save" | "test" | null>(null);
+
+  const active = provider ?? s.fallback_provider ?? "";
+  const models = active ? (PROVIDER_MODELS[active] ?? []) : [];
+  const activeModel =
+    model ??
+    (provider && provider !== s.fallback_provider ? models[0]?.id : s.fallback_model) ??
+    models[0]?.id ??
+    "";
+  const keyStored = active ? s.keys[active] : false;
+  const sameAsPrimary = active === s.provider && activeModel === s.model;
+
+  async function onSave() {
+    setBusy("save");
+    try {
+      await save({
+        data: {
+          provider: s.provider,
+          model: s.model,
+          apiKey: "",
+          fallbackProvider: active || null,
+          fallbackModel: active ? activeModel : null,
+          fallbackApiKey: apiKey,
+        },
+      });
+      setApiKey("");
+      toast.success(active ? "Fallback model saved" : "Fallback turned off");
+      qc.invalidateQueries({ queryKey: ["ai_settings"] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function onTest() {
+    if (!active) return;
+    setBusy("test");
+    try {
+      const out = await test({
+        data: {
+          provider: active,
+          model: activeModel,
+          secondary: true,
+          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        },
+      });
+      if (out.status === "ok") toast.success(out.message);
+      else toast.error(out.message);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Test failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="mt-6 border-t pt-4">
+      <h4 className="text-sm font-semibold">Fallback model</h4>
+      <p className="mt-1 text-xs text-muted-foreground">
+        If the model above refuses or fails a request — spending cap, rejected key, outage or
+        timeout — the request is retried once on this model, billed to your key for it. Your monthly
+        token cap still applies to both.
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label>Fallback provider</Label>
+          <select
+            className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+            value={active}
+            onChange={(e) => {
+              const v = e.target.value as ProviderId | "";
+              setProvider(v);
+              setModel(v ? (PROVIDER_MODELS[v]?.[0]?.id ?? "") : "");
+            }}
+          >
+            <option value="">None — no fallback</option>
+            <option value="openai">OpenAI — your own API key</option>
+            <option value="anthropic">Anthropic Claude — your own API key</option>
+            <option value="google">Google Gemini — your own API key</option>
+          </select>
+        </div>
+        {active ? (
+          <div className="space-y-1.5">
+            <Label>Fallback model</Label>
+            <select
+              className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+              value={models.some((m) => m.id === activeModel) ? activeModel : "__custom"}
+              onChange={(e) => setModel(e.target.value === "__custom" ? "" : e.target.value)}
+            >
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+              <option value="__custom">Other (type an exact model id)</option>
+            </select>
+          </div>
+        ) : null}
+        {active && !models.some((m) => m.id === activeModel) ? (
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label>Fallback model id</Label>
+            <Input
+              value={activeModel}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="exact model id"
+            />
+          </div>
+        ) : null}
+        {active ? (
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label className="flex items-center gap-1.5">
+              <KeyRound className="size-3.5" />
+              {active === "openai"
+                ? "OpenAI API key"
+                : active === "anthropic"
+                  ? "Anthropic API key"
+                  : "Google Gemini API key"}
+            </Label>
+            <Input
+              type="password"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder={keyStored ? "•••••••• stored — leave blank to keep" : "paste key"}
+            />
+            {!keyStored && !apiKey.trim() ? (
+              <p className="text-xs text-destructive">No key stored for this provider yet.</p>
+            ) : null}
+          </div>
+        ) : null}
+        {sameAsPrimary ? (
+          <p className="text-xs text-destructive sm:col-span-2">
+            Pick a different provider or model than the primary.
+          </p>
+        ) : null}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          onClick={onSave}
+          disabled={busy !== null || sameAsPrimary || (Boolean(active) && !activeModel)}
+        >
+          {busy === "save" ? <Loader2 className="size-3.5 animate-spin" /> : null} Save fallback
+        </Button>
+        {active ? (
+          <Button size="sm" variant="outline" onClick={onTest} disabled={busy !== null}>
+            {busy === "test" ? <Loader2 className="size-3.5 animate-spin" /> : null} Test fallback
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

@@ -490,3 +490,13 @@ mandatory document type has been validated.
 - A verdict counts only through citations that resolve to the candidate's own stored
   claims; anything else is treated as missing evidence. The score is computed in code.
 - Matching never changes a stage, rejects or contacts anyone; it only ranks.
+
+## AI fallback provider (migration 0101)
+
+- The fallback uses only the organisation's own stored key for that provider
+  (`ai_provider_credentials`, encrypted); there is still no platform or cross-tenant key.
+- A request fails over at most once, and only on provider-side failures. The
+  organisation's own monthly AI limit is never bypassed by failing over, and calls
+  that force a config (model test, evals) never fail over.
+- Every fallback request is its own `ai_usage_events` row with `served_by_fallback`;
+  setting or clearing the fallback is audited (`ai.settings.save`).

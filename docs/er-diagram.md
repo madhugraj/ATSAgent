@@ -1118,6 +1118,8 @@ erDiagram
     timestamptz last_tested_at "nullable"
     bigint monthly_token_cap "nullable"
     integer daily_scores_per_requisition "nullable"
+    text fallback_provider "nullable"
+    text fallback_model "nullable"
     timestamptz updated_at
   }
   ai_provider_credentials {
@@ -1140,6 +1142,7 @@ erDiagram
     integer attempt
     integer duration_ms "nullable"
     boolean grounded "nullable"
+    boolean served_by_fallback
     text error_message "nullable"
     uuid agent_run_id "nullable"
     uuid requisition_id "nullable"
@@ -1555,8 +1558,8 @@ erDiagram
 | `ai_interviews` | Screening & interviews | 8 | — |
 | `ai_provider_credentials` | Communications & AI settings | 4 | (orgId+provider) |
 | `ai_redteam_checks` | — | 8 | — |
-| `ai_settings` | Communications & AI settings | 11 | (org_id) |
-| `ai_usage_events` | Communications & AI settings | 19 | — |
+| `ai_settings` | Communications & AI settings | 13 | (org_id) |
+| `ai_usage_events` | Communications & AI settings | 20 | — |
 | `applications` | Candidates & pipeline | 11 | (requisitionId+candidateId) |
 | `assessment_settings` | — | 8 | — |
 | `audit_log` | Identity & access | 10 | — |

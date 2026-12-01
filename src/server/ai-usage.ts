@@ -145,6 +145,8 @@ export async function recordAiUsage(input: {
   durationMs?: number | null;
   grounded?: boolean | null;
   errorMessage?: string | null;
+  /** Served by the organisation's secondary provider after the primary failed. */
+  servedByFallback?: boolean;
 }): Promise<void> {
   try {
     const clamp = (n: number | null | undefined) =>
@@ -162,6 +164,7 @@ export async function recordAiUsage(input: {
         promptTokens: clamp(input.promptTokens),
         completionTokens: clamp(input.completionTokens),
         totalTokens: clamp(input.totalTokens),
+        servedByFallback: input.servedByFallback ?? false,
         attempt: Math.max(1, Math.round(input.attempt ?? 1)),
         durationMs:
           input.durationMs == null || !Number.isFinite(input.durationMs)

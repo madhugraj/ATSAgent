@@ -65,7 +65,13 @@ export const DEFAULT_MODEL: Record<AiProvider, string> = {
   google: "gemini-2.5-flash",
 };
 
-export type AiConfig = { provider: AiProvider; model: string; apiKey: string | null };
+export type AiConfig = {
+  provider: AiProvider;
+  model: string;
+  apiKey: string | null;
+  /** This is the organisation's secondary provider, used after the primary failed. */
+  fallback?: boolean;
+};
 
 /** Token usage as reported by the provider — null when no usage frame arrived. */
 export type AiUsage = { promptTokens: number; completionTokens: number; totalTokens: number };
@@ -107,6 +113,7 @@ async function logUsage(
       durationMs: Date.now() - data.startedAt,
       grounded: data.grounded ?? null,
       errorMessage: data.status === "error" ? (data.message ?? null) : null,
+      servedByFallback: cfg.fallback ?? false,
     });
   } catch (e) {
     console.error("[ai-usage] logging failed", feature, e);
@@ -154,6 +161,72 @@ export async function resolveAiConfig(orgId?: string | null): Promise<AiConfig> 
   } catch {
     return fallback;
   }
+}
+
+/**
+ * The organisation's secondary provider/model with its own stored key, or null
+ * when none is set, its key is missing, or it is the same as the primary.
+ */
+export async function resolveFallbackConfig(
+  orgId: string,
+  primary?: AiConfig,
+): Promise<AiConfig | null> {
+  try {
+    const [row] = await db
+      .select({ provider: aiSettings.fallbackProvider, model: aiSettings.fallbackModel })
+      .from(aiSettings)
+      .where(eq(aiSettings.orgId, orgId))
+      .limit(1);
+    const provider = row?.provider as AiProvider | null | undefined;
+    if (!provider || !(["openai", "anthropic", "google"] as const).includes(provider)) return null;
+    const model = row?.model?.trim() || DEFAULT_MODEL[provider];
+    if (primary && primary.provider === provider && primary.model === model) return null;
+    const apiKey = await readProviderKey(orgId, provider);
+    if (!apiKey) return null;
+    return { provider, model, apiKey, fallback: true };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a failed request should be retried on the secondary provider: any
+ * provider-side failure (no or rejected key, spending cap or rate limit, outage,
+ * timeout, unknown model). Not this organisation's own monthly token cap — that
+ * limit covers every provider — and not a reply that failed schema validation.
+ */
+export function shouldFailOver(r: { ok: boolean; status?: number; message?: string }): boolean {
+  if (r.ok) return false;
+  const msg = r.message ?? "";
+  // SPEND_CAP_MESSAGE (src/server/ai-spend-cap.ts): this organisation's own monthly limit.
+  if (/monthly AI limit has been reached/i.test(msg)) return false;
+  if (/failed schema validation/i.test(msg)) return false;
+  return true;
+}
+
+/**
+ * Run a gateway call on the primary provider; when it fails in a way another
+ * provider could serve, run it once more on the organisation's secondary. Calls
+ * that force a config (model test, evals) never fail over. The ledger row of the
+ * second attempt carries served_by_fallback.
+ */
+async function withFallback<R extends { ok: boolean; status?: number; message?: string }>(
+  opts: { orgId?: string | null | undefined; config?: AiConfig; feature: string },
+  run: (config?: AiConfig) => Promise<R>,
+): Promise<R> {
+  const first = await run(opts.config);
+  if (first.ok || opts.config || !opts.orgId || !shouldFailOver(first)) return first;
+  const primary = await resolveAiConfig(opts.orgId);
+  const fb = await resolveFallbackConfig(opts.orgId, primary);
+  if (!fb) return first;
+  const { log } = await import("../server/log");
+  log.warn("ai.fallback", {
+    org_id: opts.orgId,
+    feature: opts.feature,
+    status: first.status ?? null,
+    reason: (first.message ?? "").slice(0, 200),
+  });
+  return run(fb);
 }
 
 /** Persist a bring-your-own-key for a provider. Blank value leaves it untouched. */
@@ -1527,7 +1600,7 @@ export async function aiJson<T>(
   const dated = { ...opts, system: withToday(opts.system) };
   const { withInferenceCapture, describeAttachment } = await capture();
   return withInferenceCapture(
-    () => aiJsonCall<T>(dated),
+    () => withFallback(dated, (config) => aiJsonCall<T>(config ? { ...dated, config } : dated)),
     (r, latencyMs) => ({
       orgId: opts.orgId,
       callKind: "json",
@@ -1557,7 +1630,8 @@ export async function aiResearchJson<T>(
   const dated = { ...opts, system: withToday(opts.system) };
   const { withInferenceCapture } = await capture();
   return withInferenceCapture(
-    () => aiResearchJsonCall<T>(dated),
+    () =>
+      withFallback(dated, (config) => aiResearchJsonCall<T>(config ? { ...dated, config } : dated)),
     (r, latencyMs) => ({
       orgId: opts.orgId,
       callKind: "research",
@@ -1582,7 +1656,7 @@ export async function aiAgentStep(
   const dated = { ...opts, system: withToday(opts.system) };
   const { withInferenceCapture } = await capture();
   return withInferenceCapture(
-    () => aiAgentStepCall(dated),
+    () => withFallback(dated, (config) => aiAgentStepCall(config ? { ...dated, config } : dated)),
     (r, latencyMs) => ({
       orgId: opts.orgId,
       callKind: "agent_step",

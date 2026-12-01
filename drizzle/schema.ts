@@ -1820,6 +1820,12 @@ export const aiSettings = pgTable(
     monthlyTokenCap: bigint("monthly_token_cap", { mode: "number" }),
     /** Automatic CV scorings per requisition per day (UTC); the rest wait. Null = no cap. */
     dailyScoresPerRequisition: integer("daily_scores_per_requisition"),
+    /**
+     * Secondary provider/model (migration 0101): a request the primary refuses or
+     * fails is retried once here with the organisation's own key for it. Null = none.
+     */
+    fallbackProvider: text("fallback_provider"),
+    fallbackModel: text("fallback_model"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("ai_settings_org_key").on(t.orgId)],
@@ -1902,6 +1908,8 @@ export const aiUsageEvents = pgTable(
     attempt: integer("attempt").notNull().default(1),
     durationMs: integer("duration_ms"),
     grounded: boolean("grounded"),
+    /** Served by the secondary provider after the primary failed (migration 0101). */
+    servedByFallback: boolean("served_by_fallback").notNull().default(false),
     errorMessage: text("error_message"),
     /** The agent run that caused this request (model turn or AI call inside a tool). */
     agentRunId: uuid("agent_run_id"),

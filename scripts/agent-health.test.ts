@@ -502,6 +502,28 @@ describe("rules", () => {
     }
   });
 
+  test("AI requests served by the fallback model raise a warning", async () => {
+    await db.insert(aiUsageEvents).values([
+      { orgId, feature: "copilot", provider: "x", model: "x", status: "error" as never },
+      {
+        orgId,
+        feature: "copilot",
+        provider: "y",
+        model: "y",
+        status: "ok" as never,
+        servedByFallback: true,
+      },
+    ]);
+    try {
+      await evaluate();
+      const issue = (await open()).find((i) => i.rule === "skills.ai_fallback");
+      expect(issue).toMatchObject({ agentType: "ai_gateway", severity: "warning" });
+      expect(issue!.detail).toMatchObject({ requests: 1, features: ["copilot"] });
+    } finally {
+      await db.delete(aiUsageEvents).where(eq(aiUsageEvents.orgId, orgId));
+    }
+  });
+
   test("audit gap: a completed write tool call without its audit entry is critical", async () => {
     const [def] = await db
       .insert(agentDefinitions)

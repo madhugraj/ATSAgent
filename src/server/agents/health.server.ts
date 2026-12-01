@@ -494,6 +494,26 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "skills.ai_fallback",
+    element: "skills",
+    severity: "warning",
+    description:
+      "AI requests were answered by the organisation's fallback model in the last 24 hours because the primary model refused or failed them (spending cap, rejected key, outage or timeout). Work continues, but on the secondary provider's account — fix the primary on Integrations → AI model.",
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number; features: string[] }>(sql`
+        select count(*)::int n, array_agg(distinct feature) features
+        from ai_usage_events
+        where org_id = ${orgId} and served_by_fallback
+          and created_at >= now() - interval '24 hours'
+        having count(*) > 0`);
+      return r.map((x) => ({
+        agentType: "ai_gateway",
+        title: `${x.n} AI request(s) served by the fallback model in 24 h`,
+        detail: { requests: x.n, features: x.features },
+      }));
+    },
+  },
+  {
     id: "skills.latency",
     element: "skills",
     severity: "warning",

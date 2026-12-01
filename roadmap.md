@@ -65,6 +65,11 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
       weights; reruns re-review only candidates whose profile changed; new evidence
       re-queues the organisation's requisitions. Merged, non-consented and portal-terms
       people stay out of the pool. The pool-match agent's own limits are unchanged
+- [x] AI fallback provider (migration 0101): Integrations → AI model holds a second
+      provider/model; the gateway retries a provider-side failure once on it with the
+      organisation's own key. Ledger marks `served_by_fallback`; Agent health
+      `skills.ai_fallback` warns. Copilot answers faster (relevant manual chapters only,
+      short reasoning) and reads ranked shortlists.
 - [x] Intake agent 1.6.0: read-only `get_ranked_shortlist`; on a role ranked against the
       talent pool it replies with a requirement checklist table and changes nothing.
 - [x] Unified match weights: the ranked shortlist uses the requisition's own weights
