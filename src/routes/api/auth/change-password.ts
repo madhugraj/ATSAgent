@@ -11,6 +11,7 @@ import { sessions, users } from "@db/schema";
 import { hashPassword, verifyAnyPassword } from "../../../server/password";
 import { resolveSession, SESSION_COOKIE } from "../../../server/identity";
 import { passwordProblem } from "../../../lib/password-policy";
+import { isPasswordLocked, PASSWORD_LOCKED_MESSAGE } from "../../../server/password-lock";
 
 function currentToken(request: Request): string | null {
   const header = request.headers.get("cookie");
@@ -30,6 +31,9 @@ export const Route = createFileRoute("/api/auth/change-password")({
           const session = await resolveSession(request);
           if (!session) {
             return Response.json({ error: "Not signed in." }, { status: 401 });
+          }
+          if (isPasswordLocked(session.email)) {
+            return Response.json({ error: PASSWORD_LOCKED_MESSAGE }, { status: 403 });
           }
 
           const body = (await request.json().catch(() => ({}))) as {

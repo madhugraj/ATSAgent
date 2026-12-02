@@ -73,7 +73,7 @@ export function AccountMenu() {
 
   // One shared identity query — a second queryFn on this key used to win the
   // cache race with useMe() and strip userId for every consumer.
-  const { email } = useMe();
+  const { email, passwordLocked } = useMe();
 
   const name = email ?? "You";
   const initials = String(name)
@@ -207,16 +207,18 @@ export function AccountMenu() {
           />
         </div>
         <div className="p-2">
-          <Button
-            variant="ghost"
-            className="w-full justify-start"
-            onClick={() => {
-              setOpen(false);
-              setChangeOpen(true);
-            }}
-          >
-            <KeyRound className="size-4" /> Change password
-          </Button>
+          {!passwordLocked && (
+            <Button
+              variant="ghost"
+              className="w-full justify-start"
+              onClick={() => {
+                setOpen(false);
+                setChangeOpen(true);
+              }}
+            >
+              <KeyRound className="size-4" /> Change password
+            </Button>
+          )}
           <Button
             variant="ghost"
             className="w-full justify-start"

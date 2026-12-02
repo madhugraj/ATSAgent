@@ -59,12 +59,13 @@ Recent additions to note per release: `0015_ai_usage_events.sql` (AI usage ledge
 
 ### Required — app will not boot without these
 
-| Variable                | Value / how to generate                                                                |
-| ----------------------- | -------------------------------------------------------------------------------------- |
-| `DATABASE_URL`          | `postgresql://…` Cloud SQL private IP                                                  |
-| `SESSION_SECRET`        | `openssl rand -hex 32` (must be ≥ 32 chars)                                            |
-| `PUBLIC_SITE_URL`       | `https://z-atsiq.yavar.ai` (used in capture links, OAuth redirects, emails)            |
-| `SECRET_ENCRYPTION_KEY` | Random 32-byte key used to encrypt organisation AI and integration credentials at rest |
+| Variable                 | Value / how to generate                                                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------- |
+| `DATABASE_URL`           | `postgresql://…` Cloud SQL private IP                                                     |
+| `SESSION_SECRET`         | `openssl rand -hex 32` (must be ≥ 32 chars)                                               |
+| `PUBLIC_SITE_URL`        | `https://z-atsiq.yavar.ai` (used in capture links, OAuth redirects, emails)               |
+| `PASSWORD_LOCKED_EMAILS` | Optional, comma-separated: shared pilot logins whose password only the platform team sets |
+| `SECRET_ENCRYPTION_KEY`  | Random 32-byte key used to encrypt organisation AI and integration credentials at rest    |
 
 ### Object storage (required for CV upload / templates / brand assets)
 

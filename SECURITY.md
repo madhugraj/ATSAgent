@@ -23,7 +23,9 @@ We credit reporters in release notes on request.
 - Authentication: first-party credentials and database-backed sessions are delivered in Secure,
   HttpOnly cookies with a bounded seven-day sliding lifetime. Password hashes use scrypt; legacy
   bcrypt hashes are upgraded after a successful sign-in. One password policy (8–128 characters with
-  upper, lower and digit) is enforced server-side on registration, reset and change.
+  upper, lower and digit) is enforced server-side on registration, reset and change. Accounts listed
+  in `PASSWORD_LOCKED_EMAILS` (shared pilot logins) cannot change or reset their password; the
+  account menu hides the option and the change/reset endpoints refuse it.
 - Authorization contract: every tenant-scoped server function uses `requireOrg`, `requireRole`,
   `requireOrgOwner` or `requirePlatformAdmin`, and every query carries an explicit `orgId`
   predicate. There is no database row-level-security fallback; server middleware and query scope

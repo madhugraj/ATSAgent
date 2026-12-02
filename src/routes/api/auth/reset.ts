@@ -9,6 +9,7 @@ import { db } from "../../../server/db";
 import { sessions, users } from "@db/schema";
 import { verifyActionToken } from "../../../server/action-token";
 import { hashPassword } from "../../../server/password";
+import { isPasswordLocked, PASSWORD_LOCKED_MESSAGE } from "../../../server/password-lock";
 import { passwordProblem } from "../../../lib/password-policy";
 
 export const Route = createFileRoute("/api/auth/reset")({
@@ -31,6 +32,15 @@ export const Route = createFileRoute("/api/auth/reset")({
               { error: "This reset link has expired. Request a new one." },
               { status: 400 },
             );
+          }
+
+          const [target] = await db
+            .select({ email: users.email })
+            .from(users)
+            .where(eq(users.id, verified.userId))
+            .limit(1);
+          if (isPasswordLocked(target?.email)) {
+            return Response.json({ error: PASSWORD_LOCKED_MESSAGE }, { status: 403 });
           }
 
           const passwordHash = await hashPassword(password);
