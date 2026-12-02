@@ -100,6 +100,7 @@ type NodeData = {
   label?: string | undefined;
   event?: string | undefined;
   timeoutHours?: number | undefined;
+  approvalLevels?: 1 | 3 | undefined;
   agentType?: string | undefined;
   goal?: string | undefined;
   field?: string | undefined;
@@ -1092,6 +1093,22 @@ function Properties({
                   {eventLabel(e)}
                 </SelectItem>
               ))}
+            </SelectContent>
+          </Select>
+          <Label className="mt-3 block text-xs">Requisition approval</Label>
+          <Select
+            value={String(d.approvalLevels ?? "org")}
+            onValueChange={(v) =>
+              setData({ approvalLevels: v === "org" ? undefined : (Number(v) as 1 | 3) })
+            }
+          >
+            <SelectTrigger className="mt-1 h-8">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="org">Organisation setting</SelectItem>
+              <SelectItem value="1">Department head only</SelectItem>
+              <SelectItem value="3">Department head → HR head → CBO</SelectItem>
             </SelectContent>
           </Select>
         </div>

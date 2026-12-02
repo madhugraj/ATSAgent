@@ -172,3 +172,92 @@ describe("one-level approval (database)", async () => {
     expect(saved.status).toBe("pending_dh");
   });
 });
+
+/** Agent mode: a workflow's trigger sets the approval levels of the role it raises. */
+describe("workflow approval levels (database)", async () => {
+  const { db } = await import("../src/server/db");
+  const { agentWorkflows, agentWorkflowVersions, auditLog, organizations, requisitions } =
+    await import("../drizzle/schema");
+  const lifecycle = await import("../src/lib/requisitions.server");
+  const { stampApprovalLevels } = await import("../src/server/agents/workflows.server");
+  const { WORKFLOW_TEMPLATES } = await import("../src/lib/workflow-templates");
+  const stamp = Date.now();
+  let orgId = "";
+  let workflowId = "";
+  const tpl = WORKFLOW_TEMPLATES.find((t) => t.id === "need-to-cv-matching-one-approval")!;
+
+  async function req(status: string) {
+    return (
+      await db
+        .insert(requisitions)
+        .values({
+          orgId,
+          code: `WL${stamp}-${Math.random().toString(36).slice(2, 7)}`,
+          title: "Data Engineer",
+          location: "Chennai",
+          status,
+        } as never)
+        .returning({ id: requisitions.id })
+    )[0]!.id;
+  }
+
+  beforeAll(async () => {
+    const url = process.env.DATABASE_URL ?? "";
+    if (!["127.0.0.1", "localhost", "::1"].includes(new URL(url).hostname))
+      throw new Error("Refusing non-local database");
+    orgId = (
+      await db
+        .insert(organizations)
+        .values({ name: "WF levels", slug: `wflvl-${stamp}`, status: "active" })
+        .returning({ id: organizations.id })
+    )[0]!.id;
+    const [wf] = await db
+      .insert(agentWorkflows)
+      .values({
+        name: `One approval ${stamp}`,
+        graph: tpl.graph,
+        status: "published",
+        version: 1,
+        publishedVersion: 1,
+      })
+      .returning({ id: agentWorkflows.id });
+    workflowId = wf!.id;
+    await db.insert(agentWorkflowVersions).values({
+      workflowId,
+      version: 1,
+      triggerEvent: "manual",
+      graph: tpl.graph,
+      hash: "h",
+      test: { version: 1, passed: true, at: "", runs: [] },
+      approvedAt: new Date(),
+    });
+  });
+  afterAll(async () => {
+    await db.delete(auditLog).where(eq(auditLog.orgId, orgId));
+    await db.delete(organizations).where(eq(organizations.id, orgId));
+    await db.delete(agentWorkflows).where(eq(agentWorkflows.id, workflowId));
+  });
+
+  test("the template asks for department-head-only approval", () => {
+    expect(tpl.graph.nodes.find((n) => n.kind === "trigger")?.data.approvalLevels).toBe(1);
+  });
+
+  test("the flow stamps one level on its role, audited; the org stays on three", async () => {
+    const id = await req("pending_dh");
+    expect(await lifecycle.approvalLevelsFor(orgId, id)).toBe(3);
+    expect(await stampApprovalLevels({ orgId, workflowId, version: 1 }, id)).toBe(true);
+    expect(await lifecycle.approvalLevelsFor(orgId, id)).toBe(1);
+    expect(await lifecycle.reqApprovalLevels(orgId)).toBe(3);
+    const audit = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(and(eq(auditLog.orgId, orgId), eq(auditLog.entityId, id)));
+    expect(audit.map((a) => a.action)).toContain("requisition.approval_levels_set");
+  });
+
+  test("a role already past the department head is never re-stamped", async () => {
+    const id = await req("pending_hr");
+    expect(await stampApprovalLevels({ orgId, workflowId, version: 1 }, id)).toBe(false);
+    expect(await lifecycle.approvalLevelsFor(orgId, id)).toBe(3);
+  });
+});

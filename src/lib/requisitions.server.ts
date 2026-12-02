@@ -79,6 +79,20 @@ export async function reqApprovalLevels(orgId: string): Promise<ReqApprovalLevel
   return o?.levels === 1 ? 1 : 3;
 }
 
+/** A requisition's approval levels: its agent workflow's choice, else the organisation's. */
+export async function approvalLevelsFor(
+  orgId: string,
+  requisitionId: string,
+): Promise<ReqApprovalLevels> {
+  const [r] = await db
+    .select({ levels: requisitions.approvalLevels })
+    .from(requisitions)
+    .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)))
+    .limit(1);
+  if (r?.levels === 1 || r?.levels === 3) return r.levels;
+  return reqApprovalLevels(orgId);
+}
+
 /** The status an approval at `status` moves the requisition to under `levels`. */
 export function nextApprovalFor(
   status: ReqStatus,
@@ -280,7 +294,7 @@ export async function advanceRequisitionCore(
   // server decides the hop — a client asking for the next step of the
   // three-level chain (pending_hr) or for approved gets approved, with the
   // department head's role checked; nothing else changes.
-  const levels = await reqApprovalLevels(actor.orgId);
+  const levels = await approvalLevelsFor(actor.orgId, input.id);
   const oneLevelApproval =
     levels === 1 &&
     current.status === "pending_dh" &&
@@ -652,7 +666,8 @@ export async function saveJobDescriptionCore(
   // One-level organisations: the requisition's approval covered the role, so a
   // JD for an approved requisition is approved as it is saved.
   const coveredByReqApproval =
-    requisition.status === "approved" && (await reqApprovalLevels(actor.orgId)) === 1;
+    requisition.status === "approved" &&
+    (await approvalLevelsFor(actor.orgId, input.requisitionId)) === 1;
 
   // A JD that repeats an internal-only organisation-profile line (or makes an
   // absolute claim the never-say list forbids) is refused before it exists —

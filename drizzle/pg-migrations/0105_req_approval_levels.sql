@@ -7,3 +7,4 @@ do $$ begin
   alter table organizations add constraint organizations_req_approval_levels_check
     check (req_approval_levels in (1, 3));
 exception when duplicate_object then null; end $$;
+

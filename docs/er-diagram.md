@@ -305,6 +305,7 @@ erDiagram
     integer weight_social
     jsonb custom_weights
     jsonb approval_trail
+    smallint approval_levels "nullable"
     uuid created_by FK
     timestamptz opened_at
     timestamptz created_at
@@ -1647,7 +1648,7 @@ erDiagram
 | `profile_match_scores` | — | 19 | (requisitionId+candidateId) |
 | `rate_limit_hits` | — | 3 | — |
 | `requisition_board_postings` | — | 16 | (requisitionId+provider) |
-| `requisitions` | Requisitions & job content | 56 | (orgId+code) |
+| `requisitions` | Requisitions & job content | 57 | (orgId+code) |
 | `role_panels` | — | 9 | (requisitionId+level) |
 | `round_substitutes` | — | 11 | — |
 | `salary_benchmarks` | Intelligence | 15 | — |

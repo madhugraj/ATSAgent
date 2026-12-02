@@ -1499,8 +1499,15 @@ export async function onTaskOpened(
   if (!run.conversationId) return;
   const conv = await loadConversation(run.orgId, run.conversationId).catch(() => null);
   if (!conv) return;
-  const { reqApprovalLevels } = await import("@/lib/requisitions.server");
-  const step = taskStep(task, { reqApprovalLevels: await reqApprovalLevels(run.orgId) });
+  const { approvalLevelsFor, reqApprovalLevels } = await import("@/lib/requisitions.server");
+  const subjectId = (
+    task.proposedAction as { args?: { subject?: { type?: string; id?: string } } } | null
+  )?.args?.subject;
+  const levels =
+    subjectId?.type === "requisition" && subjectId.id
+      ? await approvalLevelsFor(run.orgId, subjectId.id)
+      : await reqApprovalLevels(run.orgId);
+  const step = taskStep(task, { reqApprovalLevels: levels });
   const tz = await orgTimeZone(conv.orgId);
   // The same brief again for the next approver: show it collapsed, not twice.
   const [prev] = await db
