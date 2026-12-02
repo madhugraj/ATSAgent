@@ -158,3 +158,48 @@ describe("role lookup", () => {
     expect(findRoleProfile(o, "pastry chef")).toBeNull();
   });
 });
+
+describe("multi-industry (staffing) organisations", () => {
+  const reqs = [
+    req("Warehouse Specialist", ["Inventory management", "WMS", "Forklift licence"], 1),
+    req("1st Level NOC Engineer", ["Network monitoring", "BGP", "OSPF"], 1),
+    req("Agricultural Engineer", ["Irrigation design", "Soil science"], 2),
+  ];
+  const o = buildOrgOntology({
+    industry: "Recruitment and staffing",
+    requisitions: reqs,
+    candidates: [],
+    confirmedTitles: [],
+    strongMatches: { [reqs[0]!.id]: 8, [reqs[2]!.id]: 11 },
+    now: NOW,
+  });
+
+  test("staffing firms get the multi-industry pack, not technology", () => {
+    expect(domainOf("Recruitment and staffing")).toBe("general");
+    expect(domainOf("Manpower outsourcing")).toBe("general");
+    expect(o.domain.name).toBe("Multi-industry");
+  });
+
+  test("roles are the organisation's own requisitions, with no seeded tech roles", () => {
+    expect(o.roles.map((r) => r.name).sort()).toEqual(
+      ["1st Level NOC Engineer", "Agricultural Engineer", "Warehouse Specialist"].sort(),
+    );
+    expect(o.roles.every((r) => r.source === "learned")).toBe(true);
+    expect(o.emerging).toEqual([]);
+  });
+
+  test("a learned role's supply is the matching engine's strong fits", () => {
+    const by = Object.fromEntries(o.roles.map((r) => [r.name, r.supply]));
+    expect(by["Warehouse Specialist"]).toBe(8);
+    expect(by["Agricultural Engineer"]).toBe(11);
+    expect(by["1st Level NOC Engineer"]).toBe(0);
+  });
+
+  test("skills land in cross-industry families", () => {
+    const fam = (skill: string) =>
+      o.families.find((f) => f.skills.some((s) => s.name === skill))?.name;
+    expect(fam("Irrigation design")).toBe("Agriculture & landscape");
+    expect(fam("BGP")).toBe("Networks & infrastructure");
+    expect(fam("Inventory management")).toBe("Warehouse & logistics");
+  });
+});

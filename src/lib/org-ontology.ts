@@ -12,7 +12,7 @@
  * architecture (master data), which marks it established.
  */
 
-export type DomainKey = "tech" | "healthcare" | "manufacturing" | "bfsi";
+export type DomainKey = "tech" | "healthcare" | "manufacturing" | "bfsi" | "general";
 type FamilySeed = { name: string; color: string; match: RegExp };
 type RoleSeed = {
   id: string;
@@ -91,6 +91,63 @@ const CLIENT_DELIVERY: FamilySeed = {
 };
 
 const PACKS: Record<DomainKey, DomainPack> = {
+  general: {
+    // Staffing firms and other multi-industry hirers: no seed roles — every role
+    // is learned from the organisation's own requisitions.
+    key: "general",
+    name: "Multi-industry",
+    families: [
+      {
+        name: "AI & software",
+        color: "#c06cff",
+        match:
+          /\b(ai|machine learning|llm|genai|generative|software|python|java|cloud|kubernetes|devops|data scien|mlops|gpu)/,
+      },
+      {
+        name: "Networks & infrastructure",
+        color: "#6c8cff",
+        match:
+          /\b(network|noc|ip|mpls|bgp|ospf|routing|switching|cisco|juniper|firewall|telecom|infrastructure|data ?cent(er|re)|server|monitoring)/,
+      },
+      {
+        name: "Engineering & maintenance",
+        color: "#f6ad55",
+        match:
+          /\b(mechanical|electrical|civil|maintenance|o&m|hvac|plc|scada|autocad|commissioning|installation|troubleshoot|technician|field service)/,
+      },
+      {
+        name: "Agriculture & landscape",
+        color: "#68d391",
+        match:
+          /\b(agri|agronom|horticult|landscap|irrigation|soil|plant|turf|crop|forestry|botan|nursery|pest)/,
+      },
+      {
+        name: "Warehouse & logistics",
+        color: "#4fd1c5",
+        match:
+          /\b(warehouse|inventory|logistic|supply chain|wms|forklift|dispatch|procurement|stock|fulfil|shipping)/,
+      },
+      {
+        name: "Sales & growth",
+        color: "#f687b3",
+        match:
+          /\b(sales|business development|account management|seller|e-?commerce|crm|marketing|negotiat|lead generation|retail)/,
+      },
+      {
+        name: "Leadership & delivery",
+        color: "#fbd38d",
+        match:
+          /\b(leadership|stakeholder|programme|program management|project management|team lead|people management|budget|contract management|strategy)/,
+      },
+      {
+        name: "Languages",
+        color: "#90cdf4",
+        match:
+          /\b(english|german|french|arabic|spanish|italian|greek|polish|dutch|portuguese|mandarin|chinese|hindi|russian|turkish)\b/,
+      },
+    ],
+    roles: [],
+  },
   tech: {
     key: "tech",
     name: "Technology",
@@ -357,6 +414,9 @@ export function domainOf(industry: string | null | undefined): DomainKey {
   )
     return "manufacturing";
   if (/(bank|financ|insurance|bfsi|fintech|lending|nbfc)/.test(s)) return "bfsi";
+  // Staffing and recruitment firms hire for their clients across industries.
+  if (/(staffing|recruit|manpower|outsourc|executive search|placement|multi.?industry)/.test(s))
+    return "general";
   return "tech";
 }
 
@@ -491,6 +551,12 @@ export function buildOrgOntology(input: {
   candidates: OntologyCandidate[];
   /** Role titles a person already confirmed into job architecture (master data). */
   confirmedTitles: string[];
+  /**
+   * Candidates the matching engine scored as strong fits, per requisition id.
+   * Used as a learned role's supply: requirement sentences rarely equal a CV
+   * skill word for word, so keyword coverage would read zero.
+   */
+  strongMatches?: Record<string, number>;
   now?: Date;
 }): OrgOntology {
   const pack = PACKS[domainOf(input.industry)];
@@ -544,8 +610,26 @@ export function buildOrgOntology(input: {
     skills: string[];
     source: "seed" | "learned";
     demand: number;
+    reqIds?: string[];
   };
   const known: Known[] = pack.roles.map((r) => ({ ...r, source: "seed", demand: 0 }));
+  // No seed roles (multi-industry): each requisition title is a role of its own,
+  // learned from what the organisation actually asks for.
+  if (!pack.roles.length) {
+    for (const [key, g] of groups) {
+      const bundle = bundleOf(g);
+      if (!bundle.length) continue;
+      const title = [...g.titles.entries()].sort((x, y) => y[1] - x[1])[0]![0];
+      known.push({
+        id: `org-${key.replace(/[^a-z]+/g, "-")}`,
+        name: title,
+        skills: bundle.map(norm),
+        source: "learned",
+        demand: 0,
+        reqIds: g.reqs.map((r) => r.id),
+      });
+    }
+  }
   const emerging: EmergingRole[] = [];
   const pending: { key: string; g: Group; bundle: string[] }[] = [];
 
@@ -665,7 +749,10 @@ export function buildOrgOntology(input: {
     name: r.name,
     skills: r.skills,
     demand: r.demand,
-    supply: input.candidates.filter((c) => coverage(c.skills, r) >= 0.4).length,
+    supply:
+      r.reqIds && input.strongMatches
+        ? Math.max(0, ...r.reqIds.map((id) => input.strongMatches![id] ?? 0))
+        : input.candidates.filter((c) => coverage(c.skills, r) >= 0.4).length,
     source: r.source,
   }));
 

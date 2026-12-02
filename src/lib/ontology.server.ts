@@ -120,18 +120,151 @@ const ALIASES: Record<string, string> = {
 
 /** Coarse categories keep the graph readable without an external taxonomy. */
 const CATEGORY_RULES: Array<[RegExp, string]> = [
-  [/(react|angular|vue|css|html|frontend|next\.?js|tailwind)/, "frontend"],
-  [/(node|java|python|golang|\.net|c#|spring|django|backend|php|ruby)/, "backend"],
-  [/(sql|postgres|mysql|mongo|oracle|redis|snowflake|warehouse|etl|dbt)/, "data platform"],
-  [/(machine learning|deep learning|nlp|generative ai|llm|pytorch|tensorflow|data science)/, "ai"],
-  [/(aws|azure|google cloud|kubernetes|docker|devops|terraform|ci\/cd|linux)/, "cloud & devops"],
-  [/(qa|testing|selenium|cypress|automation test)/, "quality"],
-  [/(sales|business development|account management|crm|salesforce)/, "sales"],
-  [/(marketing|seo|sem|content|campaign|brand|social media)/, "marketing"],
-  [/(recruit|payroll|hr |hris|hrms|talent|compensation)/, "people"],
-  [/(finance|accounting|audit|taxation|fp&a)/, "finance"],
-  [/(communication|leadership|stakeholder|ownership|problem solving|mentoring)/, "behavioural"],
+  [/\b(react|angular|vue|css|html|frontend|next\.?js|tailwind)\b/, "frontend"],
+  [/\b(node|java|python|golang|\.net|c#|spring|django|backend|php|ruby)\b/, "backend"],
+  [
+    /\b(sql|postgres|postgresql|mysql|mongodb|redis|snowflake|data warehouse|etl|dbt)\b/,
+    "data platform",
+  ],
+  [
+    /\b(machine learning|deep learning|nlp|generative ai|llm|pytorch|tensorflow|data science|ai)\b/,
+    "ai",
+  ],
+  [
+    /\b(aws|azure|google cloud|kubernetes|docker|devops|terraform|ci\/cd|linux)\b/,
+    "cloud & devops",
+  ],
+  [
+    /\b(noc|mpls|bgp|ospf|routing|switching|cisco|juniper|firewall|telecom|tcp\/ip|lan|wan|networking)\b/,
+    "networks & telecom",
+  ],
+  [/\b(qa|software testing|selenium|cypress|test automation)\b/, "quality"],
+  [
+    /\b(agri\w*|agronom\w*|horticultur\w*|landscap\w*|irrigation|soil|plant \w+|turf|crop\w*|botan\w*|arboricultur\w*)\b/,
+    "agriculture & landscape",
+  ],
+  [
+    /\b(mechanical|electrical|civil|hvac|plc|scada|autocad|commissioning|instrumentation)\b/,
+    "engineering & maintenance",
+  ],
+  [
+    /\b(warehous\w*|inventory|logistics|supply chain|wms|forklift|procurement|dispatch)\b/,
+    "warehouse & logistics",
+  ],
+  [
+    /\b(business development|account management|crm|salesforce|e-?commerce|negotiation|sales \w+)\b/,
+    "sales",
+  ],
+  [
+    /\b(seo|sem|content marketing|campaigns?|branding|social media|digital marketing)\b/,
+    "marketing",
+  ],
+  [/\b(recruitment|payroll|hris|hrms|talent acquisition|compensation)\b/, "people"],
+  [/\b(finance|accounting|audit|taxation|fp&a)\b/, "finance"],
+  [/\b(aws|amazon web services|cloud|google cloud platform|gcp)\b/, "cloud & devops"],
+  [
+    /\b(excel|microsoft office|ms office|jira|confluence|sap|power bi|tableau|sharepoint)\b/,
+    "business tools",
+  ],
+  [
+    /\b(compliance|security|cybersecurity|iso 27001|gdpr|risk management|governance)\b/,
+    "governance & security",
+  ],
+  [
+    /\b(english|german|french|arabic|spanish|italian|greek|polish|dutch|portuguese|mandarin|chinese|hindi|russian|turkish|romanian|bulgarian)\b/,
+    "languages",
+  ],
+  [
+    /\b(communication|leadership|stakeholder management|ownership|problem solving|mentoring|teamwork)\b/,
+    "behavioural",
+  ],
 ];
+
+/**
+ * Words CV parsers often emit as "skills" that say nothing about capability.
+ * They are not graph nodes and are never searched for in CV text (one CV
+ * listing "Availability" made it the top skill of a 1.5k-CV pool).
+ */
+const GENERIC = new Set(
+  [
+    "availability",
+    "manager",
+    "management",
+    "project",
+    "projects",
+    "development",
+    "team",
+    "teams",
+    "analysis",
+    "operations",
+    "engineering",
+    "design",
+    "tools",
+    "quality",
+    "training",
+    "planning",
+    "it",
+    "delivery",
+    "services",
+    "service",
+    "product",
+    "products",
+    "office",
+    "functional",
+    "reporting",
+    "network",
+    "support",
+    "business",
+    "technical",
+    "systems",
+    "system",
+    "solutions",
+    "process",
+    "processes",
+    "experience",
+    "work",
+    "skills",
+    "knowledge",
+    "coordination",
+    "administration",
+    "organisation",
+    "organization",
+    "research",
+    "strategy",
+    "implementation",
+    "monitoring",
+    "documentation",
+    "maintenance",
+    "customer",
+    "client",
+    "clients",
+    "sales",
+    "marketing",
+    "data",
+    "software",
+    "internet",
+    "computer",
+    "computers",
+    "driving",
+    "driving licence",
+    "driving license",
+    "motivated",
+    "responsible",
+    "flexible",
+    "reliable",
+    "core",
+    "mobile",
+    "production",
+    "optimization",
+    "optimisation",
+    "collaboration",
+    "stakeholders",
+    "integration",
+    "microsoft",
+    "hardworking",
+    "detail oriented",
+  ].map((w) => w.replace(/\s+/g, "-")),
+);
 
 export function slugify(raw: string) {
   const cleaned = raw
@@ -278,15 +411,19 @@ export function buildOntology(input: {
   const nodes = new Map<string, Acc>();
 
   // Token index for CV-text mining: alias table + stored graph + parsed skills.
-  const knownSlugs = new Set<string>();
+  // Only skills at least two CVs list are searched for in CV text, so one
+  // parser's odd output cannot spread across the whole pool.
+  const listedBy = new Map<string, number>();
   for (const c of input.candidates)
-    for (const raw of c.skills ?? []) {
-      const sl = slugify(raw);
-      if (sl && sl.length >= 2) knownSlugs.add(sl);
-    }
+    for (const sl of new Set((c.skills ?? []).map((raw) => slugify(String(raw)))))
+      if (sl && sl.length >= 2) listedBy.set(sl, (listedBy.get(sl) ?? 0) + 1);
+  const knownSlugs = new Set<string>();
+  for (const [sl, n] of listedBy) if (n >= 2) knownSlugs.add(sl);
   for (const p of input.previous) knownSlugs.add(p.slug);
+  for (const sl of GENERIC) knownSlugs.delete(sl);
   const tokens = new Map<string, string>();
-  for (const [alias, slug] of Object.entries(ALIASES)) tokens.set(alias, slug);
+  for (const [alias, slug] of Object.entries(ALIASES))
+    if (!GENERIC.has(slug)) tokens.set(alias, slug);
   for (const slug of knownSlugs) tokens.set(slug.replace(/-/g, " "), slug);
   const skillIndex = indexTokens(tokens);
 
@@ -340,7 +477,7 @@ export function buildOntology(input: {
     for (const raw of [...(c.skills ?? []), ...mined.map((sl) => prettyName(sl))]) {
       if (!raw || typeof raw !== "string") continue;
       const slug = slugify(raw);
-      if (!slug || slug.length < 2) continue;
+      if (!slug || slug.length < 2 || GENERIC.has(slug)) continue;
       unique.add(slug);
       const acc = touch(slug, raw);
       acc.supply += 1;
