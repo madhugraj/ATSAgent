@@ -200,6 +200,19 @@ export const requireOrgOwner = createMiddleware({ type: "function" })
     return next({ context: { ...context, ...org } });
   });
 
+/** Whether these verified claims belong to a platform super user (same rule as requirePlatformAdmin). */
+export async function isPlatformAdminClaims(claims: unknown): Promise<boolean> {
+  const c = (claims ?? {}) as Record<string, unknown>;
+  const email = typeof c["email"] === "string" ? c["email"].toLowerCase() : undefined;
+  if (!email || !emailVerified(c)) return false;
+  const [row] = await db
+    .select({ id: platformAdmins.id })
+    .from(platformAdmins)
+    .where(eq(platformAdmins.email, email))
+    .limit(1);
+  return !!row;
+}
+
 /** Authn + platform super-user allowlist (keyed by verified email, case-insensitive). */
 export const requirePlatformAdmin = createMiddleware({ type: "function" })
   .middleware([requireIdentity])

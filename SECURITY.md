@@ -483,3 +483,6 @@ mandatory document type has been validated.
 - A verdict counts only through citations that resolve to the candidate's own stored
   claims; anything else is treated as missing evidence. The score is computed in code.
 - Matching never changes a stage, rejects or contacts anyone; it only ranks.
+
+- Requisition approval levels (`organizations.req_approval_levels`, 1 or 3) are changed only by the organisation owner and recorded as `org.req_approval_levels_changed` in `audit_log`. At one level the server, not the client, moves `pending_dh` to `approved` after checking the department-head role; JD versions are approved only when their requisition is already approved.
+- Aditi's on/off switch (`agent_policies` row for `copilot`) is changed only by a platform super user — `saveAgentPolicy` refuses any other caller whose save would flip it, and the change is audited as `agent.policy.updated`.

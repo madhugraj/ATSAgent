@@ -662,3 +662,5 @@ Study in `docs/hrms-integrations-study.md`: vendor API landscape (Keka, greytHR,
 - [ ] Run current security checks and resolve release blockers (basic scan passed; dependency scan parser blocked by URL-pinned xlsx package)
 - [ ] Publish and verify the production release (after revalidation on the clean database)
 - [x] Pre-onboarding: per-employer salary breakup captured verbatim; multi-page, scanned, merged and zipped uploads read as individual documents
+- [x] One-level requisition approval (migration 0105): an organisation owner can set Organisation → Requisition approval to "Department head only" (audited). The department head's approval is final, the server decides the hop, and a JD for the approved role is approved with it (JD agent 1.6.0 skips the review), so requisition → JD → candidate matching runs with one human approval
+- [x] Aditi on by default: with no policy row the copilot agent is on (an explicit off or the org-wide pause still stops it); only a platform super user can switch Aditi on or off (enforced in saveAgentPolicy, locked with a padlock in Agent settings); others still tune her autonomy and budgets

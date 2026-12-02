@@ -336,6 +336,8 @@ export type AgentSettingsView = {
     defaultStepsPerLeg: number;
     /** Measured over 30 days; a person applies it (docs/agentic-plan.md §5.2). */
     recommendation: import("../server/agents/autonomy.server").AutonomyRecommendation | null;
+    /** On/off is set by a platform super user only (Aditi). */
+    switchLocked: boolean;
     /** An Agent studio agent granted to this organisation (its published version). */
     studio?: { label: string; description: string; version: number; riskTier: string };
   }[];
@@ -352,6 +354,9 @@ export const agentSettings = createServerFn({ method: "GET" })
       .where(eq(agentPolicies.orgId, context.orgId));
     const roles = await rolesOf(context.userId, context.orgId);
     const by = new Map(rows.map((r) => [r.agentType, r]));
+    const { ON_BY_DEFAULT, LOCKED_SWITCH } = await import("../server/agents/policy");
+    const { isPlatformAdminClaims } = await import("./auth.middleware");
+    const superUser = await isPlatformAdminClaims(context.claims);
     const { autonomyRecommendations } = await import("../server/agents/autonomy.server");
     const { ensureAgentsRegistered } = await import("../server/agents");
     ensureAgentsRegistered();
@@ -370,7 +375,8 @@ export const agentSettings = createServerFn({ method: "GET" })
         return {
           type: a.type,
           live: isAgentLive(a.type),
-          enabled: r?.enabled ?? false,
+          enabled: r?.enabled ?? ON_BY_DEFAULT.has(a.type),
+          switchLocked: LOCKED_SWITCH.has(a.type) && !superUser,
           autonomy: r?.autonomy ?? "suggest",
           whitelistedTemplates: r?.whitelistedTemplates ?? [],
           monthlyTokenBudget: r?.monthlyTokenBudget ?? null,
@@ -391,6 +397,7 @@ export const agentSettings = createServerFn({ method: "GET" })
             type: g.type,
             live: true,
             enabled: r?.enabled ?? false,
+            switchLocked: false,
             autonomy: r?.autonomy ?? "suggest",
             whitelistedTemplates: [],
             monthlyTokenBudget: r?.monthlyTokenBudget ?? null,
@@ -469,6 +476,17 @@ export const saveAgentPolicy = createServerFn({ method: "POST" })
         throw new Error("This agent is not available to your organisation.");
       // Studio agents send nothing on their own: no pre-approved templates.
       if (data.whitelistedTemplates?.length) data.whitelistedTemplates = [];
+    }
+    // Aditi's on/off switch belongs to the platform super user: others may tune
+    // her autonomy and budgets but never flip her on or off.
+    const { LOCKED_SWITCH, loadPolicy } = await import("../server/agents/policy");
+    if (LOCKED_SWITCH.has(data.agentType)) {
+      const current = await loadPolicy(context.orgId, data.agentType as never);
+      if (data.enabled !== current.enabled) {
+        const { isPlatformAdminClaims } = await import("./auth.middleware");
+        if (!(await isPlatformAdminClaims(context.claims)))
+          throw new Error("Only a platform super user can switch Aditi on or off.");
+      }
     }
     // Every AI phone call is reviewed: the Voice Guard stays on while a phone agent is.
     if (data.agentType === "voice_guard" && !data.enabled) {
