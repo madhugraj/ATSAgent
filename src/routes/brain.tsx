@@ -2,7 +2,7 @@
  * Talent Brain (leadership and governance roles): the organisation's skill and
  * role ontology on one page — verdict and fix list (sourcing gaps, scarce,
  * emerging skills, new roles forming), the 3D role map with new-role
- * emergence (full screen, record), the skill graph with search, what changed
+ * emergence (full screen, record), where the pool falls short per role, what changed
  * in the period, the skills table and PDF / Excel reports. Relearn rebuilds
  * the ontology (the model curates families and aliases through the gateway);
  * the product super admin can switch to all organisations. /skill-ontology
@@ -14,7 +14,7 @@ import { useMemo, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 
-import { OntologyGraph } from "@/components/OntologyGraph";
+import { PoolGaps } from "@/components/PoolGaps";
 import { PageHeader } from "@/components/ats";
 import { FixList, Panel, Verdict, type FixRow, type Pill } from "@/components/ops-layout";
 import { ReportBar, useReportWindow } from "@/components/report-bar";
@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePlatform } from "@/hooks/usePlatform";
 import { readTalentBrain, rebuildTalentBrain, type TalentBrain } from "@/lib/ontology.functions";
-import { readOrgOntology, type OrgOntology } from "@/lib/org-ontology.functions";
+import { readOrgOntology, readPoolGaps, type OrgOntology } from "@/lib/org-ontology.functions";
 import { OrgOntologyExplorer } from "@/components/OrgOntologyExplorer";
 import { downloadOntologyReport } from "@/lib/agent-reports";
 
@@ -131,6 +131,13 @@ function TalentBrainPage() {
   const org = useQuery({
     queryKey: ["org-ontology"],
     queryFn: () => readOrgOntology(),
+    staleTime: 60_000,
+    retry: false,
+    enabled: scope === "org",
+  });
+  const gaps = useQuery({
+    queryKey: ["pool-gaps"],
+    queryFn: () => readPoolGaps(),
     staleTime: 60_000,
     retry: false,
     enabled: scope === "org",
@@ -324,84 +331,17 @@ function TalentBrainPage() {
           )}
 
           <Panel
-            title="Skill graph"
-            hint={`${d.stats.nodeCount} skills · ${d.stats.edgeCount} co-occurrence links · click a skill for detail`}
+            title="Where your pool falls short"
+            hint="Must-haves per open role · share of reviewed candidates whose CV shows it"
           >
-            <div className="relative mx-4 mt-2 max-w-sm">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Find a skill or capability family"
-                className="h-8 pl-9 text-[0.8125rem]"
-              />
-            </div>
-            {d.nodes.length === 0 ? (
+            {gaps.isLoading ? (
+              <p className="px-4 py-6 text-sm text-muted-foreground">Loading…</p>
+            ) : !gaps.data?.length ? (
               <p className="px-4 py-6 text-sm text-muted-foreground">
-                No skills yet — this fills in as CVs and requisitions arrive.
+                Fills in once roles are ranked on Shortlists.
               </p>
             ) : (
-              <div className="px-2 py-2">
-                <OntologyGraph
-                  nodes={view.active.filter(matches)}
-                  edges={d.edges}
-                  selected={selected}
-                  onSelect={(slug) => setSelected((cur) => (cur === slug ? null : slug))}
-                />
-              </div>
-            )}
-            {sel && (
-              <div className="border-t border-border bg-muted/30 px-4 py-3 text-[0.8125rem]">
-                <div className="flex items-start justify-between gap-3">
-                  <p className="font-semibold">
-                    {sel.name}{" "}
-                    <span className="font-normal text-muted-foreground">· {sel.category}</span>
-                  </p>
-                  <button
-                    type="button"
-                    className="text-xs text-muted-foreground hover:text-foreground"
-                    onClick={() => setSelected(null)}
-                  >
-                    Close
-                  </button>
-                </div>
-                <div className="mt-2 grid grid-cols-2 gap-3 text-xs md:grid-cols-6">
-                  <p>
-                    <span className="block text-muted-foreground">In pool</span>
-                    {sel.supply}
-                  </p>
-                  <p>
-                    <span className="block text-muted-foreground">Asked for</span>
-                    {sel.demand}
-                  </p>
-                  <p>
-                    <span className="block text-muted-foreground">Scarcity</span>
-                    {sel.scarcity}/100
-                  </p>
-                  <p>
-                    <span className="block text-muted-foreground">Evidence</span>
-                    {sel.evidence}
-                  </p>
-                  <p>
-                    <span className="block text-muted-foreground">First seen</span>
-                    {new Date(sel.firstSeenAt).toLocaleDateString()}
-                  </p>
-                  <p>
-                    <span className="block text-muted-foreground">Status</span>
-                    {sel.status}
-                  </p>
-                </div>
-                {sel.aliases.length > 0 && (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    Also written as: {sel.aliases.join(", ")}
-                  </p>
-                )}
-                {neighbours.length > 0 && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Appears with: {neighbours.join(", ")}
-                  </p>
-                )}
-              </div>
+              <PoolGaps roles={gaps.data} />
             )}
           </Panel>
 
@@ -445,6 +385,15 @@ function TalentBrainPage() {
             </Panel>
 
             <Panel title="Skills" hint="Most pressured first">
+              <div className="relative mx-4 mt-2 max-w-sm">
+                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Find a skill or capability family"
+                  className="h-8 pl-9 text-[0.8125rem]"
+                />
+              </div>
               <table className="mt-2 w-full text-[0.8125rem] tabular-nums">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -480,6 +429,59 @@ function TalentBrainPage() {
                   ))}
                 </tbody>
               </table>
+              {sel && (
+                <div className="border-t border-border bg-muted/30 px-4 py-3 text-[0.8125rem]">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="font-semibold">
+                      {sel.name}{" "}
+                      <span className="font-normal text-muted-foreground">· {sel.category}</span>
+                    </p>
+                    <button
+                      type="button"
+                      className="text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => setSelected(null)}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-3 text-xs md:grid-cols-6">
+                    <p>
+                      <span className="block text-muted-foreground">In pool</span>
+                      {sel.supply}
+                    </p>
+                    <p>
+                      <span className="block text-muted-foreground">Asked for</span>
+                      {sel.demand}
+                    </p>
+                    <p>
+                      <span className="block text-muted-foreground">Scarcity</span>
+                      {sel.scarcity}/100
+                    </p>
+                    <p>
+                      <span className="block text-muted-foreground">Evidence</span>
+                      {sel.evidence}
+                    </p>
+                    <p>
+                      <span className="block text-muted-foreground">First seen</span>
+                      {new Date(sel.firstSeenAt).toLocaleDateString()}
+                    </p>
+                    <p>
+                      <span className="block text-muted-foreground">Status</span>
+                      {sel.status}
+                    </p>
+                  </div>
+                  {sel.aliases.length > 0 && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Also written as: {sel.aliases.join(", ")}
+                    </p>
+                  )}
+                  {neighbours.length > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Appears with: {neighbours.join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
               {!needle && sorted.length > 20 && (
                 <button
                   type="button"

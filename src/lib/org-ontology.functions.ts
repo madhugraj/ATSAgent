@@ -113,3 +113,90 @@ export const confirmEmergingRole = createServerFn({ method: "POST" })
     }
     return { ok: true, name: data.name };
   });
+
+export type PoolGap = {
+  requirement: string;
+  /** Share of the role's reviewed candidates whose CV shows this must-have. */
+  metPct: number;
+  met: number;
+};
+export type RolePoolGaps = {
+  requisitionId: string;
+  title: string;
+  code: string;
+  /** Candidates whose requirements were reviewed (the role's top of the pool). */
+  reviewed: number;
+  strong: number;
+  /** Must-haves, hardest first. */
+  gaps: PoolGap[];
+};
+
+/**
+ * Where the pool falls short, per open role: for each must-have, how many of
+ * the reviewed candidates' CVs show it (from the requirement verdicts behind
+ * Shortlists). Read-only and free — no AI call.
+ */
+export const readPoolGaps = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .handler(async ({ context }): Promise<RolePoolGaps[]> => {
+    await assertRole(context.userId, context.orgId, [...ROLES]);
+    const { and, eq, sql } = await import("drizzle-orm");
+    const { profileMatchScores, requisitions } = await import("@db/schema");
+    const rows = await db
+      .select({
+        requisitionId: profileMatchScores.requisitionId,
+        title: requisitions.title,
+        code: requisitions.code,
+        requirements: profileMatchScores.requirements,
+        overall: profileMatchScores.overallScore,
+      })
+      .from(profileMatchScores)
+      .innerJoin(requisitions, eq(requisitions.id, profileMatchScores.requisitionId))
+      .where(
+        and(
+          eq(profileMatchScores.orgId, context.orgId),
+          eq(requisitions.orgId, context.orgId),
+          eq(profileMatchScores.reviewStage, "judged"),
+          sql`${requisitions.status} not in ('closed', 'rejected')`,
+        ),
+      );
+    const byReq = new Map<
+      string,
+      { title: string; code: string; reviewed: number; strong: number; tally: Map<string, number> }
+    >();
+    for (const r of rows) {
+      const g = byReq.get(r.requisitionId) ?? {
+        title: r.title,
+        code: r.code,
+        reviewed: 0,
+        strong: 0,
+        tally: new Map<string, number>(),
+      };
+      g.reviewed += 1;
+      if ((r.overall ?? 0) >= 70) g.strong += 1;
+      for (const q of r.requirements ?? []) {
+        if (q.kind !== "must" || !q.requirement) continue;
+        g.tally.set(
+          q.requirement,
+          (g.tally.get(q.requirement) ?? 0) + (q.verdict === "met" ? 1 : 0),
+        );
+      }
+      byReq.set(r.requisitionId, g);
+    }
+    return [...byReq.entries()]
+      .map(([requisitionId, g]) => ({
+        requisitionId,
+        title: g.title,
+        code: g.code,
+        reviewed: g.reviewed,
+        strong: g.strong,
+        gaps: [...g.tally.entries()]
+          .map(([requirement, met]) => ({
+            requirement,
+            met,
+            metPct: Math.round((100 * met) / Math.max(1, g.reviewed)),
+          }))
+          .sort((a, b) => a.metPct - b.metPct),
+      }))
+      .sort((a, b) => (a.gaps[0]?.metPct ?? 100) - (b.gaps[0]?.metPct ?? 100));
+  });
