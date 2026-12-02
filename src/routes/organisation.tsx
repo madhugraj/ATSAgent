@@ -177,6 +177,7 @@ function OrganisationSettings() {
     careersEmail: "",
     fiscalYearStartMonth: 4,
     hiringSlaDays: 5,
+    reqApprovalLevels: 3 as 1 | 3,
   });
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -201,6 +202,7 @@ function OrganisationSettings() {
       careersEmail: org.careers_email ?? "",
       fiscalYearStartMonth: org.fiscal_year_start_month,
       hiringSlaDays: org.hiring_sla_days ?? 5,
+      reqApprovalLevels: org.req_approval_levels === 1 ? 1 : 3,
     });
   }, [org]);
 
@@ -425,6 +427,23 @@ function OrganisationSettings() {
                     value={form.hiringSlaDays}
                     onChange={(e) => setForm({ ...form, hiringSlaDays: Number(e.target.value) })}
                   />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="req-approval" className="text-xs">
+                    Requisition approval
+                  </Label>
+                  <select
+                    id="req-approval"
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    disabled={!isOwner}
+                    value={form.reqApprovalLevels}
+                    onChange={(e) =>
+                      setForm({ ...form, reqApprovalLevels: Number(e.target.value) as 1 | 3 })
+                    }
+                  >
+                    <option value={3}>Department head → HR head → CBO</option>
+                    <option value={1}>Department head only</option>
+                  </select>
                 </div>
               </div>
               {isOwner ? (

@@ -192,7 +192,9 @@ export function registerPhase1Agents(): void {
     // organisation profile (version-tracked on the run); no behaviour change.
     // 1.5.0 (pay terms, Phase 4): states the kind of work and a contract's length once near
     // the top, exactly as the requisition gives it — never pay.
-    version: "1.5.0",
+    // 1.6.0: submit_jd_version returns the version's status; when it is already approved
+    // (one-level requisition approval) the agent requests no review.
+    version: "1.6.0",
     owner: "department_head",
     responsibility:
       "Drafts and revises the job description for an approved requisition and gets it reviewed by the department head.",
@@ -212,7 +214,10 @@ export function registerPhase1Agents(): void {
     },
     gates: ["jd", "general"],
     riskTier: "low",
-    evals: ["jd: drafts the JD and routes it to the department head"],
+    evals: [
+      "jd: drafts the JD and routes it to the department head",
+      "jd: one-level approval — the approved JD is not sent for review",
+    ],
     feature: "agent_jd",
     maxSteps: 10,
     tools: ["get_requisition", "submit_jd_version"],
@@ -220,7 +225,7 @@ export function registerPhase1Agents(): void {
       "You are the JD agent. You produce the job description for a requisition and get it reviewed.",
       "1. get_requisition to read the role and the latest JD version.",
       "2. submit_jd_version (include revisionNotes when a reviewer asked for changes — quote their feedback; when they name a JD template, pass it as templateName).",
-      "3. request_approval with subject {type: 'jd', id: <the jdId returned>} addressed to department_head, summarising the purpose and the must-haves.",
+      "3. If submit_jd_version returned status 'approved', the requisition's approval already covered the JD: do not request a review — say in one line that the JD is approved and candidate matching starts. Otherwise request_approval with subject {type: 'jd', id: <the jdId returned>} addressed to department_head, summarising the purpose and the must-haves.",
       "4. If changes are requested, submit a revised version that addresses every point, then request approval again. Stop after three revisions and hand off.",
       "An organisation profile block in your instructions (inside untrusted_data) is the organisation's approved context: write the “About us” part of the JD only from its candidate-visible lines — never from your own knowledge and never from an internal-only line — and keep every never-say rule. With no approved profile, leave the company facts out rather than inventing them (the save refuses a JD that repeats an internal-only line).",
       "Your final message is read by people: name the requisition by its code and title, never by internal ids.",
