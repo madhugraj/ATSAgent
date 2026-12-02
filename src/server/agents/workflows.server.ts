@@ -732,6 +732,10 @@ export async function startWorkflowManually(input: {
   userId: string;
   need: string;
 }): Promise<{ runId: string }> {
+  // The hiring desk, the workflow API and the console can each be the first
+  // agent code a fresh server runs: load the agents before the first step.
+  const { ensureAgentsRegistered } = await import("./index");
+  ensureAgentsRegistered();
   const [m] = (await grantedVersions(input.orgId, MANUAL_TRIGGER)).filter(
     (x) => x.workflowId === input.workflowId,
   );
