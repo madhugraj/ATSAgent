@@ -716,12 +716,24 @@ export function buildOrgOntology(input: {
   const byLower = new Map<string, string>();
   for (const s of [...skillDemand.keys(), ...skillSupply.keys()])
     if (!byLower.has(norm(s))) byLower.set(norm(s), s);
+  // Requirements are often sentences ("Experience troubleshooting outages"), so a
+  // requisition asks for a skill when the skill appears in it as a whole word.
+  const reqTexts = input.requisitions.map((r) => r.skills.join(" \n ").toLowerCase());
+  const demandOf = (s: string) => {
+    const exact = skillDemand.get(s) ?? 0;
+    const k = s.trim().toLowerCase();
+    if (k.length < 3) return exact;
+    const re = new RegExp(
+      `(^|[^a-z0-9+#])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9+#])`,
+    );
+    return Math.max(exact, reqTexts.filter((t) => re.test(t)).length);
+  };
   const famMap = new Map<string, OrgFamily>();
   for (const f of pack.families) famMap.set(f.name, { name: f.name, color: f.color, skills: [] });
   for (const [, s] of byLower) {
     const f = familyOf(s);
     const fam = famMap.get(f.name) ?? { name: f.name, color: f.color, skills: [] };
-    fam.skills.push({ name: s, demand: skillDemand.get(s) ?? 0, supply: skillSupply.get(s) ?? 0 });
+    fam.skills.push({ name: s, demand: demandOf(s), supply: skillSupply.get(s) ?? 0 });
     famMap.set(f.name, fam);
   }
   // seed role keywords keep an empty family visible with its typical skills
