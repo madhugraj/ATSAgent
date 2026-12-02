@@ -31,6 +31,8 @@ export type JdDocument = {
   /** The JD's full_text markdown. */
   fullText: string;
   brand: JdBrand;
+  /** Download name without extension (default `jd-<title>-<date>`). */
+  fileName?: string;
 };
 
 /**
@@ -264,5 +266,7 @@ export function downloadJdPdf(doc0: JdDocument, logo?: JdLogo | null) {
     .replace(/[^a-z0-9]+/gi, "-")
     .replace(/^-|-$/g, "")
     .toLowerCase();
-  doc.save(`jd-${safe || "requisition"}-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(
+    `${doc0.fileName ?? `jd-${safe || "requisition"}-${new Date().toISOString().slice(0, 10)}`}.pdf`,
+  );
 }

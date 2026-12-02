@@ -67,6 +67,11 @@ const KINDS = [
     title: "Offer letter templates",
     hint: "Letter structure, clauses and conventions for offer letters.",
   },
+  {
+    kind: "cv" as const,
+    title: "CV templates",
+    hint: "Section order, letterhead, footer and anonymising for candidate CVs you send on.",
+  },
 ];
 
 const PLACEHOLDER_CHIPS = [
@@ -101,6 +106,8 @@ type EditorState = {
   writingStyle: string;
   /** jd only — export typography. */
   fontFamily: "system" | "serif" | "mono";
+  /** cv only — initials, no contact details. */
+  anonymise: boolean;
   accentColor: string;
   layout: "banner" | "side";
   overlayOpacity: number;
@@ -139,6 +146,7 @@ function emptyEditor(kind: (typeof KINDS)[number]["kind"]): EditorState {
     signatoryDesignation: "",
     writingStyle: "",
     fontFamily: "system",
+    anonymise: false,
     accentColor: "#4f46e5",
     layout: "banner",
     overlayOpacity: 38,
@@ -181,7 +189,7 @@ function applyAnalysis(state: EditorState, s: TemplateAnalysis): EditorState {
       disclaimer: (cfg["disclaimer"] as string) ?? state.disclaimer,
     };
   }
-  if (state.kind === "jd" || state.kind === "offer_letter") {
+  if (state.kind === "jd" || state.kind === "offer_letter" || state.kind === "cv") {
     return {
       ...state,
       name,
@@ -207,13 +215,14 @@ function applyAnalysis(state: EditorState, s: TemplateAnalysis): EditorState {
         : {}),
       // jd — the accent colour is never taken from the sample's text; the
       // picker keeps the org's brand colour (see the editor's prefill).
-      ...(state.kind === "jd"
+      ...(state.kind === "jd" || state.kind === "cv"
         ? {
             letterHeader: ((cfg["headerLines"] as string[]) ?? []).join("\n"),
             letterFooter: ((cfg["footerLines"] as string[]) ?? []).join("\n"),
             writingStyle: (cfg["writingStyle"] as string) ?? state.writingStyle,
           }
         : {}),
+      ...(state.kind === "cv" ? { anonymise: cfg["anonymise"] === true } : {}),
     };
   }
   const zones = (cfg["zones"] as JobCardZone[]) ?? [];
@@ -242,7 +251,7 @@ function configFromEditor(e: EditorState) {
       disclaimer: e.disclaimer.trim() || undefined,
     };
   }
-  if (e.kind === "jd" || e.kind === "offer_letter") {
+  if (e.kind === "jd" || e.kind === "offer_letter" || e.kind === "cv") {
     const signatory =
       e.signatoryName.trim() && e.signatoryDesignation.trim()
         ? { name: e.signatoryName.trim(), designation: e.signatoryDesignation.trim() }
@@ -270,7 +279,7 @@ function configFromEditor(e: EditorState) {
             signatory,
           }
         : {}),
-      ...(e.kind === "jd"
+      ...(e.kind === "jd" || e.kind === "cv"
         ? {
             accentColor: e.accentColor,
             headerLines: e.letterHeader
@@ -285,6 +294,7 @@ function configFromEditor(e: EditorState) {
             fontFamily: e.fontFamily,
           }
         : {}),
+      ...(e.kind === "cv" ? { anonymise: e.anonymise } : {}),
     };
   }
   return {
@@ -310,7 +320,7 @@ function editorFromTemplate(t: TemplateWire): EditorState {
       disclaimer: (cfg["disclaimer"] as string) ?? "",
     };
   }
-  if (t.kind === "jd" || t.kind === "offer_letter") {
+  if (t.kind === "jd" || t.kind === "offer_letter" || t.kind === "cv") {
     return {
       ...base,
       id: t.id,
@@ -332,7 +342,7 @@ function editorFromTemplate(t: TemplateWire): EditorState {
               ((cfg["signatory"] as { designation?: string } | null)?.designation as string) ?? "",
           }
         : {}),
-      ...(t.kind === "jd"
+      ...(t.kind === "jd" || t.kind === "cv"
         ? {
             accentColor: (cfg["accentColor"] as string) ?? "#4f46e5",
             letterHeader: ((cfg["headerLines"] as string[]) ?? []).join("\n"),
@@ -341,6 +351,7 @@ function editorFromTemplate(t: TemplateWire): EditorState {
             fontFamily: (cfg["fontFamily"] as EditorState["fontFamily"] | undefined) ?? "system",
           }
         : {}),
+      ...(t.kind === "cv" ? { anonymise: cfg["anonymise"] === true } : {}),
     };
   }
   return {
@@ -372,11 +383,17 @@ function TemplateEditor({ editor, onClose }: { editor: EditorState; onClose: () 
   const brand = useQuery({
     queryKey: ["email_brand"],
     queryFn: () => getEmailBrand(),
-    enabled: state.kind === "jd" && !state.id,
+    enabled: (state.kind === "jd" || state.kind === "cv") && !state.id,
   });
   const brandPrefilled = useRef(false);
   useEffect(() => {
-    if (state.kind !== "jd" || state.id || brandPrefilled.current || !brand.data) return;
+    if (
+      (state.kind !== "jd" && state.kind !== "cv") ||
+      state.id ||
+      brandPrefilled.current ||
+      !brand.data
+    )
+      return;
     brandPrefilled.current = true;
     const color = brand.data.color?.toLowerCase();
     if (color && /^#[0-9a-fA-F]{6}$/.test(color))
@@ -521,7 +538,9 @@ function TemplateEditor({ editor, onClose }: { editor: EditorState; onClose: () 
         <DialogTitle>
           {state.id
             ? "Edit template"
-            : `New ${KINDS.find((k) => k.kind === state.kind)?.title.toLowerCase()}`}
+            : state.kind === "cv"
+              ? "New CV template"
+              : `New ${KINDS.find((k) => k.kind === state.kind)?.title.toLowerCase()}`}
         </DialogTitle>
       </DialogHeader>
       <div className="grid gap-4">
@@ -626,7 +645,7 @@ function TemplateEditor({ editor, onClose }: { editor: EditorState; onClose: () 
           </>
         )}
 
-        {(state.kind === "jd" || state.kind === "offer_letter") && (
+        {(state.kind === "jd" || state.kind === "offer_letter" || state.kind === "cv") && (
           <>
             <div>
               <Label className="mb-1.5 block text-xs text-muted-foreground">
@@ -636,24 +655,34 @@ function TemplateEditor({ editor, onClose }: { editor: EditorState; onClose: () 
                 rows={5}
                 value={state.sectionHeadings}
                 onChange={(e) => set("sectionHeadings", e.target.value)}
-                placeholder={"About the team\nWhat you'll do\nWhat we look for\nPerks & benefits"}
+                placeholder={
+                  state.kind === "cv"
+                    ? "Profile summary\nKey skills\nProfessional experience\nEducation"
+                    : "About the team\nWhat you'll do\nWhat we look for\nPerks & benefits"
+                }
               />
             </div>
             <div>
               <Label className="mb-1.5 block text-xs text-muted-foreground">
-                Boilerplate (included verbatim)
+                {state.kind === "cv"
+                  ? "Closing note (included verbatim)"
+                  : "Boilerplate (included verbatim)"}
               </Label>
               <Textarea
                 rows={3}
                 value={state.boilerplate}
                 onChange={(e) => set("boilerplate", e.target.value)}
-                placeholder="Our benefits, EOE statement, office address…"
+                placeholder={
+                  state.kind === "cv"
+                    ? "Submitted by …"
+                    : "Our benefits, EOE statement, office address…"
+                }
               />
             </div>
           </>
         )}
 
-        {state.kind === "jd" && (
+        {(state.kind === "jd" || state.kind === "cv") && (
           <>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
@@ -729,6 +758,17 @@ function TemplateEditor({ editor, onClose }: { editor: EditorState; onClose: () 
               />
             </div>
           </>
+        )}
+
+        {state.kind === "cv" && (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={state.anonymise}
+              onChange={(e) => set("anonymise", e.target.checked)}
+            />
+            Anonymise (initials, no contact details)
+          </label>
         )}
 
         {state.kind === "offer_letter" && (
@@ -1014,34 +1054,36 @@ function TemplateEditor({ editor, onClose }: { editor: EditorState; onClose: () 
           </>
         )}
 
-        <div>
-          <Label className="mb-1.5 block text-xs text-muted-foreground">
-            Extra instructions for the AI
-          </Label>
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {PLACEHOLDER_CHIPS.map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent"
-                onClick={() =>
-                  set(
-                    "instructions",
-                    `${state.instructions}${state.instructions ? " " : ""}${chip}`,
-                  )
-                }
-              >
-                {chip}
-              </button>
-            ))}
+        {state.kind !== "cv" && (
+          <div>
+            <Label className="mb-1.5 block text-xs text-muted-foreground">
+              Extra instructions for the AI
+            </Label>
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {PLACEHOLDER_CHIPS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent"
+                  onClick={() =>
+                    set(
+                      "instructions",
+                      `${state.instructions}${state.instructions ? " " : ""}${chip}`,
+                    )
+                  }
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+            <Textarea
+              rows={4}
+              value={state.instructions}
+              onChange={(e) => set("instructions", e.target.value)}
+              placeholder="e.g. Always mention the {{salary}} band if present. Never use the word 'rockstar'. Close with a question to drive comments."
+            />
           </div>
-          <Textarea
-            rows={4}
-            value={state.instructions}
-            onChange={(e) => set("instructions", e.target.value)}
-            placeholder="e.g. Always mention the {{salary}} band if present. Never use the word 'rockstar'. Close with a question to drive comments."
-          />
-        </div>
+        )}
       </div>
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>

@@ -213,7 +213,7 @@ export async function downloadJdDocx(doc0: JdDocument, logo?: JdLogo | null) {
     .toLowerCase();
   const a = document.createElement("a");
   a.href = url;
-  a.download = `jd-${safe || "requisition"}-${new Date().toISOString().slice(0, 10)}.docx`;
+  a.download = `${doc0.fileName ?? `jd-${safe || "requisition"}-${new Date().toISOString().slice(0, 10)}`}.docx`;
   a.click();
   URL.revokeObjectURL(url);
 }
