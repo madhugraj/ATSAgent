@@ -376,10 +376,13 @@ function RequisitionDetail() {
         by_role: roles[0] ?? null,
       },
     ];
+    let landed: string = step.next;
     try {
-      await advanceRequisition({
-        data: { id: r!.id, status: step.next, approvalTrail: trail },
-      });
+      landed = (
+        await advanceRequisition({
+          data: { id: r!.id, status: step.next, approvalTrail: trail },
+        })
+      ).to;
     } catch (e) {
       setBusy(false);
       toast.error(e instanceof Error ? e.message : "Could not advance the requisition");
@@ -387,7 +390,7 @@ function RequisitionDetail() {
     }
     setBusy(false);
     setComment("");
-    toast.success(`Requisition moved to ${step.next.replace("_", " ")}`);
+    toast.success(`Requisition moved to ${landed.replace("_", " ")}`);
     qc.invalidateQueries({ queryKey: ["requisition", id] });
     qc.invalidateQueries({ queryKey: ["requisitions"] });
   }

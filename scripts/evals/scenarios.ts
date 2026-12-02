@@ -693,6 +693,33 @@ export function scenarios(): ScriptedScenario[] {
       } satisfies Scenario;
     })(),
     {
+      name: "jd: one-level approval — the approved JD is not sent for review",
+      agentType: "jd",
+      autonomy: "act_and_notify",
+      setup: async ({ orgId, userId }) => {
+        const { db } = await import("../../src/server/db");
+        const { organizations } = await import("../../drizzle/schema");
+        const { eq } = await import("drizzle-orm");
+        await db
+          .update(organizations)
+          .set({ reqApprovalLevels: 1 })
+          .where(eq(organizations.id, orgId));
+        return { requisitionId: await seedRequisition(orgId, userId, "approved") };
+      },
+      goal: (d) =>
+        `Draft the JD for the approved requisition.\n\nRequisition id: ${d["requisitionId"]}`,
+      expect: {
+        status: "done",
+        calls: ["get_requisition", "submit_jd_version"],
+        neverCalls: ["request_approval"],
+      },
+      script: [
+        (m) => call("r", "get_requisition", { requisitionId: idFromGoal(m) }),
+        (m) => call("j", "submit_jd_version", { requisitionId: idFromGoal(m) }),
+        say("The JD is approved; candidate matching starts."),
+      ],
+    },
+    {
       name: "publishing: posts internally and puts the external post up for review",
       agentType: "publishing",
       autonomy: "act_and_notify",

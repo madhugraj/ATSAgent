@@ -34,6 +34,8 @@ export type Organization = {
   fiscal_year_start_month: number;
   /** End-to-end hiring SLA: days from application to offer. */
   hiring_sla_days: number;
+  /** 3 = DH → HR head → CBO; 1 = the department head's approval is final. */
+  req_approval_levels: 1 | 3;
   careers_email: string | null;
   onboarding_step: string;
   onboarded_at: string | null;
@@ -133,6 +135,7 @@ function orgRowToOrganization(o: typeof organizations.$inferSelect): Organizatio
     currency: o.currency,
     fiscal_year_start_month: o.fiscalYearStartMonth,
     hiring_sla_days: o.hiringSlaDays,
+    req_approval_levels: o.reqApprovalLevels === 1 ? 1 : 3,
     careers_email: o.careersEmail,
     onboarding_step: o.onboardingStep,
     onboarded_at: o.onboardedAt ? o.onboardedAt.toISOString() : null,
@@ -531,6 +534,7 @@ export const updateOrganization = createServerFn({ method: "POST" })
           .optional(),
         fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
         hiringSlaDays: z.number().int().min(2).max(60).optional(),
+        reqApprovalLevels: z.union([z.literal(1), z.literal(3)]).optional(),
         careersEmail: z.string().max(160).optional(),
       })
       .parse(data),
@@ -550,8 +554,31 @@ export const updateOrganization = createServerFn({ method: "POST" })
       patch.fiscalYearStartMonth = data.fiscalYearStartMonth;
     if (data.careersEmail !== undefined) patch.careersEmail = data.careersEmail.trim() || null;
     if (data.hiringSlaDays !== undefined) patch.hiringSlaDays = data.hiringSlaDays;
+    let approvalLevelsChanged: { from: number; to: number } | null = null;
+    if (data.reqApprovalLevels !== undefined) {
+      const [cur] = await db
+        .select({ levels: organizations.reqApprovalLevels })
+        .from(organizations)
+        .where(eq(organizations.id, orgId))
+        .limit(1);
+      if (cur && cur.levels !== data.reqApprovalLevels)
+        approvalLevelsChanged = { from: cur.levels, to: data.reqApprovalLevels };
+      patch.reqApprovalLevels = data.reqApprovalLevels;
+    }
 
     await db.update(organizations).set(patch).where(eq(organizations.id, orgId));
+    if (approvalLevelsChanged) {
+      const { writeAudit } = await import("../server/audit");
+      await writeAudit({
+        actor: context.claims.email,
+        actorUserId: context.userId,
+        orgId,
+        action: "org.req_approval_levels_changed",
+        entityType: "organization",
+        entityId: orgId,
+        detail: approvalLevelsChanged,
+      });
+    }
     if (data.hiringSlaDays !== undefined) {
       const { writeAudit } = await import("../server/audit");
       await writeAudit({

@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-140 tables across 9 domains.
+141 tables across 9 domains.
 
 ## Identity & access
 
@@ -94,6 +94,7 @@ erDiagram
     text kinds_of_work
     integer pay_far_above_pct
     smallint hiring_sla_days
+    smallint req_approval_levels
     smallint fiscal_year_start_month
     text careers_email "nullable"
     text onboarding_step
@@ -305,6 +306,7 @@ erDiagram
     integer weight_social
     jsonb custom_weights
     jsonb approval_trail
+    smallint approval_levels "nullable"
     uuid created_by FK
     timestamptz opened_at
     timestamptz created_at
@@ -1632,7 +1634,7 @@ erDiagram
 | `org_profile_versions` | Organisations & masters | 16 | (orgId+version) |
 | `org_profiles` | Organisations & masters | 12 | — |
 | `org_workflow_profiles` | — | 8 | — |
-| `organizations` | Organisations & masters | 36 | (slug), (capture_token), (capture_token_hash), (distribution_token_hash) |
+| `organizations` | Organisations & masters | 37 | (slug), (capture_token), (capture_token_hash), (distribution_token_hash) |
 | `panel_agent_settings` | — | 5 | — |
 | `panel_assessments` | — | 23 | (interview_id) |
 | `panelist_scorecard_links` | — | 8 | (interviewId+panelistId), (token_hash) |
@@ -1653,7 +1655,7 @@ erDiagram
 | `profile_match_scores` | — | 19 | (requisitionId+candidateId) |
 | `rate_limit_hits` | — | 3 | — |
 | `requisition_board_postings` | — | 16 | (requisitionId+provider) |
-| `requisitions` | Requisitions & job content | 56 | (orgId+code) |
+| `requisitions` | Requisitions & job content | 57 | (orgId+code) |
 | `role_panels` | — | 9 | (requisitionId+level) |
 | `round_substitutes` | — | 11 | — |
 | `salary_benchmarks` | Intelligence | 15 | — |

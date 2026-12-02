@@ -510,3 +510,9 @@ mandatory document type has been validated.
   `ai_field_issues` with its name and value shape only — never the content.
 - A CV parse that leaves education empty while the CV names a degree is recorded as
   `missing`. Agent health `skills.ai_fields_lost` turns repeated losses into a serious issue.
+
+## Requisition approval levels and the Aditi switch (migrations 0105–0106)
+
+- Requisition approval levels (`organizations.req_approval_levels`, 1 or 3) are changed only by the organisation owner and recorded as `org.req_approval_levels_changed` in `audit_log`. At one level the server, not the client, moves `pending_dh` to `approved` after checking the department-head role; JD versions are approved only when their requisition is already approved.
+- Aditi's on/off switch (`agent_policies` row for `copilot`) is changed only by a platform super user — `saveAgentPolicy` refuses any other caller whose save would flip it, and the change is audited as `agent.policy.updated`.
+- An agent workflow's requisition approval level comes only from its published, super-admin-approved version; it is stamped server-side on the workflow's own requisition before the department head decides (never after), and audited as `requisition.approval_levels_set`.

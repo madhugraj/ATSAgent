@@ -10,6 +10,7 @@ import {
   CircleCheck,
   CircleX,
   Loader2,
+  Lock,
   Pause,
   Search,
   Radio,
@@ -439,7 +440,8 @@ function AgentCard({
             <Switch
               id={`en-${row.type}`}
               checked={row.enabled}
-              disabled={!canEdit || !row.live}
+              disabled={!canEdit || !row.live || row.switchLocked}
+              title={row.switchLocked ? "Set by the platform super user" : undefined}
               onCheckedChange={(enabled) =>
                 onSave({
                   agentType: row.type,
@@ -452,6 +454,12 @@ function AgentCard({
             <Label htmlFor={`en-${row.type}`} className="text-xs text-muted-foreground">
               Enabled
             </Label>
+            {row.switchLocked ? (
+              <Lock
+                className="size-3 text-muted-foreground"
+                aria-label="Set by the platform super user"
+              />
+            ) : null}
           </div>
           <Button
             size="icon"
