@@ -488,3 +488,74 @@ export function cvToMarkdown(
 export function cvTitle(name: string, anonymise: boolean): string {
   return anonymise ? `Candidate ${initials(name)}` : name;
 }
+
+/* ---------------------------------------------------------- stock templates */
+
+export type CvLayout = {
+  /** Section headings in order (empty = the built-in order). */
+  headings: string[];
+  anonymise: boolean;
+  /** At most this many bullets per role (one-page layouts). */
+  maxBullets?: number;
+  /** Content left out of this layout. */
+  omit?: CvSlot[];
+  accentColor?: string;
+  closingNote?: string | null;
+};
+
+/**
+ * Platform stock CV templates — available to every organisation without any
+ * setup, maintained here (not per client). An organisation's own CV
+ * templates sit beside them in every picker.
+ */
+export const STOCK_CV_TEMPLATES: { key: string; name: string; layout: CvLayout }[] = [
+  {
+    key: "standard",
+    name: "Standard",
+    layout: { headings: [], anonymise: false },
+  },
+  {
+    key: "stock:client_anonymised",
+    name: "Anonymised client submission",
+    layout: {
+      headings: [
+        "Candidate overview",
+        "Core skills",
+        "Career history",
+        "Education",
+        "Certifications",
+      ],
+      anonymise: true,
+    },
+  },
+  {
+    key: "stock:one_page",
+    name: "One-page summary",
+    layout: {
+      headings: ["Summary", "Key skills", "Experience", "Education"],
+      anonymise: false,
+      maxBullets: 3,
+      omit: ["projects", "languages", "certifications"],
+    },
+  },
+];
+
+/** Apply a layout's limits to a verified CV before rendering. */
+export function applyLayout(cv: FormattedCv, layout: CvLayout): FormattedCv {
+  const omit = new Set(layout.omit ?? []);
+  return {
+    ...cv,
+    summary: omit.has("summary") ? null : cv.summary,
+    skills: omit.has("skills") ? [] : cv.skills,
+    experience: omit.has("experience")
+      ? []
+      : cv.experience.map((e) => ({
+          ...e,
+          bullets: layout.maxBullets ? e.bullets.slice(0, layout.maxBullets) : e.bullets,
+        })),
+    education: omit.has("education") ? [] : cv.education,
+    certifications: omit.has("certifications") ? [] : cv.certifications,
+    languages: omit.has("languages") ? [] : cv.languages,
+    projects: omit.has("projects") ? [] : cv.projects,
+  };
+}
