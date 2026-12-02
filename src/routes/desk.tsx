@@ -483,7 +483,8 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
     if (t.to === "rejected")
       return `Declined by the ${WHO[t.from ?? ""] ?? "approver"}${by}${note}`;
     if (t.to === "draft") return `Sent back by the ${WHO[t.from ?? ""] ?? "approver"}${by}${note}`;
-    if (t.to === "approved") return `Approved by the CBO${by}${note}`;
+    // Name the approver by where it came from: at one level the department head approves.
+    if (t.to === "approved") return `Approved by the ${WHO[t.from ?? ""] ?? "CBO"}${by}${note}`;
     if (t.from === "draft") return `Submitted for approval${by}${note}`;
     if (t.from === "rejected" || t.from === "on_hold")
       return `Corrected and resubmitted${by}${note}`;
