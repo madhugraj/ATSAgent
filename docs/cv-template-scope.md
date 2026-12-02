@@ -124,3 +124,22 @@ for any organisation (Manning first) to try it from the candidate page.
   shortlisted (10 per call, repeats while some remain). Listed in
   `SUBMISSION_TOOLS`: it only prepares drafts. Eval scenario and health rule
   `cv_format.facts_dropped` (3+ agent drafts in 7 days with 3+ facts removed).
+
+## Word template layout (2026-12-02, after the Manning sample)
+
+Importing a `.docx` CV sample now reads its layout straight from the document
+XML (`src/lib/docx-layout.ts`, no AI): the label/value **profile table**
+(rows such as Name, Visa Status, Notice Period; text already in a value cell,
+e.g. the supplier contact, is kept as fixed text), the label-cell **shading**,
+a heading colour when headings use one, and the page **header / footer
+notices**. These are stored on the CV template (`profileTable`, `tableFill`,
+`headerNote`, `footerNote`) and editable in the template editor.
+
+When a CV is formatted, empty rows are filled only from facts the CV states
+(name — initials when anonymised — location, languages, skills, current
+role, and the new `availability` / `visaStatus` fields, which the
+no-new-facts check drops when the CV does not say them); unrecognised rows
+stay blank for the recruiter. The PDF and Word exports draw the table with
+the shaded label column and print the notices (Word puts them in the real
+page header and footer). A section already shown as a table row is not
+repeated as its own section.

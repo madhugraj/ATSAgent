@@ -11,6 +11,8 @@
  */
 import { z } from "zod";
 
+import type { ProfileRow } from "./docx-layout";
+
 const str = (max: number) =>
   z.preprocess((v) => (typeof v === "string" ? v.trim().slice(0, max) : v), z.string().max(max));
 const optStr = (max: number) =>
@@ -60,6 +62,10 @@ export const FormattedCvSchema = z.object({
   certifications: list(20, 200),
   languages: list(12, 60),
   projects: list(12, 400),
+  /** Notice period / availability, only as the CV states it. */
+  availability: optStr(160),
+  /** Visa or work-permit status, only as the CV states it. */
+  visaStatus: optStr(160),
 });
 export type FormattedCv = z.infer<typeof FormattedCvSchema>;
 
@@ -67,7 +73,7 @@ export type FormattedCv = z.infer<typeof FormattedCvSchema>;
 export const FORMATTED_CV_SPEC =
   "{ headline: string | null (current role as written in the CV), summary: string | null (2-4 sentences, only facts the CV states), " +
   "skills: string[] (as written in the CV), experience: [{ title, company, location: string | null, start: string | null, end: string | null, bullets: string[] }] newest first, " +
-  "education: [{ qualification, institution, year: string | null }], certifications: string[], languages: string[], projects: string[] }";
+  "education: [{ qualification, institution, year: string | null }], certifications: string[], languages: string[], projects: string[], availability: string | null (notice period or availability exactly as the CV states it), visaStatus: string | null (visa, work-permit or citizenship status exactly as the CV states it) }";
 
 /* ---------------------------------------------------------- fact check */
 
@@ -247,6 +253,13 @@ export function verifyAgainstSource(cv: FormattedCv, source: string): VerifyResu
     });
   const phrase = (s: string) => foundIn(src, s) && numbersFound(src, s);
 
+  const keepPhrase = (label: string, v: string | null | undefined): string | null => {
+    if (!v) return null;
+    if (phrase(v)) return v;
+    dropped.push(`${label}: "${v}" is not in the CV`);
+    return null;
+  };
+
   const headline = cv.headline && phrase(cv.headline) ? cv.headline : null;
   if (cv.headline && !headline) dropped.push(`Headline: "${cv.headline}" is not in the CV`);
 
@@ -291,6 +304,8 @@ export function verifyAgainstSource(cv: FormattedCv, source: string): VerifyResu
       certifications: keepList("Certification", cv.certifications, phrase),
       languages: keepList("Language", cv.languages, phrase),
       projects: keepLines("Projects", cv.projects),
+      availability: keepPhrase("Availability", cv.availability),
+      visaStatus: keepPhrase("Visa status", cv.visaStatus),
     },
     dropped,
   };
@@ -442,6 +457,7 @@ export function cvToMarkdown(
     templateHeadings: string[];
     anonymise: boolean;
     closingNote?: string | null;
+    profileTable?: ProfileRow[];
   },
 ): string {
   const clean = (s: string) => (opts.anonymise ? scrubContact(s, opts.header) : s);
@@ -449,10 +465,24 @@ export function cvToMarkdown(
   const contact = opts.anonymise
     ? [opts.header.location]
     : [opts.header.email, opts.header.phone, opts.header.location];
-  const sub = [cv.headline, ...contact].filter(Boolean).map((s) => clean(String(s)));
+  const table = profileTableRows(cv, opts.profileTable ?? [], opts.header, opts.anonymise);
+  if (table.length) {
+    out.push("| | |", "|---|---|");
+    for (const [label, value] of table) out.push(`| ${cell(label)} | ${cell(clean(value))} |`);
+    out.push("");
+  }
+  // The table carries the role and contact details — no subtitle line under it.
+  const sub = table.length
+    ? []
+    : [cv.headline, ...contact].filter(Boolean).map((s) => clean(String(s)));
   if (sub.length) out.push(sub.join(" · "), "");
 
+  // A slot the template only shows as a table row (e.g. "Relevant skills")
+  // is not appended again as its own section.
+  const named = new Set(opts.templateHeadings.map(slotForHeading));
+  const inTable = new Set(table.map(([label]) => slotForHeading(label)));
   for (const { slot, heading } of cvSections(opts.templateHeadings)) {
+    if (inTable.has(slot) && !named.has(slot)) continue;
     const body: string[] = [];
     if (slot === "summary" && cv.summary) body.push(clean(cv.summary));
     if (slot === "skills" && cv.skills.length) body.push(cv.skills.map(clean).join(" · "));
@@ -485,6 +515,42 @@ export function cvToMarkdown(
     .trim();
 }
 
+/* ------------------------------------------------------- profile table */
+
+/** Escape a markdown table cell; line breaks become `<br>`. */
+function cell(s: string) {
+  return s.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>").trim();
+}
+
+/**
+ * The template's profile rows with values: fixed text from the template, or
+ * what the (already fact-checked) CV states for a recognised label. Unknown
+ * labels stay blank for the recruiter to complete.
+ */
+export function profileTableRows(
+  cv: FormattedCv,
+  rows: ProfileRow[],
+  header: CvHeader,
+  anonymise: boolean,
+): [string, string][] {
+  return rows.map(({ label, value }) => {
+    if (value) return [label, value];
+    const l = label.toLowerCase();
+    let v: string | null = null;
+    if (/\bname\b/.test(l) && !/supplier|contact|company|client/.test(l))
+      v = anonymise ? initials(header.name) : header.name;
+    else if (/location|based|city|country/.test(l)) v = header.location ?? null;
+    else if (/notice|availab/.test(l)) v = cv.availability ?? null;
+    else if (/visa|permit|right to work|citizen|nationality/.test(l)) v = cv.visaStatus ?? null;
+    else if (/language/.test(l)) v = cv.languages.join(", ") || null;
+    else if (/skill|technolog|competenc/.test(l)) v = cv.skills.slice(0, 12).join(", ") || null;
+    else if (/title|role|position|headline/.test(l)) v = cv.headline ?? null;
+    else if (/e-?mail/.test(l) && !anonymise) v = header.email ?? null;
+    else if (/phone|mobile|tel/.test(l) && !anonymise) v = header.phone ?? null;
+    return [label, v ?? ""];
+  });
+}
+
 export function cvTitle(name: string, anonymise: boolean): string {
   return anonymise ? `Candidate ${initials(name)}` : name;
 }
@@ -501,6 +567,7 @@ export type CvLayout = {
   omit?: CvSlot[];
   accentColor?: string;
   closingNote?: string | null;
+  profileTable?: ProfileRow[];
 };
 
 /**
