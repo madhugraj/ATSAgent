@@ -67,6 +67,7 @@ export async function resolveCvTemplate(
       headings: t.config.sections.map((s) => s.heading),
       anonymise: t.config.anonymise,
       closingNote: t.config.boilerplate ?? null,
+      profileTable: t.config.profileTable,
     },
     writingStyle: t.config.writingStyle ?? null,
     contentTemplateId: t.id,
@@ -80,6 +81,9 @@ export type CvBrand = {
   headerLines: string[];
   footerLines: string[];
   fontFamily: "system" | "serif" | "mono";
+  tableFill: string | null;
+  headerNote: string | null;
+  footerNote: string | null;
 };
 
 function brandOf(config: unknown): CvBrand {
@@ -100,6 +104,12 @@ function brandOf(config: unknown): CvBrand {
     footerLines: lines(c["footerLines"], 4),
     fontFamily:
       c["fontFamily"] === "serif" || c["fontFamily"] === "mono" ? c["fontFamily"] : "system",
+    tableFill:
+      typeof c["tableFill"] === "string" && /^#[0-9a-fA-F]{6}$/.test(c["tableFill"])
+        ? c["tableFill"]
+        : null,
+    headerNote: typeof c["headerNote"] === "string" ? c["headerNote"].slice(0, 2000) || null : null,
+    footerNote: typeof c["footerNote"] === "string" ? c["footerNote"].slice(0, 2000) || null : null,
   };
 }
 
@@ -249,6 +259,7 @@ export async function formatCvCore(opts: {
     templateHeadings: t.layout.headings,
     anonymise: t.layout.anonymise,
     closingNote: t.layout.closingNote ?? null,
+    profileTable: t.layout.profileTable ?? [],
   });
   const [row] = await db
     .insert(candidateFormattedCvs)

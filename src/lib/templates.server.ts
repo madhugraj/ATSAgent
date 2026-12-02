@@ -106,6 +106,44 @@ export type JdTemplateConfig = z.infer<typeof JdTemplateConfig>;
 export const CvTemplateConfig = JdTemplateConfig.extend({
   /** Client submission: initials for the name, no e-mail, phone or profile links. */
   anonymise: z.preprocess((v) => v === true || v === "true", z.boolean()).default(false),
+  /**
+   * Profile table at the top of the CV (label / value rows such as "Visa
+   * Status"). A value set here is fixed text (e.g. the supplier contact);
+   * null rows are filled per candidate from what the CV states.
+   */
+  profileTable: z.preprocess(
+    (v) => (Array.isArray(v) ? v.slice(0, 14) : []),
+    z
+      .array(
+        z.object({
+          label: z.string().trim().min(1).max(60),
+          value: z
+            .string()
+            .trim()
+            .max(300)
+            .nullish()
+            .transform((x) => x || null),
+        }),
+      )
+      .default([]),
+  ),
+  /** Shading of the profile table's label cells. */
+  tableFill: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .nullish()
+    .transform((x) => x ?? null),
+  /** Notices from the sample's page header / footer, printed verbatim. */
+  headerNote: z
+    .string()
+    .max(2000)
+    .nullish()
+    .transform((x) => x?.trim() || null),
+  footerNote: z
+    .string()
+    .max(2000)
+    .nullish()
+    .transform((x) => x?.trim() || null),
 });
 export type CvTemplateConfig = z.infer<typeof CvTemplateConfig>;
 

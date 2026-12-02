@@ -18,6 +18,7 @@ import {
   uploadTemplateSource,
 } from "@/lib/templates.functions";
 import { extractResumeText } from "@/lib/cv-extract";
+import { readDocxLayoutFromFile, type DocxLayout, type ProfileRow } from "@/lib/docx-layout";
 import { PageHeader } from "@/components/ats";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -108,6 +109,11 @@ type EditorState = {
   fontFamily: "system" | "serif" | "mono";
   /** cv only — initials, no contact details. */
   anonymise: boolean;
+  /** cv only — profile table rows, one per line: `Label` or `Label = fixed value` (" / " = line break). */
+  profileRows: string;
+  tableFill: string;
+  headerNote: string;
+  footerNote: string;
   accentColor: string;
   layout: "banner" | "side";
   overlayOpacity: number;
@@ -147,6 +153,10 @@ function emptyEditor(kind: (typeof KINDS)[number]["kind"]): EditorState {
     writingStyle: "",
     fontFamily: "system",
     anonymise: false,
+    profileRows: "",
+    tableFill: "",
+    headerNote: "",
+    footerNote: "",
     accentColor: "#4f46e5",
     layout: "banner",
     overlayOpacity: 38,
@@ -172,6 +182,58 @@ async function fileToBase64(file: File) {
     reader.readAsDataURL(file);
   });
   return dataUrl.split(",")[1] ?? "";
+}
+
+function profileRowsText(v: unknown): string {
+  return ((v as ProfileRow[] | undefined) ?? [])
+    .map((r) => (r.value ? `${r.label} = ${r.value.split("\n").join(" / ")}` : r.label))
+    .join("\n");
+}
+
+function profileRowsConfig(text: string): ProfileRow[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const i = line.indexOf(" = ");
+      return i < 0
+        ? { label: line, value: null }
+        : {
+            label: line.slice(0, i).trim(),
+            value:
+              line
+                .slice(i + 3)
+                .trim()
+                .split(" / ")
+                .join("\n") || null,
+          };
+    });
+}
+
+/** A Word sample's own layout (table, shading, header/footer notices) beats the text analysis. */
+function applyDocxLayout(state: EditorState, l: DocxLayout): EditorState {
+  const inTable = new Set(
+    l.profileTable
+      .flatMap((r) => [r.label, ...(r.value ?? "").split("\n")])
+      .map((x) => x.replace(/:\s*$/, "").trim().toLowerCase()),
+  );
+  return {
+    ...state,
+    ...(l.profileTable.length
+      ? {
+          profileRows: profileRowsText(l.profileTable),
+          letterHeader: state.letterHeader
+            .split("\n")
+            .filter((x) => !inTable.has(x.replace(/:\s*$/, "").trim().toLowerCase()))
+            .join("\n"),
+        }
+      : {}),
+    ...(l.tableFill ? { tableFill: l.tableFill } : {}),
+    ...(l.headingColor ? { accentColor: l.headingColor } : {}),
+    ...(l.headerNote ? { headerNote: l.headerNote } : {}),
+    ...(l.footerNote ? { footerNote: l.footerNote } : {}),
+  };
 }
 
 function applyAnalysis(state: EditorState, s: TemplateAnalysis): EditorState {
@@ -294,7 +356,15 @@ function configFromEditor(e: EditorState) {
             fontFamily: e.fontFamily,
           }
         : {}),
-      ...(e.kind === "cv" ? { anonymise: e.anonymise } : {}),
+      ...(e.kind === "cv"
+        ? {
+            anonymise: e.anonymise,
+            profileTable: profileRowsConfig(e.profileRows),
+            tableFill: e.tableFill || null,
+            headerNote: e.headerNote.trim() || null,
+            footerNote: e.footerNote.trim() || null,
+          }
+        : {}),
     };
   }
   return {
@@ -351,7 +421,15 @@ function editorFromTemplate(t: TemplateWire): EditorState {
             fontFamily: (cfg["fontFamily"] as EditorState["fontFamily"] | undefined) ?? "system",
           }
         : {}),
-      ...(t.kind === "cv" ? { anonymise: cfg["anonymise"] === true } : {}),
+      ...(t.kind === "cv"
+        ? {
+            anonymise: cfg["anonymise"] === true,
+            profileRows: profileRowsText(cfg["profileTable"]),
+            tableFill: (cfg["tableFill"] as string | null) ?? "",
+            headerNote: (cfg["headerNote"] as string | null) ?? "",
+            footerNote: (cfg["footerNote"] as string | null) ?? "",
+          }
+        : {}),
     };
   }
   return {
@@ -446,7 +524,14 @@ function TemplateEditor({ editor, onClose }: { editor: EditorState; onClose: () 
           data: { kind: state.kind, fileName: file.name, text },
         });
       }
-      setState((s) => applyAnalysis(s, suggestion));
+      const layout =
+        state.kind === "cv" && file.name.toLowerCase().endsWith(".docx")
+          ? await readDocxLayoutFromFile(await file.arrayBuffer()).catch(() => null)
+          : null;
+      setState((s) => {
+        const next = applyAnalysis(s, suggestion);
+        return layout ? applyDocxLayout(next, layout) : next;
+      });
       setAnalysisNote(
         suggestion.summary || "Template analysed — review the prefilled fields before saving.",
       );
@@ -769,6 +854,55 @@ function TemplateEditor({ editor, onClose }: { editor: EditorState; onClose: () 
             />
             Anonymise (initials, no contact details)
           </label>
+        )}
+
+        {state.kind === "cv" && (
+          <>
+            <div>
+              <Label className="mb-1.5 block text-xs text-muted-foreground">
+                Profile table (one row per line · Label = fixed value)
+              </Label>
+              <Textarea
+                rows={Math.min(10, Math.max(3, state.profileRows.split("\n").length + 1))}
+                value={state.profileRows}
+                onChange={(e) => set("profileRows", e.target.value)}
+                placeholder={"Name\nCurrent Location\nVisa Status\nNotice Period"}
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <Label className="mb-1.5 block text-xs text-muted-foreground">
+                  Table label shading
+                </Label>
+                <input
+                  type="color"
+                  className="h-9 w-full cursor-pointer rounded-md border bg-background px-1"
+                  value={state.tableFill || "#ffffff"}
+                  onChange={(e) => set("tableFill", e.target.value)}
+                />
+              </div>
+            </div>
+            <div>
+              <Label className="mb-1.5 block text-xs text-muted-foreground">
+                Page header notice
+              </Label>
+              <Textarea
+                rows={3}
+                value={state.headerNote}
+                onChange={(e) => set("headerNote", e.target.value)}
+              />
+            </div>
+            <div>
+              <Label className="mb-1.5 block text-xs text-muted-foreground">
+                Page footer notice
+              </Label>
+              <Textarea
+                rows={3}
+                value={state.footerNote}
+                onChange={(e) => set("footerNote", e.target.value)}
+              />
+            </div>
+          </>
         )}
 
         {state.kind === "offer_letter" && (
