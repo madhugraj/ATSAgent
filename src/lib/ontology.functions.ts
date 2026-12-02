@@ -206,6 +206,40 @@ function history(snapshots: Array<typeof ontologySnapshots.$inferSelect>) {
 }
 
 /** Read the stored graph (cheap) — falls back to a fresh in-memory build when empty. */
+// Building the graph is CPU-bound (seconds on a pool of a few thousand CVs), so
+// one build per organisation is shared by concurrent readers and reused for ten
+// minutes. Relearn ontology clears it. Keyed by org id; null is the platform view.
+const BRAIN_TTL_MS = 10 * 60 * 1000;
+const brainCache = new Map<
+  string,
+  {
+    at: number;
+    value: Promise<{
+      src: Awaited<ReturnType<typeof loadSources>>;
+      build: ReturnType<typeof buildOntology>;
+    }>;
+  }
+>();
+
+function cachedBuild(orgId: string | null) {
+  const key = orgId ?? "platform";
+  const hit = brainCache.get(key);
+  if (hit && Date.now() - hit.at < BRAIN_TTL_MS) return hit.value;
+  const value = (async () => {
+    const src = await loadSources(orgId);
+    const build = buildOntology({
+      candidates: src.candidates,
+      demand: src.demand,
+      previous: src.previous,
+      aiCategories: src.curated,
+    });
+    return { src, build };
+  })();
+  brainCache.set(key, { at: Date.now(), value });
+  value.catch(() => brainCache.delete(key));
+  return value;
+}
+
 export const readTalentBrain = createServerFn({ method: "POST" })
   .middleware([requireIdentity])
   .validator((input: unknown) =>
@@ -222,13 +256,7 @@ export const readTalentBrain = createServerFn({ method: "POST" })
     const orgId = platform ? null : access.orgId;
     if (!platform && !orgId) throw new Error("You are not part of an organisation yet.");
 
-    const src = await loadSources(orgId);
-    const build = buildOntology({
-      candidates: src.candidates,
-      demand: src.demand,
-      previous: src.previous,
-      aiCategories: src.curated,
-    });
+    const { src, build } = await cachedBuild(orgId);
 
     return {
       ...build,
@@ -252,6 +280,8 @@ export const rebuildTalentBrain = createServerFn({ method: "POST" })
     const access = await requireBrainAccess(context.userId, email);
     const orgId = access.orgId;
     if (!orgId) throw new Error("Choose an organisation before rebuilding its Talent Brain.");
+    brainCache.delete(orgId);
+    brainCache.delete("platform");
 
     const src = await loadSources(orgId);
 

@@ -197,20 +197,39 @@ function indexTokens(tokens: Map<string, string>): SkillIndex {
   return index;
 }
 
+function isWordAt(s: string, i: number): boolean {
+  if (i < 0 || i >= s.length) return false;
+  const c = s.charCodeAt(i);
+  return (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 43 || c === 35; // a-z 0-9 + #
+}
+
 function mineSkills(text: string | null | undefined, index: SkillIndex): string[] {
   if (!text) return [];
   const hay = text.toLowerCase();
   const found = new Set<string>();
-  for (let pos = 0; pos < hay.length; pos += 1) {
-    if (pos > 0 && WORD.test(hay[pos - 1]!)) continue;
-    const run = leadingRun(hay, pos);
-    const bucket = index.get(run);
-    if (!bucket) continue;
+  const tryAt = (pos: number, bucket: Array<{ token: string; slug: string }>) => {
     for (const { token, slug } of bucket) {
       if (found.has(slug) || !hay.startsWith(token, pos)) continue;
-      const after = pos + token.length;
-      if (after < hay.length && WORD.test(hay[after]!)) continue;
+      if (isWordAt(hay, pos + token.length)) continue;
       found.add(slug);
+    }
+  };
+  // Tokens starting with a word character can only start a maximal word run.
+  for (const m of hay.matchAll(/[a-z0-9+#]+/g)) {
+    const bucket = index.get(m[0]);
+    if (bucket) tryAt(m.index!, bucket);
+  }
+  // The few tokens that start with a symbol (".net"): find them directly.
+  const symbolic = index.get("");
+  if (symbolic) {
+    for (const { token, slug } of symbolic) {
+      for (
+        let pos = hay.indexOf(token);
+        pos !== -1 && !found.has(slug);
+        pos = hay.indexOf(token, pos + 1)
+      ) {
+        if (!isWordAt(hay, pos - 1) && !isWordAt(hay, pos + token.length)) found.add(slug);
+      }
     }
   }
   return [...found];
@@ -294,7 +313,22 @@ export function buildOntology(input: {
   }
 
   // Supply side: every candidate skill is evidence, decayed by age.
-  const pairCounts = new Map<string, { count: number; from: string; to: string }>();
+  // Pair keys are numeric (id * 2^21 + id): string keys made this loop the
+  // slowest part of the build on large pools. Insertion order is unchanged.
+  const slugIds = new Map<string, number>();
+  const slugById: string[] = [];
+  const idOf = (slug: string) => {
+    let id = slugIds.get(slug);
+    if (id === undefined) {
+      id = slugById.length;
+      slugIds.set(slug, id);
+      slugById.push(slug);
+    }
+    return id;
+  };
+  const pairCounts = new Map<number, number>();
+  const perCv: string[][] = [];
+  const cvsWith = new Map<string, number>();
   for (const c of input.candidates) {
     const observed = new Date(c.observedAt).getTime();
     const w = decay(c.observedAt, now);
@@ -318,13 +352,19 @@ export function buildOntology(input: {
       if (ageDays <= 730) acc.freshWithinTwoYears = true;
     }
     // Co-occurrence edges: which skills this organisation's people actually pair.
-    const list = [...unique].sort();
-    for (let i = 0; i < list.length; i += 1) {
-      for (let j = i + 1; j < list.length; j += 1) {
-        const key = `${list[i]}|${list[j]}`;
-        const cur = pairCounts.get(key) ?? { count: 0, from: list[i]!, to: list[j]! };
-        cur.count += 1;
-        pairCounts.set(key, cur);
+    // (Pairs are counted after this loop, once CV counts per skill are known.)
+    perCv.push([...unique].sort());
+    for (const slug of unique) cvsWith.set(slug, (cvsWith.get(slug) ?? 0) + 1);
+  }
+  // An edge needs a pair seen in at least two CVs, so a skill found in only one
+  // CV can never be on one — leaving those out keeps the result identical.
+  for (const list of perCv) {
+    const ids = list.filter((sl) => (cvsWith.get(sl) ?? 0) >= 2).map(idOf);
+    for (let i = 0; i < ids.length; i += 1) {
+      const base = ids[i]! * 2097152;
+      for (let j = i + 1; j < ids.length; j += 1) {
+        const key = base + ids[j]!;
+        pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
       }
     }
   }
@@ -383,7 +423,12 @@ export function buildOntology(input: {
   const supplyBySlug = new Map(built.map((n) => [n.slug, n.supply]));
 
   const edges: OntologyEdge[] = [];
-  for (const pair of pairCounts.values()) {
+  for (const [key, count] of pairCounts) {
+    const pair = {
+      from: slugById[Math.floor(key / 2097152)]!,
+      to: slugById[key % 2097152]!,
+      count,
+    };
     if (!liveSlugs.has(pair.from) || !liveSlugs.has(pair.to)) continue;
     const base = Math.min(supplyBySlug.get(pair.from) ?? 1, supplyBySlug.get(pair.to) ?? 1);
     const weight = Math.round((pair.count / Math.max(1, base)) * 100) / 100;
