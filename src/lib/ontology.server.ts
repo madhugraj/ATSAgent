@@ -168,16 +168,50 @@ function categorise(slug: string) {
  * canonical slugs found in the text. Bounded — only known tokens count, so free
  * prose cannot invent nodes.
  */
-function mineSkills(text: string | null | undefined, tokens: Map<string, string>): string[] {
+const WORD = /[a-z0-9+#]/;
+
+/** The leading run of word characters ([a-z0-9+#]) of s from `at`. */
+function leadingRun(s: string, at = 0): string {
+  let end = at;
+  while (end < s.length && WORD.test(s[end]!)) end += 1;
+  return s.slice(at, end);
+}
+
+type SkillIndex = Map<string, Array<{ token: string; slug: string }>>;
+
+/**
+ * Bucket tokens by their leading word run so a CV is scanned once. A token
+ * matches where it starts on a word boundary and ends on one — the same rule
+ * as `(^|[^a-z0-9+#])token([^a-z0-9+#]|$)`, but without one regex per token
+ * per CV (that took minutes on a 1.5k-CV pool and blocked the server).
+ */
+function indexTokens(tokens: Map<string, string>): SkillIndex {
+  const index: SkillIndex = new Map();
+  for (const [token, slug] of tokens) {
+    if (token.length < 2) continue;
+    const key = leadingRun(token);
+    const list = index.get(key) ?? [];
+    list.push({ token, slug });
+    index.set(key, list);
+  }
+  return index;
+}
+
+function mineSkills(text: string | null | undefined, index: SkillIndex): string[] {
   if (!text) return [];
   const hay = text.toLowerCase();
   const found = new Set<string>();
-  for (const [token, slug] of tokens) {
-    if (token.length < 2) continue;
-    const re = new RegExp(
-      `(^|[^a-z0-9+#])${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9+#]|$)`,
-    );
-    if (re.test(hay)) found.add(slug);
+  for (let pos = 0; pos < hay.length; pos += 1) {
+    if (pos > 0 && WORD.test(hay[pos - 1]!)) continue;
+    const run = leadingRun(hay, pos);
+    const bucket = index.get(run);
+    if (!bucket) continue;
+    for (const { token, slug } of bucket) {
+      if (found.has(slug) || !hay.startsWith(token, pos)) continue;
+      const after = pos + token.length;
+      if (after < hay.length && WORD.test(hay[after]!)) continue;
+      found.add(slug);
+    }
   }
   return [...found];
 }
@@ -235,6 +269,7 @@ export function buildOntology(input: {
   const tokens = new Map<string, string>();
   for (const [alias, slug] of Object.entries(ALIASES)) tokens.set(alias, slug);
   for (const slug of knownSlugs) tokens.set(slug.replace(/-/g, " "), slug);
+  const skillIndex = indexTokens(tokens);
 
   function touch(slug: string, surface: string) {
     let acc = nodes.get(slug);
@@ -267,7 +302,7 @@ export function buildOntology(input: {
     const unique = new Set<string>();
     // Skills mined straight from the CV text count exactly like parsed ones —
     // the parser misses plenty, and the pool is the evidence, not the field.
-    const mined = mineSkills(c.resumeText, tokens);
+    const mined = mineSkills(c.resumeText, skillIndex);
     for (const raw of [...(c.skills ?? []), ...mined.map((sl) => prettyName(sl))]) {
       if (!raw || typeof raw !== "string") continue;
       const slug = slugify(raw);
