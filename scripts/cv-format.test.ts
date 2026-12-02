@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 
 import {
   FormattedCvSchema,
+  STOCK_CV_TEMPLATES,
+  applyLayout,
   cvSections,
   cvTitle,
   cvToMarkdown,
@@ -289,5 +291,36 @@ describe("review fixes — anonymising", () => {
     expect(identityLeaks("Profile of Priya, Chennai", header)).toEqual(['the name "Priya"']);
     expect(identityLeaks("Call 9876543210", header)).toEqual(["the phone number"]);
     expect(identityLeaks("Candidate P. R. · Chennai", header)).toEqual([]);
+  });
+});
+
+describe("platform stock templates", () => {
+  test("Standard, anonymised and one-page exist with unique keys", () => {
+    const keys = STOCK_CV_TEMPLATES.map((t) => t.key);
+    expect(keys).toEqual(["standard", "stock:client_anonymised", "stock:one_page"]);
+    expect(
+      STOCK_CV_TEMPLATES.find((t) => t.key === "stock:client_anonymised")!.layout.anonymise,
+    ).toBe(true);
+  });
+
+  test("the one-page layout caps bullets and leaves out the long tail", () => {
+    const onePage = STOCK_CV_TEMPLATES.find((t) => t.key === "stock:one_page")!.layout;
+    const base = cv({ projects: ["Built a billing service"] });
+    const first = base.experience[0]!;
+    const out = applyLayout(
+      { ...base, experience: [{ ...first, bullets: ["a", "b", "c", "d", "e"] }] },
+      onePage,
+    );
+    expect(out.experience[0]!.bullets).toEqual(["a", "b", "c"]);
+    expect(out.projects).toEqual([]);
+    expect(out.languages).toEqual([]);
+    expect(out.certifications).toEqual([]);
+    const md = cvToMarkdown(out, {
+      header: { name: "Priya Raman" },
+      templateHeadings: onePage.headings,
+      anonymise: false,
+    });
+    expect(md).not.toContain("## Languages");
+    expect(md.indexOf("## Summary")).toBeLessThan(md.indexOf("## Experience"));
   });
 });

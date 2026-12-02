@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-139 tables across 9 domains.
+140 tables across 9 domains.
 
 ## Identity & access
 
@@ -1260,6 +1260,10 @@ erDiagram
 | `candidate_cv_versions` | `candidate_id` | `candidates` | cascade |
 | `candidate_cv_versions` | `org_id` | `organizations` | cascade |
 | `candidate_cv_versions` | `requisition_id` | `requisitions` | no action |
+| `candidate_formatted_cvs` | `agent_run_id` | `agent_runs` | no action |
+| `candidate_formatted_cvs` | `candidate_id` | `candidates` | cascade |
+| `candidate_formatted_cvs` | `created_by` | `users` | no action |
+| `candidate_formatted_cvs` | `org_id` | `organizations` | cascade |
 | `candidate_identity_keys` | `candidate_id` | `candidates` | cascade |
 | `candidate_identity_keys` | `org_id` | `organizations` | cascade |
 | `candidate_identity_keys` | `source_version_id` | `candidate_cv_versions` | no action |
@@ -1566,6 +1570,7 @@ erDiagram
 | `candidate_assessments` | Candidates & pipeline | 23 | (token) |
 | `candidate_claims` | — | 13 | — |
 | `candidate_cv_versions` | — | 15 | — |
+| `candidate_formatted_cvs` | — | 12 | — |
 | `candidate_identity_keys` | — | 7 | — |
 | `candidate_identity_settings` | — | 8 | — |
 | `candidate_merge_suggestions` | — | 12 | — |

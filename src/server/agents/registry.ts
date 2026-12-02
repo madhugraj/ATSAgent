@@ -187,6 +187,9 @@ export const SUBMISSION_TOOLS: ReadonlySet<string> = new Set([
   // The Voice Guard files its after-call review for a person (Call reviews);
   // it changes nothing on the call, the candidate or any decision.
   "submit_call_review",
+  // Prepares formatted CV drafts (CV templates); a person reviews each in
+  // Format CV or the shortlist export and decides what is downloaded or sent.
+  "submit_formatted_cvs",
 ]);
 
 export function isGateToolName(name: string): boolean {

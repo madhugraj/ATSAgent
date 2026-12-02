@@ -24,6 +24,7 @@ import {
   type ShortlistRow,
 } from "@/lib/shortlist.functions";
 import { requireRouteCapability } from "@/lib/route-guard";
+import { ShortlistCvExport } from "@/components/ShortlistCvExport";
 
 export const Route = createFileRoute("/shortlists/$requisitionId")({
   beforeLoad: requireRouteCapability,
@@ -108,6 +109,15 @@ function ShortlistPage() {
     URL.revokeObjectURL(url);
   }
 
+  const shortlistedQ = useQuery({
+    queryKey: ["shortlist", requisitionId, "shortlisted"],
+    queryFn: () => get({ data: { requisitionId, filter: "shortlisted", limit: 150 } }),
+  });
+  const shortlisted = (shortlistedQ.data?.rows ?? []).map((r) => ({
+    candidateId: r.candidateId,
+    name: r.name,
+  }));
+
   const busy = q.data?.run?.status === "queued" || q.data?.run?.status === "running";
   return (
     <div className="space-y-6">
@@ -126,6 +136,11 @@ function ShortlistPage() {
             <Button variant="outline" size="sm" onClick={() => void exportCsv()}>
               <Download className="size-4" /> CSV
             </Button>
+            <ShortlistCvExport
+              requisitionId={requisitionId}
+              code={q.data?.requisition.code ?? ""}
+              candidates={shortlisted}
+            />
           </div>
         }
       />

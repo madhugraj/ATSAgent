@@ -5488,3 +5488,34 @@ export const profileMatchRuns = pgTable(
   },
   (t) => [index("profile_match_runs_org_idx").on(t.orgId)],
 );
+
+/**
+ * CV templates (docs/cv-template-scope.md): a candidate's CV rewritten into a
+ * CV template — a draft a person reviews, edits and downloads. Written by the
+ * Format CV dialog, the shortlist export and the Intake & matching agent's
+ * submit_formatted_cvs tool. Deleted with the candidate (erasure cascades).
+ * `templateKey` is a content_templates id, `stock:<key>` for a platform stock
+ * template, or `standard`.
+ */
+export const candidateFormattedCvs = pgTable(
+  "candidate_formatted_cvs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    templateKey: text("template_key").notNull().default("standard"),
+    templateName: text("template_name").notNull().default("Standard"),
+    title: text("title").notNull(),
+    markdown: text("markdown").notNull(),
+    dropped: jsonb("dropped").$type<string[]>().notNull().default([]),
+    anonymise: boolean("anonymise").notNull().default(false),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    agentRunId: uuid("agent_run_id").references(() => agentRuns.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("candidate_formatted_cvs_candidate_idx").on(t.orgId, t.candidateId, t.createdAt)],
+);

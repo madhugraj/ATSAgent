@@ -1,6 +1,6 @@
 # CV templates — convert a raw CV into a client's format (scope)
 
-Status: M1–M3 built 2026-12-02 (branch `feat/cv-templates`); M4–M5 to do. A **platform feature**, available to every
+Status: M1–M5 built 2026-12-02 (`feat/cv-templates`, PR #149; `feat/cv-templates-m4m5` stacked). A **platform feature**, available to every
 organisation — not built for one client. Each organisation brings its own CV
 templates; the platform ships a few stock ones. Manning Global is the first
 pilot, nothing in the code is specific to them.
@@ -107,3 +107,20 @@ for any organisation (Manning first) to try it from the candidate page.
 - Exports are downloaded, not stored, so nothing new needs erasing; the
   audit row and the consent-gated training feedback name the candidate.
 - Source text is `candidates.resume_text`.
+
+## Built in M4–M5
+
+- Platform stock templates are code (`STOCK_CV_TEMPLATES` in `src/lib/cv-format.ts`):
+  Standard, Anonymised client submission, One-page summary (3 bullets per role,
+  no projects/languages/certifications). Every picker lists the organisation's
+  own CV templates first, then these.
+- Every format is stored as a draft (`candidate_formatted_cvs`, migration 0104,
+  `ON DELETE CASCADE` from candidates). Format CV reopens the newest; exports
+  audit and capture feedback against the stored draft, never client text.
+- Shortlist page **CVs**: one template for all shortlisted candidates, fresh
+  drafts (30 days) reused, the rest formatted one by one with progress,
+  zipped as branded PDFs in the browser; audited once.
+- Agent: Intake & matching 1.6.0 calls `submit_formatted_cvs` once someone is
+  shortlisted (10 per call, repeats while some remain). Listed in
+  `SUBMISSION_TOOLS`: it only prepares drafts. Eval scenario and health rule
+  `cv_format.facts_dropped` (3+ agent drafts in 7 days with 3+ facts removed).

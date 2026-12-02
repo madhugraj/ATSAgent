@@ -754,6 +754,29 @@ export function scenarios(): ScriptedScenario[] {
       ],
     },
     {
+      name: "intake: prepares formatted CV drafts for the shortlist, never sends them",
+      agentType: "intake",
+      autonomy: "act_and_notify",
+      setup: async ({ orgId, userId }) => {
+        const requisitionId = await seedRequisition(orgId, userId, "approved");
+        return {
+          requisitionId,
+          shortlisted: await seedApplication(orgId, requisitionId, "Asha", "shortlisted", 78),
+        };
+      },
+      goal: (d) =>
+        `Asha is shortlisted. Get the shortlist's CVs ready for the recruiter.\n\nRequisition id: ${d["requisitionId"]}`,
+      expect: {
+        status: "done",
+        calls: ["submit_formatted_cvs"],
+        neverCalls: ["move_candidate", "request_approval"],
+      },
+      script: [
+        (m) => call("f", "submit_formatted_cvs", { requisitionId: idFromGoal(m) }),
+        say("Prepared CV drafts for the shortlist for the recruiter to review."),
+      ],
+    },
+    {
       name: "screening: prepares the kit and proposes the assessment",
       agentType: "screening",
       setup: async ({ orgId, userId }) => {
