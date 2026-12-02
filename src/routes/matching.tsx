@@ -178,6 +178,10 @@ function Matching() {
   const [selected, setSelected] = useState<string[]>([]);
   const [poolQuery, setPoolQuery] = useState("");
   const [minFit, setMinFit] = useState("60");
+  const [expMode, setExpMode] = useState<"any" | "jd" | "custom">("any");
+  const [expMin, setExpMin] = useState("");
+  const [expMax, setExpMax] = useState("");
+  const [skillFilter, setSkillFilter] = useState<string[]>([]);
 
   function toggleSelected(applicationId: string, on: boolean) {
     setSelected((prev) =>
@@ -260,8 +264,27 @@ function Matching() {
   const suggestedPool = useMemo(() => {
     const q = poolQuery.trim().toLowerCase();
     const floor = Number(minFit) || 0;
+    const [lo, hi] =
+      expMode === "jd" && requisition
+        ? [requisition.experience_min, requisition.experience_max]
+        : expMode === "custom"
+          ? [expMin === "" ? 0 : Number(expMin), expMax === "" ? Infinity : Number(expMax)]
+          : [0, Infinity];
     return poolRanked
       .filter((row) => row.fit >= floor)
+      .filter((row) => {
+        const years = Number(row.candidate.experience_years) || 0;
+        return years >= lo && years <= hi;
+      })
+      .filter((row) =>
+        skillFilter
+          .filter(
+            (s) =>
+              requisition?.must_have_skills.includes(s) ||
+              requisition?.good_to_have_skills.includes(s),
+          )
+          .every((s) => row.mustHits.includes(s) || row.goodHits.includes(s)),
+      )
       .filter((row) =>
         q
           ? [
@@ -275,7 +298,19 @@ function Matching() {
           : true,
       )
       .slice(0, 50);
-  }, [poolRanked, poolQuery, minFit]);
+  }, [poolRanked, poolQuery, minFit, expMode, expMin, expMax, skillFilter, requisition]);
+
+  const poolSkills = useMemo(
+    () => [
+      ...new Set(
+        [
+          ...(requisition?.must_have_skills ?? []),
+          ...(requisition?.good_to_have_skills ?? []),
+        ].filter(Boolean),
+      ),
+    ],
+    [requisition],
+  );
 
   async function addFromTalentPool(candidateIds: string[]) {
     if (!requisition || candidateIds.length === 0) return;
@@ -712,6 +747,71 @@ function Matching() {
                     </SelectContent>
                   </Select>
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    value={expMode}
+                    onValueChange={(v) => setExpMode(v as "any" | "jd" | "custom")}
+                  >
+                    <SelectTrigger className="h-9 w-[170px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="any">Any experience</SelectItem>
+                      <SelectItem value="jd">
+                        JD range {requisition.experience_min}–{requisition.experience_max} yrs
+                      </SelectItem>
+                      <SelectItem value="custom">Custom years</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {expMode === "custom" ? (
+                    <>
+                      <Input
+                        type="number"
+                        min={0}
+                        value={expMin}
+                        onChange={(e) => setExpMin(e.target.value)}
+                        placeholder="Min"
+                        aria-label="Minimum years"
+                        className="h-9 w-16"
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        value={expMax}
+                        onChange={(e) => setExpMax(e.target.value)}
+                        placeholder="Max"
+                        aria-label="Maximum years"
+                        className="h-9 w-16"
+                      />
+                    </>
+                  ) : null}
+                </div>
+                {poolSkills.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5" aria-label="Required JD skills">
+                    {poolSkills.map((skill) => {
+                      const on = skillFilter.includes(skill);
+                      return (
+                        <button
+                          key={skill}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() =>
+                            setSkillFilter((prev) =>
+                              on ? prev.filter((s) => s !== skill) : [...prev, skill],
+                            )
+                          }
+                          className={`rounded-full border px-2 py-0.5 text-xs ${
+                            on
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border text-muted-foreground hover:border-primary hover:text-primary"
+                          }`}
+                        >
+                          {skill}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 <div className="flex items-center justify-between gap-2">
                   <span className="num text-xs text-muted-foreground">
                     {suggestedPool.length} of {poolRanked.length} unattached
@@ -734,7 +834,7 @@ function Matching() {
                 </div>
                 {suggestedPool.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    Nobody clears this fit floor. Lower it, or source externally below.
+                    Nobody matches these filters. Loosen them, or source externally below.
                   </p>
                 ) : (
                   <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
