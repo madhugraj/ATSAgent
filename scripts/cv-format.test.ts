@@ -5,6 +5,7 @@ import {
   cvSections,
   cvTitle,
   cvToMarkdown,
+  identityLeaks,
   initials,
   scrubContact,
   slotForHeading,
@@ -137,7 +138,10 @@ describe("anonymising", () => {
     expect(initials("priya raman")).toBe("P. R.");
     expect(cvTitle("Priya Raman", true)).toBe("Candidate P. R.");
     expect(scrubContact("Reach me at priya@x.com or +91 98765 43210, linkedin.com/in/priya")).toBe(
-      "Reach me at or ,",
+      "Reach me at or,",
+    );
+    expect(scrubContact("Shipped releases in 2015 2017 2019")).toBe(
+      "Shipped releases in 2015 2017 2019",
     );
     expect(scrubContact("Worked 2016-2018 on 3 products")).toBe("Worked 2016-2018 on 3 products");
   });
@@ -189,4 +193,101 @@ test("cv template config defaults and coercion", () => {
   expect(c.anonymise).toBe(true);
   expect(c.sections.map((s) => s.heading)).toEqual(["Profile", "Experience"]);
   expect(CvTemplateConfig.parse({}).anonymise).toBe(false);
+});
+
+describe("review fixes — no-new-facts", () => {
+  test("an invented name in prose drops the line even without a figure", () => {
+    const base = cv();
+    const first = base.experience[0]!;
+    const { cv: out } = verifyAgainstSource(
+      cv({
+        summary: "Backend engineer at Zoho. Led the migration to AWS for Deloitte.",
+        experience: [
+          { ...first, bullets: [...first.bullets, "Rolled out Kubernetes across teams"] },
+          base.experience[1]!,
+        ],
+      }),
+      SOURCE,
+    );
+    expect(out.summary).toBe("Backend engineer at Zoho.");
+    expect(out.experience[0]!.bullets).not.toContain("Rolled out Kubernetes across teams");
+  });
+
+  test("an employer must appear as a phrase, not as scattered words", () => {
+    const src = `${SOURCE}\nUsed Microsoft Excel for research reports.`;
+    const base = cv();
+    const { cv: out } = verifyAgainstSource(
+      cv({
+        experience: [
+          ...base.experience,
+          {
+            title: "Intern",
+            company: "Microsoft Research",
+            location: null,
+            start: null,
+            end: null,
+            bullets: [],
+          },
+        ],
+      }),
+      src,
+    );
+    expect(out.experience.map((e) => e.company)).not.toContain("Microsoft Research");
+  });
+
+  test("a percentage must be a percentage and a month must match", () => {
+    const src = "Zoho Corporation, Jan 2019 - Present\n- Mentored 40 engineers";
+    const { cv: out } = verifyAgainstSource(
+      FormattedCvSchema.parse({
+        experience: [
+          {
+            title: "",
+            company: "Zoho Corporation",
+            start: "Nov 2019",
+            end: "Present",
+            bullets: ["Cut costs by 40%", "Mentored 40 engineers"],
+          },
+        ],
+      }),
+      src,
+    );
+    expect(out.experience[0]!.bullets).toEqual(["Mentored 40 engineers"]);
+    expect(out.experience[0]!.start).toBeNull();
+    const ok = verifyAgainstSource(
+      FormattedCvSchema.parse({
+        experience: [{ title: "", company: "Zoho", start: "January 2019", end: "Present" }],
+      }),
+      src,
+    );
+    expect(ok.cv.experience[0]!.start).toBe("January 2019");
+  });
+});
+
+describe("review fixes — anonymising", () => {
+  const header = {
+    name: "Priya Raman",
+    email: "priya.raman@example.com",
+    phone: "+91 98765 43210",
+    location: "Chennai",
+  };
+
+  test("the candidate's name, e-mail and phone are removed from prose", () => {
+    const md = cvToMarkdown(
+      cv({
+        headline: "Senior Software Engineer",
+        summary:
+          "Priya Raman is a backend engineer. Reach Priya on 98765-43210 or priya at gmail dot com.",
+      }),
+      { header, templateHeadings: [], anonymise: true },
+    );
+    expect(md).not.toMatch(/priya|raman/i);
+    expect(md.replace(/\D/g, "")).not.toContain("98765");
+    expect(identityLeaks(md, header)).toEqual([]);
+  });
+
+  test("an edited anonymised CV that brings the name back is flagged", () => {
+    expect(identityLeaks("Profile of Priya, Chennai", header)).toEqual(['the name "Priya"']);
+    expect(identityLeaks("Call 9876543210", header)).toEqual(["the phone number"]);
+    expect(identityLeaks("Candidate P. R. · Chennai", header)).toEqual([]);
+  });
 });

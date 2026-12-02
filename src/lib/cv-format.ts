@@ -94,53 +94,116 @@ const STOP = new Set([
   "company",
 ]);
 
+const MONTHS: Record<string, string> = {
+  january: "jan",
+  february: "feb",
+  march: "mar",
+  april: "apr",
+  june: "jun",
+  july: "jul",
+  august: "aug",
+  september: "sep",
+  sept: "sep",
+  october: "oct",
+  november: "nov",
+  december: "dec",
+};
+
 export function normalise(s: string): string {
   return s
     .toLowerCase()
-    .replace(/[^a-z0-9+#]+/g, " ")
+    .replace(/[^a-z0-9+#%]+/g, " ")
     .replace(/\s+/g, " ")
-    .trim();
+    .trim()
+    .split(" ")
+    .map((w) => MONTHS[w] ?? w)
+    .join(" ");
 }
 
-export type SourceIndex = { text: string; words: Set<string>; numbers: Set<string> };
+/** Meaningful tokens in order (stop words and legal suffixes dropped). */
+function tokens(s: string): string[] {
+  return normalise(s)
+    .split(" ")
+    .filter((w) => w && !STOP.has(w));
+}
+
+export type SourceIndex = {
+  text: string;
+  /** Meaningful tokens joined — phrase checks ignore "Pvt Ltd", "the", "&". */
+  core: string;
+  words: Set<string>;
+  numbers: Set<string>;
+};
 
 export function indexSource(source: string): SourceIndex {
   const text = ` ${normalise(source)} `;
   return {
     text,
+    core: ` ${tokens(source).join(" ")} `,
     words: new Set(text.split(" ").filter(Boolean)),
     numbers: new Set(numbersIn(source)),
   };
 }
 
-/** Numbers as written, thousands separators dropped ("1,20,000" → "120000"). */
+/**
+ * Numbers as written, thousands separators dropped ("1,20,000" → "120000"),
+ * a percent sign kept ("40%" is not "40 engineers").
+ */
 export function numbersIn(s: string): string[] {
-  return (s.match(/\d[\d,]*(?:\.\d+)?/g) ?? [])
-    .map((n) => n.replace(/,/g, "").replace(/\.0+$/, ""))
+  return (s.match(/\d[\d,]*(?:\.\d+)?\s?%?/g) ?? [])
+    .map((n) =>
+      n
+        .replace(/\s/g, "")
+        .replace(/,/g, "")
+        .replace(/\.0+(?=%|$)/, ""),
+    )
     .filter(Boolean);
 }
 
-/** The phrase appears in the CV — verbatim (normalised) or every meaningful word of it. */
+/**
+ * The phrase appears in the CV as a whole — contiguous, ignoring case,
+ * punctuation, stop words and legal suffixes ("Zoho Corporation Pvt Ltd"
+ * matches "Zoho"). Words scattered across the CV never count.
+ */
 export function foundIn(src: SourceIndex, phrase: string): boolean {
   const n = normalise(phrase);
   if (!n) return false;
   if (src.text.includes(` ${n} `)) return true;
-  const words = n.split(" ").filter((w) => !STOP.has(w));
-  if (!words.length) return false;
-  return words.every((w) => src.words.has(w));
+  const t = tokens(phrase);
+  return t.length > 0 && src.core.includes(` ${t.join(" ")} `);
 }
 
-/** Every number in the text appears in the CV. */
+/** Every number (with its % sign) in the text appears in the CV. */
 export function numbersFound(src: SourceIndex, text: string): boolean {
   return numbersIn(text).every((n) => src.numbers.has(n));
 }
 
+/**
+ * Prose (a summary sentence, a bullet, a project) may be reworded, but every
+ * name-like word in it — capitalised words, acronyms, words with digits —
+ * must be in the CV, so an invented employer, client or technology drops the
+ * line. The first word is exempt (a sentence's first word is capitalised).
+ */
+export function namesFound(src: SourceIndex, text: string): boolean {
+  const words = text.match(/[A-Za-z][A-Za-z0-9+#.&'-]*/g) ?? [];
+  return words.slice(1).every((w) => {
+    if (!/^[A-Z]|[0-9]/.test(w)) return true;
+    const n = normalise(w);
+    return !n || n.split(" ").every((p) => STOP.has(p) || src.words.has(p));
+  });
+}
+
+function proseFound(src: SourceIndex, text: string): boolean {
+  return numbersFound(src, text) && namesFound(src, text);
+}
+
 const ONGOING = /^(present|current|currently|now|till date|to date|ongoing)$/i;
 
+/** A date must appear as written (month and year), not just share a year. */
 function dateFound(src: SourceIndex, d: string | null): boolean {
   if (!d) return true;
   if (ONGOING.test(d.trim())) return true;
-  return numbersFound(src, d);
+  return numbersFound(src, d) && foundIn(src, d);
 }
 
 /** Split prose into sentences so one bad sentence does not cost the rest. */
@@ -160,10 +223,21 @@ export function verifyAgainstSource(cv: FormattedCv, source: string): VerifyResu
 
   const keepText = (label: string, text: string | null): string | null => {
     if (!text) return null;
-    const kept = sentences(text).filter((s) => numbersFound(src, s));
-    if (kept.length < sentences(text).length)
-      dropped.push(`${label}: removed a sentence with a figure the CV does not state`);
+    const all = sentences(text);
+    const kept = all.filter((s) => proseFound(src, s));
+    if (kept.length < all.length)
+      dropped.push(
+        `${label}: removed ${all.length - kept.length} sentence(s) the CV does not support`,
+      );
     return kept.join(" ").trim() || null;
+  };
+  const keepLines = (label: string, lines: string[]) => {
+    const kept = lines.filter((b) => proseFound(src, b));
+    if (kept.length < lines.length)
+      dropped.push(
+        `${label}: removed ${lines.length - kept.length} line(s) the CV does not support`,
+      );
+    return kept;
   };
   const keepList = (label: string, items: string[], check: (s: string) => boolean) =>
     items.filter((s) => {
@@ -171,37 +245,35 @@ export function verifyAgainstSource(cv: FormattedCv, source: string): VerifyResu
       if (!ok) dropped.push(`${label}: "${s}" is not in the CV`);
       return ok;
     });
+  const phrase = (s: string) => foundIn(src, s) && numbersFound(src, s);
 
-  const headline =
-    cv.headline && foundIn(src, cv.headline) && numbersFound(src, cv.headline) ? cv.headline : null;
+  const headline = cv.headline && phrase(cv.headline) ? cv.headline : null;
   if (cv.headline && !headline) dropped.push(`Headline: "${cv.headline}" is not in the CV`);
 
   const experience = cv.experience.flatMap((e) => {
-    if (!foundIn(src, e.company)) {
+    if (!phrase(e.company)) {
       dropped.push(`Experience: employer "${e.company}" is not in the CV — entry removed`);
       return [];
     }
-    const title = foundIn(src, e.title) ? e.title : "";
+    const title = phrase(e.title) ? e.title : "";
     if (!title && e.title) dropped.push(`Experience: title "${e.title}" is not in the CV`);
     const start = dateFound(src, e.start) ? e.start : null;
     const end = dateFound(src, e.end) ? e.end : null;
     if ((e.start && !start) || (e.end && !end))
       dropped.push(`Experience: a date at "${e.company}" does not match the CV`);
-    const location = e.location && foundIn(src, e.location) ? e.location : null;
-    const bullets = e.bullets.filter((b) => numbersFound(src, b));
-    if (bullets.length < e.bullets.length)
-      dropped.push(
-        `Experience at "${e.company}": removed a line with a figure the CV does not state`,
-      );
+    const location = e.location && phrase(e.location) ? e.location : null;
+    if (e.location && !location)
+      dropped.push(`Experience: location "${e.location}" is not in the CV`);
+    const bullets = keepLines(`Experience at "${e.company}"`, e.bullets);
     return [{ ...e, title, start, end, location, bullets }];
   });
 
   const education = cv.education.flatMap((ed) => {
-    if (!foundIn(src, ed.institution)) {
+    if (!phrase(ed.institution)) {
       dropped.push(`Education: "${ed.institution}" is not in the CV — entry removed`);
       return [];
     }
-    const qualification = foundIn(src, ed.qualification) ? ed.qualification : "";
+    const qualification = phrase(ed.qualification) ? ed.qualification : "";
     if (!qualification && ed.qualification)
       dropped.push(`Education: "${ed.qualification}" is not in the CV`);
     const year = dateFound(src, ed.year) ? ed.year : null;
@@ -213,20 +285,12 @@ export function verifyAgainstSource(cv: FormattedCv, source: string): VerifyResu
     cv: {
       headline,
       summary: keepText("Summary", cv.summary),
-      skills: keepList("Skill", cv.skills, (s) => foundIn(src, s)),
+      skills: keepList("Skill", cv.skills, phrase),
       experience,
       education,
-      certifications: keepList(
-        "Certification",
-        cv.certifications,
-        (s) => foundIn(src, s) && numbersFound(src, s),
-      ),
-      languages: keepList("Language", cv.languages, (s) => foundIn(src, s)),
-      projects: cv.projects.filter((p) => {
-        const ok = numbersFound(src, p);
-        if (!ok) dropped.push("Projects: removed a line with a figure the CV does not state");
-        return ok;
-      }),
+      certifications: keepList("Certification", cv.certifications, phrase),
+      languages: keepList("Language", cv.languages, phrase),
+      projects: keepLines("Projects", cv.projects),
     },
     dropped,
   };
@@ -235,26 +299,89 @@ export function verifyAgainstSource(cv: FormattedCv, source: string): VerifyResu
 /* ---------------------------------------------------------- anonymising */
 
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-const PHONE = /(?:\+?\d[\d\s().-]{7,}\d)/g;
+const SPELLED_EMAIL =
+  /\b[a-z0-9._-]+\s*(?:\[at\]|\(at\)|\sat\s)\s*[a-z0-9-]+\s*(?:\[dot\]|\(dot\)|\sdot\s)\s*[a-z]{2,}\b/gi;
+const PHONE = /\+?\d[\d\s().-]{6,}\d/g;
 const PROFILE_URL = /\b(?:https?:\/\/)?(?:www\.)?(?:linkedin|github)\.com\/\S+/gi;
+const YEAR = /^(19|20)\d\d$/;
 
 /** "Priya Raman" → "P. R." — the client sees the profile, not the person. */
 export function initials(name: string): string {
   return name
     .split(/\s+/)
-    .filter(Boolean)
-    .map((p) => `${p[0]!.toUpperCase()}.`)
+    .filter((p) => /[A-Za-z]/.test(p))
+    .map((p) => `${p.replace(/[^A-Za-z]/g, "")[0]!.toUpperCase()}.`)
     .join(" ");
 }
 
-/** Strip contact details that leak through prose (a phone in a bullet, an e-mail in the summary). */
-export function scrubContact(s: string): string {
-  return s
+/** A phone-like run that is really a list of years ("2015 2017 2019") is kept. */
+function isPhone(m: string): boolean {
+  const groups = m.match(/\d+/g) ?? [];
+  if (groups.every((g) => YEAR.test(g))) return false;
+  return groups.join("").length >= 8;
+}
+
+function escapeRe(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The candidate's own identifiers, as patterns to remove from any text. */
+function identityPatterns(header?: CvHeader): RegExp[] {
+  if (!header) return [];
+  const out: RegExp[] = [];
+  for (const part of header.name.split(/\s+/)) {
+    const p = part.replace(/[^\p{L}'-]/gu, "");
+    if (p.length >= 2) out.push(new RegExp(`(?<![\\p{L}])${escapeRe(p)}(?![\\p{L}])`, "giu"));
+  }
+  if (header.email) out.push(new RegExp(escapeRe(header.email), "gi"));
+  const digits = (header.phone ?? "").replace(/\D/g, "");
+  if (digits.length >= 6) {
+    // The last 8+ digits, with any separators between them.
+    const tail = digits.slice(-Math.min(10, digits.length));
+    out.push(new RegExp(tail.split("").join("[\\s().-]*"), "g"));
+  }
+  return out;
+}
+
+/**
+ * Strip contact details that leak through prose (a phone in a bullet, an
+ * e-mail in the summary) and, given the candidate, their name, e-mail and
+ * phone wherever they appear.
+ */
+export function scrubContact(s: string, header?: CvHeader): string {
+  let out = s;
+  for (const re of identityPatterns(header)) out = out.replace(re, "");
+  return out
     .replace(EMAIL, "")
+    .replace(SPELLED_EMAIL, "")
     .replace(PROFILE_URL, "")
-    .replace(PHONE, (m) => (numbersIn(m).join("").length >= 10 ? "" : m))
-    .replace(/\s{2,}/g, " ")
+    .replace(PHONE, (m) => (isPhone(m) ? "" : m))
+    .replace(/\s+([,.;:])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
+}
+
+/**
+ * What of the candidate's identity is still in an anonymised document —
+ * checked again on the final text a person may have edited. Empty = clean.
+ */
+export function identityLeaks(text: string, header: CvHeader): string[] {
+  const leaks: string[] = [];
+  for (const part of header.name.split(/\s+/)) {
+    const p = part.replace(/[^\p{L}'-]/gu, "");
+    if (p.length >= 2 && new RegExp(`(?<![\\p{L}])${escapeRe(p)}(?![\\p{L}])`, "iu").test(text))
+      leaks.push(`the name "${p}"`);
+  }
+  if (header.email && text.toLowerCase().includes(header.email.toLowerCase()))
+    leaks.push("the e-mail address");
+  const digits = (header.phone ?? "").replace(/\D/g, "");
+  if (digits.length >= 6 && text.replace(/\D/g, "").includes(digits.slice(-8)))
+    leaks.push("the phone number");
+  if (EMAIL.test(text)) leaks.push("an e-mail address");
+  EMAIL.lastIndex = 0;
+  if (PROFILE_URL.test(text)) leaks.push("a profile link");
+  PROFILE_URL.lastIndex = 0;
+  return [...new Set(leaks)];
 }
 
 /* ---------------------------------------------------------- rendering */
@@ -317,7 +444,7 @@ export function cvToMarkdown(
     closingNote?: string | null;
   },
 ): string {
-  const clean = (s: string) => (opts.anonymise ? scrubContact(s) : s);
+  const clean = (s: string) => (opts.anonymise ? scrubContact(s, opts.header) : s);
   const out: string[] = [];
   const contact = opts.anonymise
     ? [opts.header.location]
@@ -331,10 +458,10 @@ export function cvToMarkdown(
     if (slot === "skills" && cv.skills.length) body.push(cv.skills.map(clean).join(" · "));
     if (slot === "experience")
       for (const e of cv.experience) {
-        body.push(`### ${[e.title, e.company].filter(Boolean).join(" — ")}`);
+        body.push(`### ${clean([e.title, e.company].filter(Boolean).join(" — "))}`);
         const when = [e.start, e.end].filter(Boolean).join(" – ");
         const meta = [when, e.location].filter(Boolean).join(" · ");
-        if (meta) body.push(meta);
+        if (meta) body.push(clean(meta));
         for (const b of e.bullets) body.push(`- ${clean(b)}`);
         body.push("");
       }
@@ -348,7 +475,7 @@ export function cvToMarkdown(
         );
     if (slot === "certifications") for (const c of cv.certifications) body.push(`- ${clean(c)}`);
     if (slot === "projects") for (const p of cv.projects) body.push(`- ${clean(p)}`);
-    if (slot === "languages" && cv.languages.length) body.push(cv.languages.join(" · "));
+    if (slot === "languages" && cv.languages.length) body.push(clean(cv.languages.join(" · ")));
     if (body.length) out.push(`## ${heading}`, ...body, "");
   }
   if (opts.closingNote?.trim()) out.push(opts.closingNote.trim());

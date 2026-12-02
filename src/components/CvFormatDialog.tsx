@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { identityLeaks } from "@/lib/cv-format";
 import { formatCandidateCv, recordCvExport } from "@/lib/cv-format.functions";
 import { downloadJdDocx } from "@/lib/jd-docx";
 import { downloadJdPdf, jdBrandFromConfig, type JdDocument } from "@/lib/jd-pdf";
@@ -30,7 +31,8 @@ export function CvFormatDialog({
   originalText: string | null;
 }) {
   const [open, setOpen] = useState(false);
-  const [templateId, setTemplateId] = useState<string>("");
+  /** null = not chosen yet (the default template); "" = Standard. */
+  const [templateId, setTemplateId] = useState<string | null>(null);
   const [result, setResult] = useState<Formatted | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -43,7 +45,7 @@ export function CvFormatDialog({
     enabled: open,
   });
   const cvTemplates = (templates.data ?? []).filter((t) => t.kind === "cv");
-  const chosen = templateId || cvTemplates.find((t) => t.is_default)?.id || "";
+  const chosen = templateId ?? cvTemplates.find((t) => t.is_default)?.id ?? "";
 
   const logo = useQuery({
     queryKey: ["template_logo", result?.template?.id],
@@ -70,6 +72,13 @@ export function CvFormatDialog({
 
   async function download(kind: "pdf" | "docx") {
     if (!result) return;
+    if (result.anonymise) {
+      const leaks = identityLeaks(text, result.identity);
+      if (leaks.length) {
+        toast.error(`This anonymised CV still shows ${leaks.join(", ")}. Remove it to download.`);
+        return;
+      }
+    }
     const safe = result.title
       .replace(/[^a-z0-9]+/gi, "-")
       .replace(/^-|-$/g, "")
@@ -111,6 +120,7 @@ export function CvFormatDialog({
         if (!o) {
           setResult(null);
           setText("");
+          setTemplateId(null);
         }
       }}
     >
@@ -131,7 +141,11 @@ export function CvFormatDialog({
             <select
               className="h-9 w-full rounded-md border bg-background px-3 text-sm"
               value={chosen}
-              onChange={(e) => setTemplateId(e.target.value)}
+              onChange={(e) => {
+                setTemplateId(e.target.value);
+                setResult(null);
+                setText("");
+              }}
             >
               <option value="">Standard</option>
               {cvTemplates.map((t) => (
