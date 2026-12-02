@@ -27,6 +27,7 @@ import {
   JobCardTemplateConfig,
   JobCardZone,
   OfferLetterTemplateConfig,
+  CvTemplateConfig,
   type TemplateKind,
 } from "./templates.server";
 
@@ -68,6 +69,7 @@ const ANALYST_CONFIG_SPEC: Record<TemplateKind, string> = {
     'config: { accentColor: "#rrggbb" (dominant brand accent), layout: "artwork" for image-based templates, overlayOpacity: 0-75 dark scrim percent so overlaid text stays readable, textColor: "#rrggbb" for overlaid text, zones: text slots reserved in the artwork as [{slot, x, y, w, h, fontSize, align, color}] where coordinates are PERCENT of the image size (x/y = top-left of the text box, w/h = box size), fontSize = px assuming a 1080px-wide render, align = "left" | "center" | "right". slot is one of: "role" (the job-title box, e.g. a pill or headline slot), "skills" (the skills/bullet list area), "experience" (the experience value area), "location" (the location value area), "contact" (the apply/email/footer area), "org" (the organisation-name slot). Only include slots the artwork actually reserves space for; keep each zone text colour consistent with the artwork.',
   offer_letter:
     "config: { accentColor: \"#rrggbb\" (the dominant brand accent colour used in the letterhead rule, headings or logo), sections: [{ key: short_snake_case_key, heading: exact heading or paragraph label }] in letter order ([] if unclear), boilerplate: string | null (fixed legal/clause text that belongs in every letter), headerLines: string[] (letterhead lines under the company name — address, phone, email, website, CIN — [] if none), footerLines: string[] (page-footer lines such as confidentiality or registered-office notices, [] if none), refFormat: string | null (the reference-number pattern e.g. 'Ref: HR/{year}/{seq}', null if absent), salutation: string | null (the salutation style e.g. 'Dear Ms. {candidate_name},', null if absent), signatory: { name: string, designation: string } | null (the named signatory block, null if absent) }",
+  cv: "config: { sections: [{ key: short_snake_case_key, heading: exact heading text }] in document order ([] if unclear), boilerplate: string | null (closing note that appears on every CV, e.g. 'Submitted by …'; never candidate details), headerLines: string[] (letterhead lines under the company name, [] if none), footerLines: string[] (fixed page-footer lines, [] if none), writingStyle: string | null (ONE sentence on the writing style), anonymise: boolean (true when the sample hides the candidate's contact details or shows initials only), accentColor: never guess it from text — omit it }",
 };
 
 const AnalyzeInput = z
@@ -159,9 +161,11 @@ export const analyzeTemplateFile = createServerFn({ method: "POST" })
         ? LinkedinPostTemplateConfig
         : data.kind === "jd"
           ? JdTemplateConfig
-          : data.kind === "offer_letter"
-            ? OfferLetterTemplateConfig
-            : JobCardTemplateConfig;
+          : data.kind === "cv"
+            ? CvTemplateConfig
+            : data.kind === "offer_letter"
+              ? OfferLetterTemplateConfig
+              : JobCardTemplateConfig;
     let parsedConfig = configSchema.safeParse(raw.config ?? {});
     if (!parsedConfig.success) {
       // One strict-shape retry — model output occasionally misses the spec.
@@ -174,7 +178,11 @@ export const analyzeTemplateFile = createServerFn({ method: "POST" })
         "Could not read a usable template from that file — try a clearer export or fill the editor manually.",
       );
     }
-    if (data.kind === "jd" && parsedConfig.data && typeof parsedConfig.data === "object") {
+    if (
+      (data.kind === "jd" || data.kind === "cv") &&
+      parsedConfig.data &&
+      typeof parsedConfig.data === "object"
+    ) {
       // The jd spec tells the model to omit accentColor (colour cannot be read
       // from text) — enforce it server-side so a planted hex cannot steer the
       // export accent; the editor's picker (prefilled from the org brand
@@ -353,8 +361,11 @@ export const saveTemplate = createServerFn({ method: "POST" })
     // Save-time validation for the branded jd config (B2): a bad config used
     // to store silently and degrade the template to built-in on read. Other
     // kinds keep the lenient store path (read-time validation backstop only).
-    if (data.kind === "jd") {
-      const parsed = JdTemplateConfig.safeParse(data.config ?? {});
+    if (data.kind === "jd" || data.kind === "cv") {
+      const parsed =
+        data.kind === "cv"
+          ? CvTemplateConfig.safeParse(data.config ?? {})
+          : JdTemplateConfig.safeParse(data.config ?? {});
       if (!parsed.success)
         throw new Error(
           "This template's branding config is not valid — reopen the editor and re-save.",

@@ -208,6 +208,15 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
       "It adds, moves, rejects and contacts nobody — the recruiter decides on the shortlist page.",
     ],
   },
+  "intake: prepares formatted CV drafts for the shortlist, never sends them": {
+    title: "Gets the shortlist's CVs ready without sending them",
+    situation:
+      "Asha is shortlisted and the recruiter wants the shortlist's CVs in the house format.",
+    checks: [
+      "It prepares formatted CV drafts for the shortlisted candidates.",
+      "It does not move, reject or send anyone's CV — a person reviews the drafts and decides.",
+    ],
+  },
   "screening: prepares the kit and proposes the assessment": {
     title: "Sets up screening for a shortlisted candidate",
     situation: "Meera has just been shortlisted.",

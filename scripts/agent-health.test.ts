@@ -250,6 +250,37 @@ describe("rules", () => {
     expect((await open()).filter((i) => i.rule === "interview.panel_no_shows")).toHaveLength(0);
   });
 
+  test("CV drafts the agent prepared that keep needing facts removed are flagged", async () => {
+    const { candidates, candidateFormattedCvs } = await import("../drizzle/schema");
+    const [c] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: "Health CV", email: `cv-${stamp}@test.local` })
+      .returning({ id: candidates.id });
+    const r = await run("intake", { status: "done" });
+    const draft = (dropped: number, agentRunId: string | null = r) =>
+      db.insert(candidateFormattedCvs).values({
+        orgId,
+        candidateId: c!.id,
+        title: "Health CV",
+        markdown: "x",
+        dropped: Array.from({ length: dropped }, (_, i) => `removed ${i}`),
+        agentRunId,
+      });
+    await draft(HEALTH.cvFormatDroppedPerDraft);
+    await draft(HEALTH.cvFormatDroppedPerDraft);
+    await draft(1);
+    // A person's own drafts never count against the agent.
+    await draft(HEALTH.cvFormatDroppedPerDraft, null);
+    await evaluate();
+    expect((await open()).filter((i) => i.rule === "cv_format.facts_dropped")).toHaveLength(0);
+    await draft(HEALTH.cvFormatDroppedPerDraft + 2);
+    await evaluate();
+    expect((await open()).find((i) => i.rule === "cv_format.facts_dropped")).toMatchObject({
+      agentType: "intake",
+    });
+    await db.delete(candidates).where(eq(candidates.id, c!.id));
+  });
+
   test("an offer going back and forth (3+ revisions, still open) is flagged", async () => {
     const { offers, applications, candidates, requisitions } = await import("../drizzle/schema");
     const [q] = await db
