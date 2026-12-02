@@ -330,6 +330,8 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   "resume.functions.ts": "matching.pool",
   "intake.functions.ts": "matching.pool",
   "dedupe.functions.ts": "matching.pool",
+  // CV templates — formatting a candidate CV (platform feature on every profile with the pool).
+  "cv-format.functions.ts": "matching.pool",
   // Screening.
   "screening.functions.ts": "recruiting.screening",
   "screening-queue.functions.ts": "recruiting.screening",

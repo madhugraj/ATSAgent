@@ -2324,7 +2324,7 @@ export const contentTemplates = pgTable(
   (t) => [
     check(
       "content_templates_kind_check",
-      sql`${t.kind} in ('linkedin_post','jd','job_card','offer_letter')`,
+      sql`${t.kind} in ('linkedin_post','jd','job_card','offer_letter','cv')`,
     ),
     uniqueIndex("content_templates_org_kind_name_key").on(t.orgId, t.kind, t.name),
     uniqueIndex("content_templates_org_kind_default_key")
