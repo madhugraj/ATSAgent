@@ -4,6 +4,26 @@ import { ArrowRight } from "lucide-react";
 import { type Application, type MatchScore, type Requisition } from "@/lib/data";
 import { sourceLabel } from "@/lib/job-channels";
 import { canonical, stalledDays, type Stage } from "@/lib/lifecycle";
+import { Legend, StackedBar, type Segment } from "./RequisitionInsights";
+
+export const STAGE_GROUPS = [
+  { key: "new", label: "New", cls: "bg-slate-300 dark:bg-slate-600" },
+  { key: "screened", label: "AI screened", cls: "bg-sky-400" },
+  { key: "shortlisted", label: "Shortlisted", cls: "bg-indigo-500" },
+  { key: "interview", label: "Interviewing", cls: "bg-violet-500" },
+  { key: "offer", label: "Offer", cls: "bg-emerald-500" },
+  { key: "parked", label: "Parked", cls: "bg-amber-400" },
+] as const;
+
+function stageGroup(stage: Stage): string {
+  const s = canonical(stage);
+  if (s === "sourced" || s === "applied") return "new";
+  if (s === "ai_screened") return "screened";
+  if (s === "shortlisted") return "shortlisted";
+  if (s === "l1" || s === "l2" || s === "l3") return "interview";
+  if (s.startsWith("offer") || s === "hired") return "offer";
+  return "parked";
+}
 
 /** Stages an application has left the pipeline at. */
 const CLOSED = new Set<Stage>(["joined", "rejected", "withdrawn"]);
@@ -26,6 +46,7 @@ export type PipelineRow = {
   shortlisted: number;
   avgMatch: number | null;
   pastSla: number;
+  stages: Segment[];
   addedBy: { label: string; agent: boolean; count: number }[];
 };
 
@@ -61,6 +82,10 @@ export function pipelineRows(
         pastSla: live.filter(
           (a) => stalledDays(a.stage as Stage, a.last_activity_at, slaDays ?? undefined) !== null,
         ).length,
+        stages: STAGE_GROUPS.map((g) => ({
+          ...g,
+          value: live.filter((a) => stageGroup(a.stage as Stage) === g.key).length,
+        })),
         addedBy: [...by.values()].sort((a, b) => b.count - a.count),
       };
     })
@@ -72,13 +97,17 @@ export function RequisitionPipelines({ rows }: { rows: PipelineRow[] }) {
   const total = (pick: (r: PipelineRow) => number) => rows.reduce((s, r) => s + pick(r), 0);
   return (
     <section className="p-5 sm:p-7" data-testid="requisition-pipelines">
-      <h2 className="mb-4 font-semibold">Open requisitions</h2>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-semibold">Open requisitions</h2>
+        <Legend items={STAGE_GROUPS} />
+      </div>
       <div className="overflow-x-auto rounded-md border border-border">
         <table className="w-full min-w-[760px] text-left text-sm">
           <thead className="border-b border-border bg-surface-2/70 text-xs text-muted-foreground">
             <tr>
               <th className="px-4 py-3 font-semibold">Requisition</th>
               <th className="px-4 py-3 text-right font-semibold">Candidates</th>
+              <th className="w-40 px-4 py-3 font-semibold">Stages</th>
               <th className="px-4 py-3 font-semibold">Added by</th>
               <th className="px-4 py-3 text-right font-semibold">Shortlisted</th>
               <th className="px-4 py-3 text-right font-semibold">Avg match</th>
@@ -94,6 +123,9 @@ export function RequisitionPipelines({ rows }: { rows: PipelineRow[] }) {
                   <div className="num text-xs text-muted-foreground">{row.requisition.code}</div>
                 </td>
                 <td className="num px-4 py-3 text-right font-semibold">{row.inPlay}</td>
+                <td className="px-4 py-3">
+                  <StackedBar segments={row.stages} />
+                </td>
                 <td className="px-4 py-3">
                   {row.addedBy.length ? (
                     <div className="flex flex-wrap gap-1.5">
@@ -136,7 +168,7 @@ export function RequisitionPipelines({ rows }: { rows: PipelineRow[] }) {
             ))}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
+                <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
                   No open requisitions.
                 </td>
               </tr>
@@ -149,6 +181,7 @@ export function RequisitionPipelines({ rows }: { rows: PipelineRow[] }) {
                 <td className="num px-4 py-2.5 text-right font-semibold">
                   {total((r) => r.inPlay)}
                 </td>
+                <td />
                 <td />
                 <td className="num px-4 py-2.5 text-right">{total((r) => r.shortlisted)}</td>
                 <td />

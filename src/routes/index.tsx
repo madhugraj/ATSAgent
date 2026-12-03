@@ -42,6 +42,10 @@ import { rankPool } from "@/lib/shortlist";
 import { ScoreChip, StageBadge, StatusBadge, inr } from "@/components/ats";
 import { RolePeek } from "@/components/RolePeek";
 import { RequisitionPipelines, pipelineRows } from "@/components/home/RequisitionPipelines";
+import { AgentActivitySection } from "@/components/home/AgentActivity";
+import { MatchQuality, ScreeningProgress } from "@/components/home/RequisitionInsights";
+import { homeInsights } from "@/lib/home-insights.functions";
+import { useCapabilities } from "@/hooks/useNavCtx";
 import { useRoles } from "@/hooks/useRoles";
 import { useOrg } from "@/hooks/useOrg";
 import { Bot, Brain } from "lucide-react";
@@ -166,6 +170,13 @@ function Dashboard() {
   const { roles, isAdmin, canApprove } = useRoles();
   const { org, isOwner } = useOrg();
   const { isSuperUser } = usePlatform();
+  const caps = new Set<string>(useCapabilities().capabilities);
+  const insightsQ = useQuery({
+    queryKey: ["home_insights"],
+    queryFn: () => homeInsights(),
+    enabled: Boolean(org),
+    staleTime: 60_000,
+  });
   const roleLabel = isOwner
     ? "Organisation owner"
     : isAdmin
@@ -779,9 +790,62 @@ function Dashboard() {
         );
       })()}
 
-      <RequisitionPipelines
-        rows={pipelineRows(requisitions, applications, scoreMap, org?.hiring_sla_days)}
+      <AgentActivitySection
+        agents={insightsQ.data?.agents ?? []}
+        days={insightsQ.data?.days ?? 7}
       />
+
+      {caps.has("pipeline.requisitions") ? (
+        <RequisitionPipelines
+          rows={pipelineRows(requisitions, applications, scoreMap, org?.hiring_sla_days)}
+        />
+      ) : null}
+
+      <div className="grid border-t border-border lg:grid-cols-2 lg:divide-x lg:divide-border [&:not(:has(section))]:hidden">
+        {caps.has("matching.pool") || caps.has("matching.shortlist") ? (
+          <MatchQuality
+            requisitions={requisitions}
+            applications={applications}
+            scoreMap={scoreMap}
+          />
+        ) : null}
+        {caps.has("recruiting.screening") ? (
+          <ScreeningProgress
+            requisitions={requisitions}
+            applications={applications}
+            runs={runs.data ?? []}
+          />
+        ) : null}
+      </div>
+
+      {(caps.has("recruiting.interviews") && upcoming.length) ||
+      (caps.has("recruiting.offers") && offerRows.length) ? (
+        <section className="grid gap-px border-t border-border bg-border md:grid-cols-3">
+          {caps.has("recruiting.interviews") ? (
+            <Signal
+              label="Upcoming interviews"
+              value={upcoming.length}
+              note={
+                upcoming[0]?.scheduled_at
+                  ? `Next ${new Date(upcoming[0].scheduled_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · ${reqTitle(applications.find((a) => a.id === upcoming[0]!.application_id)?.requisition_id ?? "")}`
+                  : "None booked"
+              }
+            />
+          ) : null}
+          {caps.has("recruiting.offers") ? (
+            <>
+              <Signal label="Offers awaiting approval" value={offersAwaiting} note="HR and CBO" />
+              <Signal
+                label="Offer acceptance"
+                value={offerRows.length ? `${acceptRate}%` : "—"}
+                note={`${offerRows.length} offers made`}
+              />
+            </>
+          ) : null}
+        </section>
+      ) : null}
+
+      {isSuperUser || caps.has("insights.reports") ? <RoiBand /> : null}
 
       {/* Platform-wide analytics: super users only; organisations get the lean view above. */}
       {isSuperUser ? (
@@ -842,7 +906,6 @@ function Dashboard() {
 
           {isExecutive ? (
             <>
-              <RoiBand />
               <HiringOversightSection />
               <div className="grid lg:grid-cols-[minmax(0,1.65fr)_minmax(280px,0.75fr)]">
                 <section className="border-b border-border p-5 sm:p-7 lg:border-b-0 lg:border-r">
@@ -1228,7 +1291,7 @@ function RoiBand() {
     retry: false,
   });
   const d = q.data;
-  if (q.isLoading || q.error || !d) return null;
+  if (q.isLoading || q.error || !d || d.totals.hires === 0) return null;
 
   const cells = [
     {
