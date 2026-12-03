@@ -4,7 +4,7 @@
  * Run: bun --env-file=.env.local test scripts/scorecard-chase.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 const { chaseStep, sweepScorecards } = await import("../src/lib/scorecard-chase.server");
 
@@ -116,5 +116,48 @@ describe("scorecard chase", () => {
     await endedAgo(5);
     await sweepScorecards(orgId);
     expect(await step()).toBe(3);
+  });
+
+  test("overdue: the HR head is e-mailed, with the panel agent's view", async () => {
+    const hrEmail = `hr-${stamp}@test.local`;
+    const [u] = await db.insert(s.users).values({ email: hrEmail }).returning({ id: s.users.id });
+    await db.insert(s.userRoles).values({ userId: u!.id, orgId, role: "hr_head" as never });
+    const [i] = await db
+      .insert(s.interviews)
+      .values({
+        orgId,
+        applicationId: appId,
+        level: 2,
+        interviewer: "Saranya",
+        interviewerEmail: `sar-${stamp}@test.local`,
+        scheduledAt: new Date(Date.now() - 3.5 * HOUR),
+        durationMins: 60,
+        status: "scheduled",
+      } as never)
+      .returning({ id: s.interviews.id });
+    await db.insert(s.panelAssessments).values({
+      orgId,
+      interviewId: i!.id,
+      applicationId: appId,
+      level: 2,
+      rating: 1,
+      verdict: "reject",
+      assessedAt: new Date(),
+    } as never);
+    await sweepScorecards(orgId);
+    const hr = await db
+      .select({ to: s.emailOutbox.toEmail, data: s.emailOutbox.templateData })
+      .from(s.emailOutbox)
+      .where(
+        and(
+          eq(s.emailOutbox.orgId, orgId),
+          sql`${s.emailOutbox.idempotencyKey} like ${`scorecard-escalate:${i!.id}:%`}`,
+        ),
+      );
+    expect(hr.map((m) => m.to)).toEqual([hrEmail]);
+    const d = hr[0]!.data as Record<string, string>;
+    expect(d.heading).toBe("Saranya has not scored Feedback Wait's L2 interview");
+    expect(d.message).toContain("panel agent read the call: reject 1/5");
+    await db.delete(s.users).where(eq(s.users.id, u!.id));
   });
 });

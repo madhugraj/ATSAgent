@@ -4,9 +4,9 @@
  * scored a round that ended:
  *   at the end      → reminder (their scorecard link);
  *   +1 h            → second reminder;
- *   +2 h            → the HR head is told on the hiring desk: the candidate is
- *                     blocked on feedback;
- *   +4 h, then daily→ the HR head is told again and the interviewer reminded.
+ *   +2 h            → the HR heads (else the owners) are e-mailed and the hiring
+ *                     desk told: the candidate is blocked on feedback;
+ *   +4 h, then daily→ HR is e-mailed again and the interviewer reminded.
  * Each step happens once (scorecard_chases); rounds older than 14 days are left.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -194,8 +194,54 @@ async function chaseOne(orgId: string, r: Round, email: string, now: number): Pr
     } catch {
       /* the Interviews page shows it either way */
     }
+    await escalateToHr(orgId, r, email, name, cand, overdue, next);
   }
   return true;
+}
+
+/** HR heads (else the organisation's owners) are e-mailed that a scorecard is missing. */
+async function escalateToHr(
+  orgId: string,
+  r: Round,
+  email: string,
+  name: string,
+  cand: string,
+  overdue: number,
+  step: number,
+) {
+  const heads = (await db.execute(sql`
+    select distinct u.email from user_roles ur join users u on u.id = ur.user_id
+     where ur.org_id = ${orgId} and ur.role = 'hr_head'
+    union
+    select distinct m.email from org_members m
+     where m.org_id = ${orgId} and m.is_owner and m.email is not null
+       and not exists (select 1 from user_roles x where x.org_id = ${orgId} and x.role = 'hr_head')
+  `)) as unknown as { email: string }[];
+  if (!heads.length) return;
+  // The round's panel agent, if it read the call: what is at stake.
+  const [view] = (await db.execute(sql`
+    select verdict, rating from panel_assessments
+     where interview_id = ${r.id} order by assessed_at desc nulls last limit 1
+  `)) as unknown as { verdict: string | null; rating: number | null }[];
+  const aiView = view?.verdict
+    ? ` The round's panel agent read the call: ${view.verdict}${view.rating == null ? "" : ` ${view.rating}/5`} — advisory only; ${name}'s scorecard decides.`
+    : "";
+  const { env } = await import("../server/env");
+  const { enqueueEmail } = await import("./email-outbox.server");
+  for (const { email: to } of heads)
+    await enqueueEmail({
+      orgId,
+      kind: "member_reminder",
+      templateName: "member_reminder",
+      toEmail: to,
+      applicationId: r.applicationId,
+      idempotencyKey: `scorecard-escalate:${r.id}:${email}:${step}:${to}`,
+      templateData: {
+        heading: `${name} has not scored ${cand}'s L${r.level} interview`,
+        message: `${name}'s scorecard for ${cand}'s L${r.level} interview is ${overdue} hours overdue, and ${cand} cannot move on until it is in.${aiView} Chase ${name}, or ask another panelist to score the round.`,
+        actionUrl: `${env.PUBLIC_SITE_URL.replace(/\/$/, "")}/interviews`,
+      },
+    });
 }
 
 async function remindInterviewer(
