@@ -302,17 +302,18 @@ describe("silence is never a yes: a booked round the panel has not confirmed", (
     expect(sent.map((m) => m.kind).sort()).toEqual(["interview_reminder", "interviewer_reminder"]);
   });
 
-  test("15 minutes after the start with no sign it happened: HR is asked, once", async () => {
-    const x = await round(-0.5, "Kiran", { away: false });
+  test("15 minutes after the planned end with no sign it happened: HR is asked, once", async () => {
+    // A 60-minute round that started 1.5 hours ago.
+    const x = await round(-1.5, "Kiran", { away: false });
     await sweepStartedRounds(orgId);
     await sweepStartedRounds(orgId);
     const sent = await mail(x.applicationId);
     expect(sent).toHaveLength(1);
     expect((sent[0]!.data as Record<string, string>).heading).toBe(
-      "Did Kiran's L1 interview start?",
+      "Did Kiran's L1 interview take place?",
     );
-    // Not before 15 minutes, and not once a scorecard is in.
-    const early = await round(-0.1, "Lata", { away: false });
+    // Never while it is still running (started 30 minutes ago).
+    const early = await round(-0.5, "Lata", { away: false });
     await sweepStartedRounds(orgId);
     expect(await mail(early.applicationId)).toHaveLength(0);
   });

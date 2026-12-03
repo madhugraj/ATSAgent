@@ -375,7 +375,7 @@ export const STARTED_CHECK_MINUTES = 15;
 
 /**
  * Did the round happen? Run by the agent tick: a booked round 15 minutes past
- * its start, with no scorecard and no transcript, gets HR one e-mail asking —
+ * its planned end, with no scorecard and no transcript, gets HR one e-mail asking —
  * before the panel is only chased for a scorecard. Marking it not held on the
  * Interviews page tells the candidate (with an apology) and offers new times.
  */
@@ -391,7 +391,9 @@ export async function sweepStartedRounds(orgId?: string, now = Date.now()): Prom
       join requisitions r on r.id = a.requisition_id
      where i.status in ('scheduled', 'rescheduled')
        and (${orgId ?? null}::uuid is null or i.org_id = ${orgId ?? null}::uuid)
-       and i.scheduled_at between ${from}::timestamptz and ${to}::timestamptz
+       -- Past the round's planned end (the transcript only comes after it ends).
+       and i.scheduled_at + make_interval(mins => coalesce(i.duration_mins, 60))
+           between ${from}::timestamptz and ${to}::timestamptz
        and coalesce(i.transcription, '') <> 'ready'
        and not exists (select 1 from evaluations e where e.interview_id = i.id)
      limit 100`)) as unknown as {
@@ -427,8 +429,8 @@ export async function sweepStartedRounds(orgId?: string, now = Date.now()): Prom
           applicationId: r.application_id,
           idempotencyKey: `interview-started-check:${r.id}:${new Date(r.scheduled_at).toISOString()}:${email}`,
           templateData: {
-            heading: `Did ${r.full_name ?? "the candidate"}'s L${r.level} interview start?`,
-            message: `${r.full_name ?? "The candidate"}'s L${r.level} interview for ${r.title ?? "the role"} with ${who} was due at ${when}. ${STARTED_CHECK_MINUTES} minutes on there is no transcript and no scorecard. If the interviewer has not joined, mark the round as not held on the Interviews page: the candidate is told at once, with an apology, and offered new times.`,
+            heading: `Did ${r.full_name ?? "the candidate"}'s L${r.level} interview take place?`,
+            message: `${r.full_name ?? "The candidate"}'s L${r.level} interview for ${r.title ?? "the role"} with ${who} was due at ${when}. ${STARTED_CHECK_MINUTES} minutes after it should have ended there is no transcript and no scorecard. If the interviewer has not joined, mark the round as not held on the Interviews page: the candidate is told at once, with an apology, and offered new times.`,
             actionUrl: `${site}/interviews`,
           },
         });
