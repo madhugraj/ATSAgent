@@ -42,9 +42,6 @@ import { rankPool } from "@/lib/shortlist";
 import { ScoreChip, StageBadge, StatusBadge, inr } from "@/components/ats";
 import { RolePeek } from "@/components/RolePeek";
 import { RequisitionPipelines, pipelineRows } from "@/components/home/RequisitionPipelines";
-import { AgentActivitySection } from "@/components/home/AgentActivity";
-import { MatchQuality, ScreeningProgress } from "@/components/home/RequisitionInsights";
-import { homeInsights } from "@/lib/home-insights.functions";
 import { useCapabilities } from "@/hooks/useNavCtx";
 import { useRoles } from "@/hooks/useRoles";
 import { useOrg } from "@/hooks/useOrg";
@@ -171,12 +168,6 @@ function Dashboard() {
   const { org, isOwner } = useOrg();
   const { isSuperUser } = usePlatform();
   const caps = new Set<string>(useCapabilities().capabilities);
-  const insightsQ = useQuery({
-    queryKey: ["home_insights"],
-    queryFn: () => homeInsights(),
-    enabled: Boolean(org),
-    staleTime: 60_000,
-  });
   const roleLabel = isOwner
     ? "Organisation owner"
     : isAdmin
@@ -790,33 +781,19 @@ function Dashboard() {
         );
       })()}
 
-      <AgentActivitySection
-        agents={insightsQ.data?.agents ?? []}
-        days={insightsQ.data?.days ?? 7}
-      />
-
       {caps.has("pipeline.requisitions") ? (
         <RequisitionPipelines
-          rows={pipelineRows(requisitions, applications, scoreMap, org?.hiring_sla_days)}
+          rows={pipelineRows(
+            requisitions,
+            applications,
+            scoreMap,
+            gradedAppIds,
+            org?.hiring_sla_days,
+          )}
+          showMatch={caps.has("matching.pool") || caps.has("matching.shortlist")}
+          showScreening={caps.has("recruiting.screening")}
         />
       ) : null}
-
-      <div className="grid border-t border-border lg:grid-cols-2 lg:divide-x lg:divide-border [&:not(:has(section))]:hidden">
-        {caps.has("matching.pool") || caps.has("matching.shortlist") ? (
-          <MatchQuality
-            requisitions={requisitions}
-            applications={applications}
-            scoreMap={scoreMap}
-          />
-        ) : null}
-        {caps.has("recruiting.screening") ? (
-          <ScreeningProgress
-            requisitions={requisitions}
-            applications={applications}
-            runs={runs.data ?? []}
-          />
-        ) : null}
-      </div>
 
       {(caps.has("recruiting.interviews") && upcoming.length) ||
       (caps.has("recruiting.offers") && offerRows.length) ? (
