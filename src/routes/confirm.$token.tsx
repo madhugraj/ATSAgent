@@ -227,7 +227,28 @@ function ConfirmPage() {
               </div>
             ))}
           </div>
-          {noOpen ? null : (
+          {panelist ? (
+            <>
+              <Button
+                autoFocus
+                size="lg"
+                className="mt-4 w-full ring-4 ring-primary/20"
+                disabled={busy}
+                onClick={() => void send(true)}
+              >
+                {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+                Accept
+              </Button>
+              <div className="mt-4 space-y-3 border-t border-border pt-4">
+                <ChangeTime
+                  token={token}
+                  onDone={() => void q.refetch()}
+                  defaultOpen={change === true}
+                />
+                <ScorecardChange token={token} />
+              </div>
+            </>
+          ) : noOpen ? null : (
             <Button
               autoFocus
               size="lg"
@@ -239,7 +260,7 @@ function ConfirmPage() {
               {panelist ? "Accept" : "Confirm this time"}
             </Button>
           )}
-          {noOpen ? (
+          {panelist ? null : noOpen ? (
             <div className="mt-4 space-y-2">
               {panelist ? (
                 suggestBox

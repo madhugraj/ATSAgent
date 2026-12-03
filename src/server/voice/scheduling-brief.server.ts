@@ -188,7 +188,8 @@ export async function loadSchedulingBrief(
   });
   const options = bookableOptions(
     row.offer.slots,
-    row.call.alternates,
+    // Only the panel's agreed times: older call rows may carry alternates.
+    [],
     now,
     SLOT_OFFER.pickLeadHours * 3600_000,
   );

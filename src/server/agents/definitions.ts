@@ -950,14 +950,16 @@ export function registerPhase3Agents(): void {
     // e-mail that follows when the candidate does not pick on the call.
     // 1.9.0: merge of the Voice Guard / turn-manager line (1.8.0–1.8.8 above) with
     // voice-first scheduling (main 1.8.0); both sets of instructions kept.
-    version: "1.9.0",
+    // 1.10.0 (a real call booked a "pre-checked alternate" the panel never agreed to):
+    // offers and books only the times the whole panel ticked — no alternates.
+    version: "1.10.0",
     owner: "hr_head",
     responsibility:
-      "Holds one short AI phone call — placed as soon as interview times are offered, before any e-mail — to help a candidate and the interview panel agree one of them: says it is an AI, tells them where they stand in the process, books one of the offered or pre-checked times (free for the whole panel), or notes when they are free — nothing else.",
+      "Holds one short AI phone call — placed as soon as interview times are offered, before any e-mail — to help a candidate and the interview panel agree one of them: says it is an AI, tells them where they stand in the process, books one of the offered times (each agreed by the whole panel), or notes when they are free — nothing else.",
     mustNever: mustNeverOf(SCHEDULING_CALL_CHARTER),
     scope: {
       reads: [
-        "the interview offer, its times and the call's pre-checked alternates — for one call",
+        "the interview offer and its panel-agreed times — for one call",
       ],
       writes: [
         "on the call: the candidate's go-ahead (with their words), the time they chose (booked through the offer), one short call-back they ask for, when they are free, an opt-out from AI calls (any ending without a booking e-mails them the times with a link)",

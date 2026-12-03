@@ -80,8 +80,8 @@
     "hash": "377eca8c925a7b8cdef8aa2643941ca4ecfcb54409109f7aeec6e24440c0ec26"
   },
   "scheduling_call": {
-    "version": "1.9.0",
-    "hash": "ce880736ece1d7d44de755f5aa56e2eaa69aca0a79e3ca961bc7b40432ac3091"
+    "version": "1.10.0",
+    "hash": "369ca17347a969ab68fe271c6d44f72ba463b1525a9b38df79a18039c21708a3"
   },
   "screening": {
     "version": "1.11.0",

@@ -129,8 +129,8 @@ describe("changing a time after accepting", () => {
     );
     roundId = r.interviewId!;
     const mine = await tokenOf(roundId, lead);
-    // Not before accepting.
-    expect((await pc.changeOptions(mine.token)).can).toBe(false);
+    // A fresh invite can be moved too ("I can't make it" opens the same calendar).
+    expect((await pc.changeOptions(mine.token)).can).toBe(true);
     await accept(mine.token);
     await accept((await tokenOf(roundId, second)).token);
 

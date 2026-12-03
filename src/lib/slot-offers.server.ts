@@ -607,9 +607,9 @@ async function bookOfferSlot(
   const at = new Date(slot);
   if (Number.isNaN(at.getTime()))
     return { booked: false, reason: "Please choose one of the times offered." };
-  const allowed =
-    channel.by === "phone" ? [...offer.slots, ...channel.alternates.slice(0, 3)] : offer.slots;
-  if (!allowed.includes(at.toISOString()))
+  // Only times the panel was offered. A calendar that looks free is not the
+  // panel's yes, so a call's "alternates" are never bookable.
+  if (!offer.slots.includes(at.toISOString()))
     return { booked: false, reason: "Please choose one of the times offered." };
   if (at.getTime() < Date.now() + SLOT_OFFER.pickLeadHours * 3600_000)
     return { booked: false, reason: "That time is too soon now — please choose a later one." };

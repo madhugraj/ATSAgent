@@ -538,33 +538,35 @@ describe("the candidate chooses the time", () => {
     expect(await offers.chooseSlot(o.token, o.slots[0]!)).toMatchObject({ booked: false });
   });
 
-  test("on an AI scheduling call: an offered time or a pre-checked alternate, nothing else", async () => {
+  test("on an AI scheduling call: only an offered time — never an unagreed alternate", async () => {
     const conv = await thread();
     const o = await offer();
     const alternate = weekdayAt(6, 15).toISOString();
     const call = { callId: "00000000-0000-4000-8000-000000000001", alternates: [alternate] };
-    // A time never offered or pre-checked is refused, even by phone.
-    expect(
-      await offers.chooseSlotByOffer(orgId, o.offerId, weekdayAt(7).toISOString(), call),
-    ).toMatchObject({ booked: false, reason: "Please choose one of the times offered." });
+    // A free calendar is not the panel's yes: the alternate is refused, by phone too.
+    for (const t of [alternate, weekdayAt(7).toISOString()])
+      expect(await offers.chooseSlotByOffer(orgId, o.offerId, t, call)).toMatchObject({
+        booked: false,
+        reason: "Please choose one of the times offered.",
+      });
     // Another organisation cannot book this offer.
     const other = await offers.chooseSlotByOffer(
       "00000000-0000-4000-8000-000000000000",
       o.offerId,
-      alternate,
+      o.slots[0]!,
       call,
     );
     expect(other).toMatchObject({ booked: false });
-    // The alternate books like a link choice, said as a phone choice.
-    expect(await offers.chooseSlotByOffer(orgId, o.offerId, alternate, call)).toMatchObject({
+    // An offered time books like a link choice, said as a phone choice.
+    expect(await offers.chooseSlotByOffer(orgId, o.offerId, o.slots[0]!, call)).toMatchObject({
       booked: true,
-      at: alternate,
+      at: o.slots[0],
     });
     const [iv] = await db.select().from(interviews).where(eq(interviews.applicationId, app));
-    expect(iv!.scheduledAt.toISOString()).toBe(alternate);
+    expect(iv!.scheduledAt.toISOString()).toBe(o.slots[0]);
     expect((await lastDesk(conv.id))!.body).toMatch(/chose .* on the AI scheduling call/);
     // One booking per offer: the e-mailed link no longer books.
-    expect(await offers.chooseSlot(o.token, o.slots[0]!)).toMatchObject({ booked: false });
+    expect(await offers.chooseSlot(o.token, o.slots[1]!)).toMatchObject({ booked: false });
   });
 
   test("the link alone never books a phone-only alternate", async () => {

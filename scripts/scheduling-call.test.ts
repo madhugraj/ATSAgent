@@ -714,10 +714,12 @@ describe("on the call (text mode)", () => {
       /record their answer/,
     );
     await run("record_permission", { granted: true, their_words: "Sure." }, runId);
-    const r = (await run("book_interview_time", { option: 4 }, runId)) as { booked_for: string };
+    // The call row's old alternate is never offered: only the panel's agreed times.
+    await expect(run("book_interview_time", { option: 4 }, runId)).rejects.toThrow(/no option 4/);
+    const r = (await run("book_interview_time", { option: 3 }, runId)) as { booked_for: string };
     expect(r.booked_for).toMatch(/at 11:00$/);
     const [iv] = await db.select().from(interviews).where(eq(interviews.applicationId, appId));
-    expect(iv!.scheduledAt.toISOString()).toBe(weekday(7)); // the alternate
+    expect(iv!.scheduledAt.toISOString()).toBe(weekday(5));
     const [o] = await db
       .select()
       .from(interviewSlotOffers)

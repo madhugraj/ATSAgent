@@ -141,7 +141,9 @@ export type ChangeOptions =
 
 /** Why this panelist cannot move the round themselves, or null. */
 function blocker(x: Round, now: number): string | null {
-  if (x.r.state !== "accepted") return "Accept or decline the time first.";
+  // A fresh invite (pending) can be moved too: "I can't make it" opens the same
+  // calendar, duration and step-down as after accepting.
+  if (!["pending", "accepted"].includes(x.r.state)) return "This invite has already been answered.";
   if (!["scheduled", "rescheduled"].includes(x.i.status) || !x.i.scheduledAt)
     return "This round is no longer booked.";
   if (x.i.panelChanges.some((c) => c.email === x.r.email))
@@ -337,6 +339,13 @@ export async function changeTime(
   }
 
   // No allowed time, or too late: they step down and a stand-in is proposed.
+  if (x.r.state === "pending") {
+    const { interviewConfirmations } = await import("@db/schema");
+    await db
+      .update(interviewConfirmations)
+      .set({ state: "declined", note: reason, respondedAt: new Date(now) })
+      .where(eq(interviewConfirmations.id, x.r.id));
+  }
   await db
     .update(interviews)
     .set({
