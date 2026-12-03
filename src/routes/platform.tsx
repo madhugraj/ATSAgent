@@ -98,6 +98,7 @@ function Platform() {
   );
   const [wfWorkflowId, setWfWorkflowId] = useState("");
   const [wfMode, setWfMode] = useState<"approval_gate" | "auto_approved">("approval_gate");
+  const [wfOnly, setWfOnly] = useState(false);
   const [wfLookback, setWfLookback] = useState(90);
   const [wfTolerance, setWfTolerance] = useState(0.2);
   const [wfSeededFor, setWfSeededFor] = useState<string | null>(null);
@@ -136,6 +137,7 @@ function Platform() {
     setWfProfile(d.profile);
     setWfWorkflowId(d.workflowId ?? "");
     setWfMode(d.settings.jdRequisitionMode ?? "approval_gate");
+    setWfOnly(d.settings.workflowsOnly === true);
     setWfLookback(d.settings.jdDuplicateLookbackDays ?? 90);
     setWfTolerance(d.settings.payVarianceTolerance ?? 0.2);
   }, [workflowProfile.data, workflowOf, wfSeededFor]);
@@ -632,6 +634,16 @@ function Platform() {
                 ))}
               </select>
             ) : null}
+            {wfProfile !== "full_pipeline" ? (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={wfOnly}
+                  onChange={(e) => setWfOnly(e.target.checked)}
+                />
+                Workflows only — no hiring-desk chat
+              </label>
+            ) : null}
             <div className="grid gap-2 sm:grid-cols-3">
               <select
                 className="h-9 rounded-md border border-input bg-background px-2 text-sm"
@@ -694,6 +706,7 @@ function Platform() {
                         profile: wfProfile,
                         workflowId: wfProfile === "full_pipeline" ? undefined : wfWorkflowId,
                         settings: {
+                          workflowsOnly: wfProfile !== "full_pipeline" && wfOnly,
                           jdRequisitionMode: wfMode,
                           jdDuplicateLookbackDays: wfLookback,
                           payVarianceTolerance: wfTolerance,

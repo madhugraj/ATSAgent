@@ -6,6 +6,7 @@ import { Bot, Check, Loader2, MessageSquareText, ShieldCheck, X } from "lucide-r
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { RejectionBatch } from "@/components/agents/RejectionBatch";
 import { AGENT_LABEL, ROLE_NAME } from "@/lib/agents.catalog";
 import {
   decideAgentTask,
@@ -37,6 +38,10 @@ export function AgentTaskCard({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [args, setArgs] = useState(task.action?.argsJson ?? "");
+  // A rejection batch: everyone ticked is rejected; untick to keep someone.
+  const batch = task.candidates;
+  const [kept, setKept] = useState<Set<string>>(new Set());
+  const toReject = batch ? batch.length - kept.size : 0;
   const meta = KIND_META[task.kind];
   const Icon = meta.icon;
 
@@ -81,8 +86,21 @@ export function AgentTaskCard({
       });
       return;
     }
+    if (batch && kept.size) {
+      const names = batch.filter((c) => kept.has(c.applicationId)).map((c) => c.name);
+      const said = `Kept out of the rejection: ${names.join(", ")}.`;
+      void decide({
+        status: "approved",
+        keep: [...kept],
+        comment: note.trim() ? `${said} ${note.trim()}` : said,
+      });
+      return;
+    }
     void decide({ status: "approved", ...(note.trim() ? { comment: note.trim() } : {}) });
   }
+
+  // The list is shown as rows below; the agent's text copy of it is not repeated.
+  const body = batch ? task.body.split(/\n*Candidates to reject \(\d+\):/)[0]!.trim() : task.body;
 
   return (
     <article className="panel p-5">
@@ -97,8 +115,23 @@ export function AgentTaskCard({
         <span className="ml-auto">{new Date(task.createdAt).toLocaleString()}</span>
       </div>
       <h3 className="mt-2 font-semibold">{task.title}</h3>
-      {task.body ? (
-        <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{task.body}</p>
+      {body ? (
+        <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{body}</p>
+      ) : null}
+
+      {batch ? (
+        <RejectionBatch
+          candidates={batch}
+          kept={kept}
+          onToggle={(id) =>
+            setKept((prev) => {
+              const next = new Set(prev);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            })
+          }
+        />
       ) : null}
 
       {task.action ? (
@@ -139,9 +172,13 @@ export function AgentTaskCard({
           </Button>
         ) : (
           <>
-            <Button size="sm" disabled={busy} onClick={approve}>
+            <Button size="sm" disabled={busy || (!!batch && toReject === 0)} onClick={approve}>
               {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}{" "}
-              {task.subjectType === "panel_review" ? "Approve — go with the panel" : "Approve"}
+              {batch
+                ? `Reject ${toReject} ${toReject === 1 ? "candidate" : "candidates"}`
+                : task.subjectType === "panel_review"
+                  ? "Approve — go with the panel"
+                  : "Approve"}
             </Button>
             {task.subjectType === "org_profile" ? (
               // A profile version is usually sent back with what to change.
@@ -173,7 +210,9 @@ export function AgentTaskCard({
                 ? "Decline — put on hold"
                 : task.subjectType === "requisition"
                   ? "Decline — closes the requisition"
-                  : "Decline"}
+                  : batch
+                    ? "Keep everyone"
+                    : "Decline"}
             </Button>
             {task.subjectType === "panel_review" ? (
               // A panel review may end with rejecting the candidate: the HR head's decision, with a reason.

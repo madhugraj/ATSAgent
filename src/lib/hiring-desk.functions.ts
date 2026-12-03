@@ -173,6 +173,11 @@ export type DeskConversationView = {
   taskSubjects: Record<string, string>;
   /** What each approval request would do, as label / value lines. */
   taskDetails: Record<string, { label: string; value: string }[]>;
+  /** A rejection batch's candidates (name, score, stage, why), per open request. */
+  taskCandidates: Record<
+    string,
+    import("../server/agents/rejection-view.server").RejectionCandidateView[]
+  >;
   /** Why each ranked candidate scored as they did (live from their match score). */
   reasoning: Record<string, import("../server/desk/desk.server").CandidateReasoning>;
   /** Each ranked candidate's current stage (the list is a snapshot; this is live). */
@@ -321,6 +326,26 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
       );
     })(),
     taskDetails: await taskDetails(context.orgId, taskIds),
+    taskCandidates: await (async () => {
+      if (!taskIds.length) return {};
+      const { agentTasks } = await import("@db/schema");
+      const rows = await db
+        .select({
+          id: agentTasks.id,
+          kind: agentTasks.kind,
+          proposedAction: agentTasks.proposedAction,
+        })
+        .from(agentTasks)
+        .where(
+          and(
+            eq(agentTasks.orgId, context.orgId),
+            inArray(agentTasks.id, taskIds),
+            eq(agentTasks.status, "open"),
+          ),
+        );
+      const { rejectionRows } = await import("../server/agents/rejection-view.server");
+      return Object.fromEntries(await rejectionRows(context.orgId, rows));
+    })(),
     deciders: await (
       await import("../server/desk/desk.server")
     ).taskDeciders(context.orgId, context.userId, context.isOwner, taskIds),
@@ -356,10 +381,17 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
 
 const Text = z.string().trim().min(1).max(2000);
 
+/** A workflows-only organisation has no free hiring-desk conversation (platform setting). */
+async function refuseWhenWorkflowsOnly(orgId: string) {
+  const { isWorkflowsOnly, WORKFLOWS_ONLY_MESSAGE } = await import("./capabilities.server");
+  if (await isWorkflowsOnly(orgId)) throw new Error(WORKFLOWS_ONLY_MESSAGE);
+}
+
 export const startDeskConversation = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((d: unknown) => z.object({ message: Text }).parse(d))
   .handler(async ({ data, context }) => {
+    await refuseWhenWorkflowsOnly(context.orgId);
     await needsAiKey(context.orgId);
     await registered();
     const [conv] = await db
@@ -375,6 +407,7 @@ export const sendDeskMessage = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((d: unknown) => z.object({ id: z.string().uuid(), message: Text }).parse(d))
   .handler(async ({ data, context }) => {
+    await refuseWhenWorkflowsOnly(context.orgId);
     const conv = await accessible(context, data.id);
     await needsAiKey(context.orgId);
     await registered();

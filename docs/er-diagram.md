@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-140 tables across 9 domains.
+141 tables across 9 domains.
 
 ## Identity & access
 
@@ -1684,4 +1684,4 @@ erDiagram
 | `users` | Identity & access | 8 | (email) |
 | `voice_worker_heartbeat` | — | 4 | — |
 | `workflow_api_keys` | — | 10 | (key_hash) |
-| `workflow_runs` | — | 17 | (workflowId+triggerEventId) |
+| `workflow_runs` | — | 18 | (workflowId+triggerEventId) |

@@ -422,6 +422,36 @@ export function scenarios(): ScriptedScenario[] {
       ],
     },
     {
+      // Production 3 Dec 2026: "Gen AI specialist" alone sent the agent hunting through
+      // eight reworded searches until it hit its token limit without a draft.
+      name: "requisition: a one-line need with no ontology match is drafted without repeated searches",
+      agentType: "requisition",
+      autonomy: "act_and_notify",
+      goal: "Gen AI specialist in Chennai.",
+      decide: () => ({ status: "approved" }),
+      expect: {
+        status: "done",
+        calls: ["find_similar_requisitions", "get_role_profile", "draft_requisition"],
+        callArgs: [{ tool: "draft_requisition", args: { title: "Gen AI specialist" } }],
+        maxSteps: 6,
+      },
+      script: [
+        call("s", "find_similar_requisitions", { title: "Gen AI specialist" }),
+        call("p", "get_role_profile", { request: "Gen AI specialist" }),
+        call("d", "draft_requisition", {
+          title: "Gen AI specialist",
+          location: "Chennai",
+          experienceMin: 3,
+          experienceMax: 7,
+          mustHaveSkills: ["Python", "Large language models", "Retrieval-augmented generation"],
+          goodToHaveSkills: ["Prompt evaluation", "Vector databases"],
+        }),
+        say(
+          "Drafted the Gen AI specialist requisition. No role profile matched, so the skills were drafted for this role — the department head should check them.",
+        ),
+      ],
+    },
+    {
       name: "requisition: drafts, bands, submits and routes the real requisition to the DH",
       agentType: "requisition",
       autonomy: "act_and_notify",
@@ -808,6 +838,35 @@ export function scenarios(): ScriptedScenario[] {
             },
           }),
         say("Shortlisted 1, rejected 1 after approval."),
+      ],
+    },
+    {
+      // Production 3 Dec 2026: a too-narrow requisition led to one batch rejecting
+      // all 20 candidates. The agent now flags the requisition instead.
+      name: "intake: flags a requisition that rejects everyone instead of rejecting the whole pipeline",
+      agentType: "intake",
+      autonomy: "act_and_notify",
+      setup: async ({ orgId, userId }) => {
+        const requisitionId = await seedRequisition(orgId, userId, "approved");
+        const ids: Record<string, string> = { requisitionId };
+        for (const [i, n] of ["Asha", "Ben", "Chitra", "Dev", "Esha", "Farid"].entries())
+          ids[`c${i}`] = await seedApplication(orgId, requisitionId, n, "ai_screened", 40 + i * 3);
+        return ids;
+      },
+      goal: (d) => `Review held candidates.\n\nRequisition id: ${d["requisitionId"]}`,
+      decide: () => ({ status: "approved" }),
+      expect: {
+        status: "done",
+        calls: ["list_applications"],
+        neverCalls: ["request_approval"],
+        resultIncludes: ["narrow"],
+      },
+      script: [
+        (m) =>
+          call("l", "list_applications", { requisitionId: idFromGoal(m), stage: "ai_screened" }),
+        say(
+          "All 6 held candidates miss the same must-haves (Kubernetes and Go together), so the requisition looks narrower than the candidates available. Suggest accepting either skill; nobody was proposed for rejection.",
+        ),
       ],
     },
     {
