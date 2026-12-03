@@ -410,7 +410,6 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   "copilot.functions.ts": null, // copilot (any-capability; tools gate per call)
   "org-desk.functions.ts": null, // desk (any-capability)
   "workflow-profile.functions.ts": null, // the capability read itself + governance settings
-  "home-insights.functions.ts": null, // dashboard surface (exempt): agent activity on the home page
   "hiring-oversight.functions.ts": null, // cross-cutting oversight reads: exempt dashboard + gated pages
   "salary-benchmark.functions.ts": null, // benchmark reads shared by dashboard and requisition pages
   "market.functions.ts": null, // market benchmark reads shared by dashboard and requisition pages

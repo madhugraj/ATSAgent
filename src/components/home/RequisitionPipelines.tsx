@@ -4,7 +4,6 @@ import { ArrowRight } from "lucide-react";
 import { type Application, type MatchScore, type Requisition } from "@/lib/data";
 import { sourceLabel } from "@/lib/job-channels";
 import { canonical, stalledDays, type Stage } from "@/lib/lifecycle";
-import { Legend, StackedBar, type Segment } from "./RequisitionInsights";
 
 export const STAGE_GROUPS = [
   { key: "new", label: "New", cls: "bg-slate-300 dark:bg-slate-600" },
@@ -14,6 +13,8 @@ export const STAGE_GROUPS = [
   { key: "offer", label: "Offer", cls: "bg-emerald-500" },
   { key: "parked", label: "Parked", cls: "bg-amber-400" },
 ] as const;
+
+type Segment = { key: string; label: string; value: number; cls: string };
 
 function stageGroup(stage: Stage): string {
   const s = canonical(stage);
@@ -44,6 +45,7 @@ export type PipelineRow = {
   requisition: Requisition;
   inPlay: number;
   shortlisted: number;
+  called: number;
   avgMatch: number | null;
   pastSla: number;
   stages: Segment[];
@@ -54,6 +56,7 @@ export function pipelineRows(
   requisitions: Requisition[],
   applications: Application[],
   scoreMap: Map<string, MatchScore>,
+  screenedAppIds: Set<string>,
   slaDays: number | null | undefined,
 ): PipelineRow[] {
   return requisitions
@@ -72,10 +75,12 @@ export function pipelineRows(
         row.count += 1;
         by.set(who.label, row);
       }
+      const shortlisted = live.filter((a) => SHORTLISTED_ON.has(canonical(a.stage as Stage)));
       return {
         requisition,
         inPlay: live.length,
-        shortlisted: live.filter((a) => SHORTLISTED_ON.has(canonical(a.stage as Stage))).length,
+        shortlisted: shortlisted.length,
+        called: shortlisted.filter((a) => screenedAppIds.has(a.id)).length,
         avgMatch: scores.length
           ? Math.round(scores.reduce((s, n) => s + n, 0) / scores.length)
           : null,
@@ -92,47 +97,102 @@ export function pipelineRows(
     .sort((a, b) => b.inPlay - a.inPlay);
 }
 
-/** Every open requisition with its live candidates, who added them, and what is waiting. */
-export function RequisitionPipelines({ rows }: { rows: PipelineRow[] }) {
-  const total = (pick: (r: PipelineRow) => number) => rows.reduce((s, r) => s + pick(r), 0);
+function StackedBar({ segments }: { segments: Segment[] }) {
+  const total = segments.reduce((s, x) => s + x.value, 0);
+  return (
+    <div className="flex h-1.5 overflow-hidden rounded-full bg-secondary">
+      {total
+        ? segments
+            .filter((s) => s.value > 0)
+            .map((s) => (
+              <div
+                key={s.key}
+                className={s.cls}
+                style={{ width: `${(s.value / total) * 100}%` }}
+                title={`${s.label}: ${s.value}`}
+              />
+            ))
+        : null}
+    </div>
+  );
+}
+
+function matchTone(avg: number): string {
+  if (avg >= 75) return "text-emerald-600";
+  if (avg >= 60) return "text-foreground";
+  if (avg >= 40) return "text-warning";
+  return "text-destructive";
+}
+
+/**
+ * Every open requisition in one row: candidates, where they are, who added
+ * them, match and screening. Columns follow the organisation's workflow.
+ */
+export function RequisitionPipelines({
+  rows,
+  showMatch,
+  showScreening,
+}: {
+  rows: PipelineRow[];
+  showMatch: boolean;
+  showScreening: boolean;
+}) {
+  const sum = (pick: (r: PipelineRow) => number) => rows.reduce((s, r) => s + pick(r), 0);
+  const th = "px-3 py-2 font-medium";
+  const td = "px-3 py-2";
   return (
     <section className="p-5 sm:p-7" data-testid="requisition-pipelines">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">Open requisitions</h2>
-        <Legend items={STAGE_GROUPS} />
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold">Open requisitions</h2>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[0.6875rem] text-muted-foreground">
+          {STAGE_GROUPS.map((g) => (
+            <span key={g.key} className="inline-flex items-center gap-1.5">
+              <span className={`size-1.5 rounded-full ${g.cls}`} />
+              {g.label}
+            </span>
+          ))}
+        </div>
       </div>
-      <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full min-w-[760px] text-left text-sm">
-          <thead className="border-b border-border bg-surface-2/70 text-xs text-muted-foreground">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[720px] text-left text-sm">
+          <thead className="border-b border-border text-xs text-muted-foreground">
             <tr>
-              <th className="px-4 py-3 font-semibold">Requisition</th>
-              <th className="px-4 py-3 text-right font-semibold">Candidates</th>
-              <th className="w-40 px-4 py-3 font-semibold">Stages</th>
-              <th className="px-4 py-3 font-semibold">Added by</th>
-              <th className="px-4 py-3 text-right font-semibold">Shortlisted</th>
-              <th className="px-4 py-3 text-right font-semibold">Avg match</th>
-              <th className="px-4 py-3 text-right font-semibold">Past SLA</th>
-              <th className="px-4 py-3" />
+              <th className={th}>Requisition</th>
+              <th className={`${th} text-right`}>Candidates</th>
+              <th className={`${th} w-36`}>Stages</th>
+              <th className={th}>Added by</th>
+              {showMatch ? <th className={`${th} text-right`}>Match</th> : null}
+              {showScreening ? <th className={`${th} text-right`}>Screened</th> : null}
+              <th className={`${th} text-right`}>Past SLA</th>
+              <th className="w-8" />
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {rows.map((row) => (
-              <tr key={row.requisition.id} className="transition-colors hover:bg-surface-2/70">
-                <td className="px-4 py-3">
-                  <div className="font-semibold">{row.requisition.title}</div>
-                  <div className="num text-xs text-muted-foreground">{row.requisition.code}</div>
+              <tr key={row.requisition.id} className="group hover:bg-surface-2/60">
+                <td className={td}>
+                  <Link
+                    to="/requisitions/$id"
+                    params={{ id: row.requisition.id }}
+                    className="font-medium hover:underline"
+                  >
+                    {row.requisition.title}
+                  </Link>
+                  <span className="num ml-2 text-xs text-muted-foreground">
+                    {row.requisition.code}
+                  </span>
                 </td>
-                <td className="num px-4 py-3 text-right font-semibold">{row.inPlay}</td>
-                <td className="px-4 py-3">
+                <td className={`num ${td} text-right font-semibold`}>{row.inPlay || "—"}</td>
+                <td className={td}>
                   <StackedBar segments={row.stages} />
                 </td>
-                <td className="px-4 py-3">
+                <td className={td}>
                   {row.addedBy.length ? (
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1">
                       {row.addedBy.map((b) => (
                         <span
                           key={b.label}
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
+                          className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[0.6875rem] ${
                             b.agent ? "bg-primary/10 text-primary" : "bg-secondary text-foreground"
                           }`}
                         >
@@ -145,47 +205,57 @@ export function RequisitionPipelines({ rows }: { rows: PipelineRow[] }) {
                     <span className="text-xs text-muted-foreground">No candidates yet</span>
                   )}
                 </td>
-                <td className="num px-4 py-3 text-right">{row.shortlisted || "—"}</td>
-                <td className="num px-4 py-3 text-right">
-                  {row.avgMatch === null ? "—" : `${row.avgMatch}%`}
-                </td>
+                {showMatch ? (
+                  <td
+                    className={`num ${td} text-right ${row.avgMatch === null ? "" : matchTone(row.avgMatch)}`}
+                  >
+                    {row.avgMatch === null ? "—" : `${row.avgMatch}%`}
+                  </td>
+                ) : null}
+                {showScreening ? (
+                  <td className={`num ${td} text-right`}>
+                    {row.shortlisted ? `${row.called}/${row.shortlisted}` : "—"}
+                  </td>
+                ) : null}
                 <td
-                  className={`num px-4 py-3 text-right ${row.pastSla ? "font-semibold text-warning" : ""}`}
+                  className={`num ${td} text-right ${row.pastSla ? "font-semibold text-warning" : ""}`}
                 >
                   {row.pastSla || "—"}
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="pr-2 text-right">
                   <Link
                     to="/requisitions/$id"
                     params={{ id: row.requisition.id }}
                     aria-label={`Open ${row.requisition.title}`}
-                    className="inline-flex text-muted-foreground hover:text-foreground"
+                    className="inline-flex text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
                   >
-                    <ArrowRight className="size-4" />
+                    <ArrowRight className="size-3.5" />
                   </Link>
                 </td>
               </tr>
             ))}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
+                <td colSpan={8} className="px-3 py-8 text-center text-muted-foreground">
                   No open requisitions.
                 </td>
               </tr>
             ) : null}
           </tbody>
           {rows.length > 1 ? (
-            <tfoot className="border-t border-border bg-surface-2/40 text-xs text-muted-foreground">
+            <tfoot className="border-t border-border text-xs text-muted-foreground">
               <tr>
-                <td className="px-4 py-2.5 font-semibold">Total</td>
-                <td className="num px-4 py-2.5 text-right font-semibold">
-                  {total((r) => r.inPlay)}
-                </td>
+                <td className={td}>Total</td>
+                <td className={`num ${td} text-right font-semibold`}>{sum((r) => r.inPlay)}</td>
                 <td />
                 <td />
-                <td className="num px-4 py-2.5 text-right">{total((r) => r.shortlisted)}</td>
-                <td />
-                <td className="num px-4 py-2.5 text-right">{total((r) => r.pastSla)}</td>
+                {showMatch ? <td /> : null}
+                {showScreening ? (
+                  <td className={`num ${td} text-right`}>
+                    {sum((r) => r.called)}/{sum((r) => r.shortlisted)}
+                  </td>
+                ) : null}
+                <td className={`num ${td} text-right`}>{sum((r) => r.pastSla)}</td>
                 <td />
               </tr>
             </tfoot>
