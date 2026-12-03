@@ -577,7 +577,8 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
     if (t.to === "rejected")
       return `Declined by the ${WHO[t.from ?? ""] ?? "approver"}${by}${note}`;
     if (t.to === "draft") return `Sent back by the ${WHO[t.from ?? ""] ?? "approver"}${by}${note}`;
-    if (t.to === "approved") return `Approved by the CBO${by}${note}`;
+    // Name the approver by where it came from: at one level the department head approves.
+    if (t.to === "approved") return `Approved by the ${WHO[t.from ?? ""] ?? "CBO"}${by}${note}`;
     if (t.from === "draft") return `Submitted for approval${by}${note}`;
     if (t.from === "rejected" || t.from === "on_hold")
       return `Corrected and resubmitted${by}${note}`;
@@ -995,11 +996,11 @@ function RequisitionApprovalCard({
     void qc.invalidateQueries({ queryKey: ["requisition", requisition.id] });
     onDone();
   };
-  async function run(fn: () => Promise<unknown>, ok: string) {
+  async function run<T>(fn: () => Promise<T>, ok: string | ((result: T) => string)) {
     setBusy(true);
     try {
-      await withStepUp(fn);
-      toast.success(ok);
+      const result = await withStepUp(fn);
+      toast.success(typeof ok === "function" ? ok(result) : ok);
       setComment("");
       setMode("view");
       refresh();
@@ -1228,7 +1229,9 @@ function RequisitionApprovalCard({
                         comment: comment.trim() || null,
                       },
                     }),
-                  `Approved as ${step.who} — next: ${step.next === "approved" ? "done" : (REQ_NEXT[step.next]?.who ?? "")}`,
+                  // The server decides the hop (one-level approval): say where it landed.
+                  (r) =>
+                    `Approved as ${step.who} — next: ${r.to === "approved" ? "done" : (REQ_NEXT[r.to]?.who ?? "")}`,
                 )
               }
             >

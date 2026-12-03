@@ -243,3 +243,16 @@ Template **Hiring need → requisition → JD → screening → report**, in an 
 
 Try the other paths: leave the requisition unapproved past the timeout (set a short one, e.g. 1 hour, in a
 draft) and the run goes straight to the report with _timed out_.
+
+## Requisition approval in agent mode
+
+The trigger node has a **Requisition approval** option: _Organisation setting_
+(default), _Department head only_ or _Department head → HR head → CBO_. When the
+flow links to the requisition its Requisition agent raised — while it is still
+a draft or waiting for the department head — the choice is recorded on that
+requisition (`requisitions.approval_levels`, migration 0106) and audited as
+`requisition.approval_levels_set`. The server then applies it when people
+approve: at one level the department head's approval is final and the JD is
+approved with the role. Roles raised outside the flow keep the organisation's
+setting (manual mode). The ready-made template _Hiring need → requisition → JD →
+CV matching (one approval)_ uses it.

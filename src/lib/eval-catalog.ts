@@ -117,6 +117,15 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
       "It finishes within six steps.",
     ],
   },
+  "jd: one-level approval — the approved JD is not sent for review": {
+    title: "Skips the JD review when the role's single approval already covers it",
+    situation:
+      "The organisation uses one approval level, and the department head has already approved the requisition.",
+    checks: [
+      "It reads the requisition and submits the JD.",
+      "It does not ask anyone to approve the JD again.",
+    ],
+  },
   "requisition: drafts, bands, submits and routes the real requisition to the DH": {
     title: "Turns a hiring need into a requisition and sends it for approval",
     situation:

@@ -555,6 +555,8 @@ export function registerPhase1Tools(): void {
       return {
         jdId: saved.id,
         version: saved.version,
+        // "approved": the requisition's approval covered it (one-level organisations) — no review to request.
+        status: saved.status,
         template: template ? `${template.name} (${template.reason})` : "none — built-in format",
         purpose: jd.purpose,
         mustHave: jd.must_have,
@@ -649,6 +651,8 @@ export function registerPhase1Tools(): void {
       return {
         jdId: saved.id,
         version: saved.version,
+        // "approved": the requisition's approval covered it (one-level) — no review to request.
+        status: saved.status,
         purpose: parsed.purpose,
         mustHave: parsed.must_have,
         filledOnRequisition: Object.keys(patch),

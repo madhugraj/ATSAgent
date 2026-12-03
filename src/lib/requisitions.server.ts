@@ -8,7 +8,7 @@
 import { and, desc, eq, like } from "drizzle-orm";
 
 import { db } from "../server/db";
-import { jobDescriptions, requisitions } from "@db/schema";
+import { jobDescriptions, organizations, requisitions } from "@db/schema";
 import { emitAgentEvent } from "../server/agents/events";
 import { assertRole, type AppRole } from "./auth.middleware";
 import type { OrgProfileSections } from "./org-profile";
@@ -61,6 +61,46 @@ export const NEXT_APPROVAL: Partial<Record<ReqStatus, ReqStatus>> = {
   pending_hr: "pending_cbo",
   pending_cbo: "approved",
 };
+
+/**
+ * How many approval levels the organisation's requisitions pass (migration
+ * 0105). 3 = department head → HR head → CBO; 1 = the department head's
+ * approval is final, and a JD for an approved requisition needs no separate
+ * review (that approval already covered the role).
+ */
+export type ReqApprovalLevels = 1 | 3;
+
+export async function reqApprovalLevels(orgId: string): Promise<ReqApprovalLevels> {
+  const [o] = await db
+    .select({ levels: organizations.reqApprovalLevels })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+    .limit(1);
+  return o?.levels === 1 ? 1 : 3;
+}
+
+/** A requisition's approval levels: its agent workflow's choice, else the organisation's. */
+export async function approvalLevelsFor(
+  orgId: string,
+  requisitionId: string,
+): Promise<ReqApprovalLevels> {
+  const [r] = await db
+    .select({ levels: requisitions.approvalLevels })
+    .from(requisitions)
+    .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)))
+    .limit(1);
+  if (r?.levels === 1 || r?.levels === 3) return r.levels;
+  return reqApprovalLevels(orgId);
+}
+
+/** The status an approval at `status` moves the requisition to under `levels`. */
+export function nextApprovalFor(
+  status: ReqStatus,
+  levels: ReqApprovalLevels,
+): ReqStatus | undefined {
+  if (levels === 1 && status === "pending_dh") return "approved";
+  return NEXT_APPROVAL[status];
+}
 
 /** Which role approves a requisition waiting at `status`. */
 export const APPROVER_ROLE: Partial<Record<ReqStatus, AppRole>> = {
@@ -254,11 +294,25 @@ export async function advanceRequisitionCore(
     .limit(1);
   if (!current) throw new Error("Requisition not found.");
 
-  const rule = REQ_TRANSITIONS[input.status];
-  if (!rule || !rule.from.includes(current.status)) {
-    throw new Error(`A requisition cannot move from ${current.status} to ${input.status}.`);
+  // One-level organisations: the department head's approval is final. The
+  // server decides the hop — a client asking for the next step of the
+  // three-level chain (pending_hr) or for approved gets approved, with the
+  // department head's role checked; nothing else changes.
+  const levels = await approvalLevelsFor(actor.orgId, input.id);
+  const oneLevelApproval =
+    levels === 1 &&
+    current.status === "pending_dh" &&
+    (input.status === "pending_hr" || input.status === "approved");
+  if (oneLevelApproval) {
+    input = { ...input, status: "approved" };
+    await assertRole(actor.userId, actor.orgId, "department_head");
+  } else {
+    const rule = REQ_TRANSITIONS[input.status];
+    if (!rule || !rule.from.includes(current.status)) {
+      throw new Error(`A requisition cannot move from ${current.status} to ${input.status}.`);
+    }
+    if (rule.role) await assertRole(actor.userId, actor.orgId, rule.role);
   }
-  if (rule.role) await assertRole(actor.userId, actor.orgId, rule.role);
 
   // The approval trail is evidence — rebuilt server-side, never client-supplied.
   const prior = Array.isArray(current.approvalTrail) ? current.approvalTrail : [];
@@ -311,6 +365,8 @@ export async function advanceRequisitionCore(
     actorUserId: actor.userId,
     payload: { from: current.status, to: input.status, via: actor.via ?? null },
   });
+  // One level: a JD already waiting for review rides on this approval.
+  if (oneLevelApproval) await approvePendingJdsForOneLevel(actor, input.id);
   return { from: current.status, to: input.status };
 }
 
@@ -609,13 +665,18 @@ export async function saveJobDescriptionCore(
   },
   /** Bulk JD import under the auto-approve policy only (see AutoApproveGrant). */
   opts: { autoApprove?: AutoApproveGrant | undefined } = {},
-): Promise<{ id: string; version: number }> {
+): Promise<{ id: string; version: number; status: "approved" | "pending_dh" }> {
   const [requisition] = await db
-    .select({ id: requisitions.id })
+    .select({ id: requisitions.id, status: requisitions.status })
     .from(requisitions)
     .where(and(eq(requisitions.id, input.requisitionId), eq(requisitions.orgId, actor.orgId)))
     .limit(1);
   if (!requisition) throw new Error("Requisition not found");
+  // One-level organisations: the requisition's approval covered the role, so a
+  // JD for an approved requisition is approved as it is saved.
+  const coveredByReqApproval =
+    requisition.status === "approved" &&
+    (await approvalLevelsFor(actor.orgId, input.requisitionId)) === 1;
 
   // A JD that repeats an internal-only organisation-profile line (or makes an
   // absolute claim the never-say list forbids) is refused before it exists —
@@ -646,7 +707,7 @@ export async function saveJobDescriptionCore(
       requisitionId: input.requisitionId,
       orgId: actor.orgId,
       version,
-      status: opts.autoApprove ? "approved" : "pending_dh",
+      status: opts.autoApprove || coveredByReqApproval ? "approved" : "pending_dh",
       purpose: input.jd.purpose,
       responsibilities: input.jd.responsibilities,
       mustHave: input.jd.must_have,
@@ -668,7 +729,50 @@ export async function saveJobDescriptionCore(
     actorUserId: actor.userId,
     payload: { requisitionId: input.requisitionId, version, via: actor.via ?? null },
   });
-  return { id: row!.id, version };
+  if (coveredByReqApproval) {
+    await emitAgentEvent({
+      orgId: actor.orgId,
+      type: "jd.approved",
+      subjectType: "jd",
+      subjectId: row!.id,
+      actorUserId: actor.userId,
+      payload: { requisitionId: input.requisitionId, oneLevelApproval: true },
+    });
+  }
+  return {
+    id: row!.id,
+    version,
+    status: opts.autoApprove || coveredByReqApproval ? "approved" : "pending_dh",
+  };
+}
+
+/**
+ * One-level organisations: when the department head approves the requisition,
+ * the JD versions waiting for review are approved with it (the latest one
+ * fires jd.approved, which starts candidate ranking).
+ */
+async function approvePendingJdsForOneLevel(actor: LifecycleActor, requisitionId: string) {
+  const pending = await db
+    .update(jobDescriptions)
+    .set({ status: "approved" })
+    .where(
+      and(
+        eq(jobDescriptions.requisitionId, requisitionId),
+        eq(jobDescriptions.orgId, actor.orgId),
+        eq(jobDescriptions.status, "pending_dh"),
+      ),
+    )
+    .returning({ id: jobDescriptions.id, version: jobDescriptions.version });
+  const latest = pending.sort((a, b) => b.version - a.version)[0];
+  if (!latest) return;
+  await emitAgentEvent({
+    orgId: actor.orgId,
+    type: "jd.approved",
+    subjectType: "jd",
+    subjectId: latest.id,
+    actorUserId: actor.userId,
+    payload: { requisitionId, oneLevelApproval: true },
+  });
 }
 
 const JD_REVIEWERS: AppRole[] = ["department_head", "hr_head", "president_cbo"];
