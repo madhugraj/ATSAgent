@@ -45,7 +45,7 @@ export function canonical(stage: Stage): Stage {
 export const STAGE_LABEL: Record<Stage, string> = {
   sourced: "Sourced",
   applied: "Applied",
-  ai_screened: "AI screened",
+  ai_screened: "Scored, below bar",
   shortlisted: "Shortlisted",
   l1: "Interview L1",
   l2: "Interview L2",
@@ -60,7 +60,7 @@ export const STAGE_LABEL: Record<Stage, string> = {
   no_show: "No show",
   joining_deferred: "Joining deferred",
   on_hold: "On hold",
-  reserve: "Talent pool reserve",
+  reserve: "Kept for later",
   withdrawn: "Withdrawn",
   rejected: "Rejected",
 };

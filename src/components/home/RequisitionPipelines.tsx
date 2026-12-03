@@ -7,11 +7,11 @@ import { canonical, stalledDays, type Stage } from "@/lib/lifecycle";
 
 export const STAGE_GROUPS = [
   { key: "new", label: "New", cls: "bg-slate-300 dark:bg-slate-600" },
-  { key: "screened", label: "AI screened", cls: "bg-sky-400" },
+  { key: "screened", label: "Below bar", cls: "bg-sky-400" },
   { key: "shortlisted", label: "Shortlisted", cls: "bg-indigo-500" },
   { key: "interview", label: "Interviewing", cls: "bg-violet-500" },
   { key: "offer", label: "Offer", cls: "bg-emerald-500" },
-  { key: "parked", label: "Parked", cls: "bg-amber-400" },
+  { key: "parked", label: "On hold or kept for later", cls: "bg-amber-400" },
 ] as const;
 
 type Segment = { key: string; label: string; value: number; cls: string };

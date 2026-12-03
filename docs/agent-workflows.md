@@ -184,7 +184,7 @@ Event fields the templates use: `application.shortlisted` → `payload.applicati
 ## Try it with real agents — sample scenario
 
 Template **Shortlisted → screening, follow up if it stalls**, in an organisation with its own AI key
-(locally: **Yavar**, role **REQ-2026-001 Head of AI**, candidates at _AI screened_). Real runs use real tokens.
+(locally: **Yavar**, role **REQ-2026-001 Head of AI**, candidates at _Scored, below bar_). Real runs use real tokens.
 
 **Set up (super admin)**
 
