@@ -146,6 +146,8 @@ export type AppRun = {
   /** The role the run is working on, once it has one. */
   /** agentBusy: an agent is working on it right now (e.g. applying a send-back). */
   requisition: { id: string; code: string; status: string; agentBusy: boolean } | null;
+  /** The run's own thread (the same cards as the hiring-desk chat), once an agent step started. */
+  conversationId: string | null;
 };
 
 /** Everything the workflow app shows: the workflow, whether it can run here, and its runs. */
@@ -212,6 +214,23 @@ export const orgWorkflowApp = createServerFn({ method: "GET" })
       : [];
     const busyIds = new Set(busy.map((b) => b.id));
     const reqById = new Map(reqs.map((x) => [x.id, { ...x, agentBusy: busyIds.has(x.id) }]));
+    const { hiringConversations } = await import("@db/schema");
+    const threads = rows.length
+      ? await db
+          .select({ id: hiringConversations.id, runId: hiringConversations.workflowRunId })
+          .from(hiringConversations)
+          .where(
+            and(
+              eq(hiringConversations.orgId, context.orgId),
+              inArray(
+                hiringConversations.workflowRunId,
+                rows.map((r) => r.id),
+              ),
+              isNull(hiringConversations.deletedAt),
+            ),
+          )
+      : [];
+    const threadOf = new Map(threads.map((t) => [t.runId, t.id]));
     const graphs = new Map<number, import("@db/schema").WorkflowGraph | null>();
     for (const r of rows)
       if (!graphs.has(r.version)) graphs.set(r.version, await runVersionGraph(g.id, r.version));
@@ -244,6 +263,7 @@ export const orgWorkflowApp = createServerFn({ method: "GET" })
           requisition:
             reqById.get((r.context as { subject?: { id?: string } } | null)?.subject?.id ?? "") ??
             null,
+          conversationId: threadOf.get(r.id) ?? null,
         };
       }),
     };

@@ -39,12 +39,30 @@ const isLeadership = createServerOnlyFn(async function isLeadership(
   return rows.length > 0;
 });
 
+/** Same roles that see a workflow's runs (org-workflows.functions VIEW_ROLES). */
+const WORKFLOW_VIEW_ROLES = [
+  "hr_head",
+  "president_cbo",
+  "department_head",
+  "hiring_manager",
+  "recruiter",
+] as const;
+
 const accessible = createServerOnlyFn(async function accessible(
   ctx: { orgId: string; userId: string; isOwner: boolean },
   id: string,
 ) {
   const { loadConversation } = await import("../server/desk/desk.server");
   const conv = await loadConversation(ctx.orgId, id);
+  if (conv.kind === "workflow") {
+    // A workflow run's thread: whoever may see the workflow's runs may read it.
+    if (conv.createdBy === ctx.userId || ctx.isOwner) return conv;
+    const { assertRole } = await import("./auth.middleware");
+    await assertRole(ctx.userId, ctx.orgId, [...WORKFLOW_VIEW_ROLES]).catch(() => {
+      throw new Error("Conversation not found.");
+    });
+    return conv;
+  }
   if (conv.createdBy !== ctx.userId && !(await isLeadership(ctx.userId, ctx.orgId, ctx.isOwner)))
     throw new Error("Conversation not found.");
   return conv;
@@ -156,6 +174,8 @@ export type DeskConversationView = {
   id: string;
   title: string;
   status: string;
+  /** `workflow`: a workflow run's thread — it shows the run's work; the workflow acts. */
+  kind: string;
   slots: import("../server/desk/desk.server").DeskSlots;
   requisition: {
     id: string;
@@ -292,6 +312,7 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
     id: conv.id,
     title: conv.title,
     status: conv.status,
+    kind: conv.kind,
     slots: conv.slots as import("../server/desk/desk.server").DeskSlots,
     requisition: req
       ? {
@@ -409,6 +430,10 @@ export const sendDeskMessage = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await refuseWhenWorkflowsOnly(context.orgId);
     const conv = await accessible(context, data.id);
+    if (conv.kind === "workflow") {
+      const { WORKFLOW_THREAD_MESSAGE } = await import("../server/desk/desk.server");
+      throw new Error(WORKFLOW_THREAD_MESSAGE);
+    }
     await needsAiKey(context.orgId);
     await registered();
     const { handleUserMessage } = await import("../server/desk/desk.server");

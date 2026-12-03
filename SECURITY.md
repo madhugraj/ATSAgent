@@ -517,3 +517,8 @@ mandatory document type has been validated.
 - When on, the boundary is server-side: desk conversation start/send refuse, the copilot's `start_agent` refuses, and the orchestrator starts no event or sweep runs for the organisation (follow-up excepted). Hiding the desk chat in the UI is presentation only.
 - Rejection batches can be approved in part (`keep`); only listed applications from the gate's own subject are skipped, and the step-up check on rejecting candidates is unchanged.
 - `deleteWorkflowRun` is org-scoped, needs the HR head or CBO, cancels the live agent run through `cancelRun` (audited) and records `workflow.run.deleted`; the row is kept (`deleted_at`). Platform `deleteWorkflow` hard-deletes only a never-published, never-run workflow and is refused while any organisation's profile references it.
+
+## Workflow run threads (migration 0108)
+
+- A workflow run's thread (`hiring_conversations.kind = 'workflow'`) is readable by its starter, the organisation owner, and holders of the roles that see the workflow's runs (HR head, CBO, department head, hiring manager, recruiter); every read stays org-scoped through `loadConversation`.
+- The thread cannot start work: `startForThread` returns without starting, a thread retry refuses, and `sendDeskMessage` refuses with "This role runs in its workflow". The workflow engine alone starts its agents, as the run's human principal.

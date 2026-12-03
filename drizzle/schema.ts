@@ -3691,7 +3691,7 @@ export type HiringMessageRole = "user" | "desk" | "agent";
  * organisation-desk thread with the Organisation context agent. Any new query
  * that lists threads must filter on `kind` — the two kinds never mix.
  */
-export type HiringConversationKind = "hiring" | "org_profile";
+export type HiringConversationKind = "hiring" | "org_profile" | "workflow";
 
 /** One chat thread per hiring need (docs/agentic-plan.md §13.2); org-desk threads share the table (0055). */
 export const hiringConversations = pgTable(
@@ -3732,8 +3732,17 @@ export const hiringConversations = pgTable(
      * the tracks chip — the others' statuses and what needs the person.
      */
     splitGroupId: uuid("split_group_id"),
+    /**
+     * A workflow run's thread (kind `workflow`, migration 0108): the run's
+     * agents post their cards here so the workflow reads like the chat. The
+     * workflow decides which agents run; the thread never starts one.
+     */
+    workflowRunId: uuid("workflow_run_id").references(() => workflowRuns.id, {
+      onDelete: "set null",
+    }),
   },
   (t) => [
+    index("hiring_conversations_workflow_run_idx").on(t.workflowRunId),
     index("hiring_conversations_org_idx").on(t.orgId, t.updatedAt),
     index("hiring_conversations_org_kind_idx").on(t.orgId, t.kind, t.updatedAt),
     index("hiring_conversations_split_group_idx").on(t.splitGroupId),

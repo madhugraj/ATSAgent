@@ -510,6 +510,57 @@ describe("engine", () => {
     expect(after.history.map((h) => h.note).join(" ")).toContain("starting this step's own run");
   });
 
+  test("a run the flow joins moves into the flow's thread with its open requests", async () => {
+    const [r6] = await db
+      .insert(requisitions)
+      .values({
+        orgId,
+        code: `WFJ-${stamp}`,
+        title: "Joined",
+        status: "approved",
+        createdBy: userId,
+      } as never)
+      .returning({ id: requisitions.id });
+    const [early] = await db
+      .insert(agentRuns)
+      .values({
+        orgId,
+        agentType: "jd",
+        status: "awaiting_human",
+        subjectType: "requisition",
+        subjectId: r6!.id,
+        goal: "Started by the same event",
+        principalUserId: userId,
+      } as never)
+      .returning({ id: agentRuns.id });
+    await db.insert(agentTasks).values({
+      orgId,
+      runId: early!.id,
+      kind: "approval",
+      status: "open",
+      title: "Approve the JD draft",
+      body: "Draft ready.",
+      assigneeRole: "hr_head",
+    } as never);
+    await emit(orgId, r6!.id);
+    await processAgentEvents({ orgId });
+    const [joined] = await db.select().from(agentRuns).where(eq(agentRuns.id, early!.id));
+    const { hiringConversations, hiringMessages } = await import("../drizzle/schema");
+    const [thread] = await db
+      .select()
+      .from(hiringConversations)
+      .where(eq(hiringConversations.id, joined!.conversationId!));
+    expect(thread!.kind).toBe("workflow");
+    expect(thread!.requisitionId).toBe(r6!.id);
+    const msgs = await db
+      .select()
+      .from(hiringMessages)
+      .where(eq(hiringMessages.conversationId, thread!.id));
+    expect(msgs.some((m) => (m.card as { type?: string } | null)?.type === "task")).toBe(true);
+    const { cancelRun } = await import("../src/server/agents/runtime.server");
+    await cancelRun({ orgId, runId: early!.id, userId });
+  });
+
   test("a missed finish signal: the tick's sweep moves the flow on", async () => {
     const [r6] = await db
       .insert(requisitions)
@@ -781,6 +832,20 @@ describe("hiring need, waits and reports", () => {
     const reqRun = wr!.waitingRunId!;
     const [run] = await db.select().from(agentRuns).where(eq(agentRuns.id, reqRun));
     expect(run!.goal).toContain("Two AI engineers in Chennai");
+    // The run's own thread: the agent posts its cards there, like the chat.
+    const { hiringConversations, hiringMessages } = await import("../drizzle/schema");
+    const [thread] = await db
+      .select()
+      .from(hiringConversations)
+      .where(eq(hiringConversations.workflowRunId, wrId));
+    expect(thread!.kind).toBe("workflow");
+    expect(thread!.orgId).toBe(orgId);
+    expect(run!.conversationId).toBe(thread!.id);
+    const [first] = await db
+      .select()
+      .from(hiringMessages)
+      .where(eq(hiringMessages.conversationId, thread!.id));
+    expect(first!.body).toBe("Two AI engineers in Chennai");
 
     // The Requisition agent drafts a role (its own event links the flow to it).
     const [req] = await db
@@ -815,6 +880,16 @@ describe("hiring need, waits and reports", () => {
     const [jdRun] = await db.select().from(agentRuns).where(eq(agentRuns.id, wr!.waitingRunId!));
     expect(jdRun!.subjectId).toBe(req!.id);
     expect(jdRun!.goal).toContain("Write the JD for: Two AI engineers in Chennai");
+    // Same thread for every step, now linked to the role — yet invisible to the
+    // chat's drivers, so the desk never starts agents beside the workflow.
+    expect(jdRun!.conversationId).toBe(thread!.id);
+    const [linked] = await db
+      .select()
+      .from(hiringConversations)
+      .where(eq(hiringConversations.id, thread!.id));
+    expect(linked!.requisitionId).toBe(req!.id);
+    const { conversationForRequisition } = await import("../src/server/desk/desk.server");
+    expect(await conversationForRequisition(orgId, req!.id)).toBeNull();
 
     await finishAgent(jdRun!.id, "JD v1 submitted.");
     [wr] = await wfr();

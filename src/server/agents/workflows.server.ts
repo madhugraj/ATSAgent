@@ -642,6 +642,97 @@ async function moveOn(
   if (moved.length && next) await advanceWorkflowRun(wr.id);
 }
 
+/**
+ * A run the workflow joined (started by an event before the step) moves into
+ * the run's thread, with the requests it already opened, so nothing it asks
+ * is missing from the workflow's view.
+ */
+async function adoptRun(orgId: string, runId: string, conversationId: string): Promise<void> {
+  try {
+    const moved = await db
+      .update(agentRuns)
+      .set({ conversationId })
+      .where(
+        and(eq(agentRuns.id, runId), eq(agentRuns.orgId, orgId), isNull(agentRuns.conversationId)),
+      )
+      .returning({ agentType: agentRuns.agentType });
+    if (!moved.length) return;
+    const { agentTasks } = await import("@db/schema");
+    const open = await db
+      .select()
+      .from(agentTasks)
+      .where(
+        and(
+          eq(agentTasks.orgId, orgId),
+          eq(agentTasks.runId, runId),
+          eq(agentTasks.status, "open"),
+        ),
+      );
+    const { onTaskOpened } = await import("../desk/desk.server");
+    for (const t of open)
+      await onTaskOpened({ conversationId, orgId, agentType: moved[0]!.agentType }, t);
+  } catch (e) {
+    log.warn("workflow.adopt_failed", { org_id: orgId, error: e as Error });
+  }
+}
+
+/**
+ * The run's own thread (kind `workflow`): created on the first agent step and
+ * linked to the role once known. Agents the run starts post their cards here,
+ * the same cards the hiring-desk chat shows. Never blocks the step.
+ */
+export async function runThread(
+  wr: { id: string; orgId: string; workflowId: string },
+  ctx: WorkflowContext,
+): Promise<string | null> {
+  try {
+    const { hiringConversations, hiringMessages, agentWorkflows } = await import("@db/schema");
+    const requisitionId = ctx.subject?.type === "requisition" ? ctx.subject.id : null;
+    const [have] = await db
+      .select({ id: hiringConversations.id, requisitionId: hiringConversations.requisitionId })
+      .from(hiringConversations)
+      .where(
+        and(eq(hiringConversations.orgId, wr.orgId), eq(hiringConversations.workflowRunId, wr.id)),
+      )
+      .limit(1);
+    if (have) {
+      if (requisitionId && !have.requisitionId)
+        await db
+          .update(hiringConversations)
+          .set({ requisitionId, status: "active", updatedAt: new Date() })
+          .where(and(eq(hiringConversations.id, have.id), eq(hiringConversations.orgId, wr.orgId)));
+      return have.id;
+    }
+    if (!ctx.principal) return null;
+    const [w] = await db
+      .select({ name: agentWorkflows.name })
+      .from(agentWorkflows)
+      .where(eq(agentWorkflows.id, wr.workflowId))
+      .limit(1);
+    const need = typeof ctx.payload?.["need"] === "string" ? (ctx.payload["need"] as string) : "";
+    const [c] = await db
+      .insert(hiringConversations)
+      .values({
+        orgId: wr.orgId,
+        createdBy: ctx.principal,
+        title: (need.split("\n")[0] || w?.name || "Workflow").slice(0, 120),
+        kind: "workflow",
+        status: requisitionId ? "active" : "gathering",
+        requisitionId,
+        workflowRunId: wr.id,
+      })
+      .returning({ id: hiringConversations.id });
+    if (need)
+      await db
+        .insert(hiringMessages)
+        .values({ conversationId: c!.id, orgId: wr.orgId, role: "user", body: need });
+    return c!.id;
+  } catch (e) {
+    log.warn("workflow.thread_failed", { org_id: wr.orgId, error: e as Error });
+    return null;
+  }
+}
+
 /** Start every published workflow granted to the event's organisation whose trigger matches. */
 export async function startWorkflowsFor(e: EventRow): Promise<number> {
   if (!e.subjectId || !e.subjectType) return 0;
@@ -847,11 +938,18 @@ export async function advanceWorkflowRun(id: string): Promise<void> {
       }
       ctx.queuedBehind = null;
       let runId = existing?.id;
-      if (runId) note(node.id, "Joined the run this event already started.");
-      else {
+      if (runId) {
+        note(node.id, "Joined the run this event already started.");
+        const thread = await runThread(wr, ctx);
+        if (thread) await adoptRun(wr.orgId, runId, thread);
+      } else {
+        // A run started by hand may be the process's first agent work.
+        (await import("./index")).ensureAgentsRegistered();
         const { startRun } = await import("./runtime.server");
         const goal = stepGoal(node.data.goal ?? "", ctx);
+        const conversationId = await runThread(wr, ctx);
         ({ runId } = await startRun({
+          conversationId,
           orgId: wr.orgId,
           agentType,
           principalUserId: ctx.principal,
@@ -927,6 +1025,7 @@ export async function resolveStoppedStep(input: {
   const { loadPolicy } = await import("./policy");
   if (!(await loadPolicy(wr.orgId, stopped.agentType as AgentType)).enabled)
     throw new Error("That agent is switched off — switch it on in Agent settings first.");
+  (await import("./index")).ensureAgentsRegistered();
   const { startRun } = await import("./runtime.server");
   const subject =
     ctx.subject ??
@@ -934,6 +1033,7 @@ export async function resolveStoppedStep(input: {
       ? { type: stopped.subjectType, id: stopped.subjectId }
       : null);
   const { runId } = await startRun({
+    conversationId: await runThread(wr, ctx),
     orgId: wr.orgId,
     agentType: stopped.agentType as AgentType,
     principalUserId: input.userId,

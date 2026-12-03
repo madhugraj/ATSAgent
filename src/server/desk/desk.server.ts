@@ -272,6 +272,10 @@ export async function postMessage(
     .where(eq(hiringConversations.id, conv.id));
 }
 
+/** Refusal for desk actions that would start work inside a workflow's thread. */
+export const WORKFLOW_THREAD_MESSAGE =
+  "This role runs in its workflow — use Retry or Skip on the workflow step.";
+
 export async function loadConversation(
   orgId: string,
   id: string,
@@ -660,6 +664,8 @@ async function startForThread(
    */
   opts: { applicationId?: string; quiet?: boolean } = {},
 ): Promise<string | null> {
+  // A workflow's thread only shows the run's work: the workflow starts agents.
+  if (conv.kind === "workflow") return null;
   if (!(await agentOn(conv.orgId, agentType))) {
     await postMessage(conv, {
       role: "desk",
@@ -3019,6 +3025,7 @@ export async function retryRun(conv: Conversation, userId: string, runId: string
     throw new Error("Only a stopped run can be tried again.");
   if (r.conversationId !== conv.id && r.subjectId !== conv.requisitionId)
     throw new Error("That run does not belong to this conversation.");
+  if (conv.kind === "workflow") throw new Error(WORKFLOW_THREAD_MESSAGE);
   if (!(await agentOn(conv.orgId, r.agentType))) {
     throw new Error(
       `The ${AGENT_TITLE[r.agentType] ?? r.agentType} is switched off — switch it on in Agent settings first.`,
