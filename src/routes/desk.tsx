@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { requireRouteCapability } from "@/lib/route-guard";
 import {
@@ -664,6 +664,120 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
     el?.classList.add("ring-2", "ring-primary");
     window.setTimeout(() => el?.classList.remove("ring-2", "ring-primary"), 1600);
   };
+  const journeyEl = (
+    <WorkflowJourney
+      substeps={substeps}
+      needsYou={needsYou}
+      run={r.waitingOn && waitWords ? { ...r, waitingOn: { ...r.waitingOn, text: waitWords } } : r}
+      graph={graph}
+      onReview={showAction}
+    />
+  );
+  const headerEl = (
+    <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+      <h2 className="font-semibold">{v.workflow.name}</h2>
+      <Badge variant="outline">{runOutcome(r)}</Badge>
+      {needsYou ? <span className="inline-block size-2 rounded-full bg-amber-500" /> : null}
+      {r.requisition ? (
+        <Link
+          to="/requisitions/$id"
+          params={{ id: r.requisition.id }}
+          className="ml-auto text-xs text-primary underline"
+        >
+          {r.requisition.code} · {r.requisition.status.replace(/_/g, " ")}
+        </Link>
+      ) : null}
+      {v.canManage ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className={r.requisition ? "" : "ml-auto"}
+          aria-label="Delete this run"
+          title="Delete this run"
+          onClick={async () => {
+            const live = r.status === "running" || r.status === "waiting";
+            if (!window.confirm(live ? "Stop and delete this run?" : "Delete this run?")) return;
+            try {
+              await deleteWorkflowRun({ data: { workflowRunId: r.id } });
+              toast.success("Run deleted");
+              await qc.invalidateQueries({ queryKey: ["workflow_app", workflowId] });
+              void qc.invalidateQueries({ queryKey: ["desk_workflows"] });
+              void navigateDesk({ search: { workflow: workflowId } });
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : "Could not delete the run");
+            }
+          }}
+        >
+          <Trash2 className="size-4" />
+        </Button>
+      ) : null}
+    </header>
+  );
+  const extraEl = (
+    <>
+      {needsYou && !agentAsking ? (
+        <div id={`wf-action-${r.id}`} className="rounded-lg transition-shadow">
+          {canFix ? (
+            <RequisitionApprovalCard
+              requisition={r.requisition!}
+              returned
+              onDone={() => void qc.invalidateQueries({ queryKey: ["workflow_app", workflowId] })}
+            />
+          ) : null}
+          {reqApprovable && reqPending ? (
+            <RequisitionApprovalCard
+              key={reqPending.status}
+              requisition={reqPending}
+              onDone={() => void qc.invalidateQueries({ queryKey: ["workflow_app", workflowId] })}
+            />
+          ) : null}
+          {r.waitingOn?.kind === "stopped" ? (
+            <div className="space-y-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+              <p>{r.waitingOn.text}</p>
+              {v.canStart ? (
+                <StoppedStepActions
+                  workflowRunId={r.id}
+                  invalidate={["workflow_app", workflowId]}
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+  const footerEl = (
+    <>
+      {needsYou ? (
+        <button
+          type="button"
+          onClick={showAction}
+          className="w-full rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-left text-sm text-primary"
+        >
+          {agentAsking
+            ? `${openTasks.data!.length === 1 ? "1 request" : `${openTasks.data!.length} requests`} from an agent waiting for you — show`
+            : r.waitingOn?.kind === "stopped"
+              ? "A step stopped in this run — show"
+              : canFix && r.waitingOn?.kind !== "person"
+                ? "A requisition to correct and resubmit — show"
+                : reqApprovable && r.waitingOn?.kind !== "person"
+                  ? "1 approval waiting for you in this run — show"
+                  : `${r.waitingOn?.text.replace(/^.* — /, "") ?? "Requests"} waiting for you in this run — show`}
+        </button>
+      ) : waitWords ? (
+        <p className="px-1 text-sm text-muted-foreground">{waitWords}</p>
+      ) : null}
+    </>
+  );
+  // The run's own thread: the chat's messages, cards and ranked shortlist.
+  if (r.conversationId)
+    return (
+      <Thread
+        id={r.conversationId}
+        onDeleted={() => void navigateDesk({ search: { workflow: workflowId } })}
+        workflow={{ side: journeyEl, header: headerEl, extra: extraEl, footer: footerEl }}
+      />
+    );
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
       <div className="xl:order-2">
@@ -1798,6 +1912,7 @@ function Thread({
   compact,
   onFocus,
   onChangedAll,
+  workflow,
 }: {
   id: string;
   /** This thread was deleted (with `also`: the other tracks deleted with it). */
@@ -1808,6 +1923,12 @@ function Thread({
   onFocus?: () => void;
   /** Split-screen column: refresh every pane (the split's one poll). */
   onChangedAll?: () => void;
+  /**
+   * A workflow run's thread: the same messages and cards as the chat, with the
+   * workflow's journey, header, step actions and footer in place of the
+   * chat's (no composer — the workflow decides what runs).
+   */
+  workflow?: { side: ReactNode; header: ReactNode; extra: ReactNode; footer: ReactNode };
 }) {
   const qc = useQueryClient();
   const q = useQuery({
@@ -1965,14 +2086,17 @@ function Thread({
   // clicked — research takes up to a minute and looked like nothing happened.
   const last = d.messages.at(-1);
   const deskWorking =
-    !pending && last?.role === "user" && Date.now() - new Date(last.at).getTime() < 3 * 60_000;
-  const sideJourney = !compact && journeyOpen;
+    !workflow &&
+    !pending &&
+    last?.role === "user" &&
+    Date.now() - new Date(last.at).getTime() < 3 * 60_000;
+  const sideJourney = !compact && (journeyOpen || !!workflow);
   return (
     <div className={sideJourney ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]" : ""}>
       {/* The journey: first on small screens, a sticky column on wide ones — folds away. */}
       {sideJourney ? (
         <div className="xl:order-2">
-          <JourneyPanel conv={d} onChanged={refresh} />
+          {workflow ? workflow.side : <JourneyPanel conv={d} onChanged={refresh} />}
         </div>
       ) : null}
       {/* The conversation: fixed height, scrolls inside, composer always visible. */}
@@ -1981,61 +2105,65 @@ function Thread({
           compact ? "h-[calc(100vh-7.5rem)]" : "h-[calc(100vh-9.5rem)]"
         } min-h-[460px] flex-col xl:order-1`}
       >
-        <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-          <h2 className="font-semibold">{d.title}</h2>
-          <Badge variant="outline">{STATUS_LABEL[d.status] ?? d.status}</Badge>
-          {!compact && (d.tracks?.length ?? 0) >= 2 ? (
-            <TracksChip
-              tracks={d.tracks}
-              onOpenTrack={(id) => void navigate({ search: { c: id } })}
-              onSideBySide={() =>
-                void navigate({ search: { split: d.tracks.map((t) => t.id).join(",") } })
-              }
-            />
-          ) : null}
-          {openTasks > 0 ? (
-            <span
-              className="inline-block size-2 rounded-full bg-amber-500"
-              title={`${openTasks} request${openTasks === 1 ? "" : "s"} waiting for you`}
-            />
-          ) : null}
-          <DeleteThreadButton conv={d} onDeleted={onDeleted} />
-          {!compact ? (
-            <button
-              type="button"
-              aria-label={journeyOpen ? "Hide the hiring journey" : "Show the hiring journey"}
-              title={journeyOpen ? "Hide the hiring journey" : "Show the hiring journey"}
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={() => setJourneyOpen(!journeyOpen)}
-            >
-              {journeyOpen ? (
-                <PanelRightClose className="size-4" />
-              ) : (
-                <PanelRightOpen className="size-4" />
-              )}
-            </button>
-          ) : null}
-          {onFocus ? (
-            <button
-              type="button"
-              aria-label="Open this thread on its own"
-              title="Open this thread on its own"
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={onFocus}
-            >
-              <Maximize2 className="size-4" />
-            </button>
-          ) : null}
-          {d.requisition ? (
-            <Link
-              to="/requisitions/$id"
-              params={{ id: d.requisition.id }}
-              className="ml-auto text-xs text-primary underline"
-            >
-              {d.requisition.code} · {d.requisition.status.replace(/_/g, " ")}
-            </Link>
-          ) : null}
-        </header>
+        {workflow ? (
+          workflow.header
+        ) : (
+          <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+            <h2 className="font-semibold">{d.title}</h2>
+            <Badge variant="outline">{STATUS_LABEL[d.status] ?? d.status}</Badge>
+            {!compact && (d.tracks?.length ?? 0) >= 2 ? (
+              <TracksChip
+                tracks={d.tracks}
+                onOpenTrack={(id) => void navigate({ search: { c: id } })}
+                onSideBySide={() =>
+                  void navigate({ search: { split: d.tracks.map((t) => t.id).join(",") } })
+                }
+              />
+            ) : null}
+            {openTasks > 0 ? (
+              <span
+                className="inline-block size-2 rounded-full bg-amber-500"
+                title={`${openTasks} request${openTasks === 1 ? "" : "s"} waiting for you`}
+              />
+            ) : null}
+            <DeleteThreadButton conv={d} onDeleted={onDeleted} />
+            {!compact ? (
+              <button
+                type="button"
+                aria-label={journeyOpen ? "Hide the hiring journey" : "Show the hiring journey"}
+                title={journeyOpen ? "Hide the hiring journey" : "Show the hiring journey"}
+                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() => setJourneyOpen(!journeyOpen)}
+              >
+                {journeyOpen ? (
+                  <PanelRightClose className="size-4" />
+                ) : (
+                  <PanelRightOpen className="size-4" />
+                )}
+              </button>
+            ) : null}
+            {onFocus ? (
+              <button
+                type="button"
+                aria-label="Open this thread on its own"
+                title="Open this thread on its own"
+                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={onFocus}
+              >
+                <Maximize2 className="size-4" />
+              </button>
+            ) : null}
+            {d.requisition ? (
+              <Link
+                to="/requisitions/$id"
+                params={{ id: d.requisition.id }}
+                className="ml-auto text-xs text-primary underline"
+              >
+                {d.requisition.code} · {d.requisition.status.replace(/_/g, " ")}
+              </Link>
+            ) : null}
+          </header>
+        )}
         {compact ? (
           <details className="border-b border-border px-4 py-2 text-xs">
             <summary className="cursor-pointer select-none font-medium text-muted-foreground">
@@ -2079,11 +2207,12 @@ function Thread({
               take up to a minute…
             </p>
           ) : null}
+          {workflow?.extra}
         </div>
         <footer className="border-t border-border p-3">
           {/* Requests can be posted while other agents keep writing; never let
               one scroll out of sight unnoticed. */}
-          {openTasks > 0 ? (
+          {openTasks > 0 && !workflow ? (
             <button
               type="button"
               className="mb-2 w-full rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5 text-left text-xs font-medium text-primary"
@@ -2097,16 +2226,22 @@ function Thread({
               show
             </button>
           ) : null}
-          <Composer
-            value={text}
-            onChange={setText}
-            onSend={send}
-            onAttach={(f) => void attachFile(f)}
-            busy={pending !== null}
-            placeholder={
-              d.status === "closed" ? "This role is closed — you can still ask about it" : undefined
-            }
-          />
+          {workflow ? (
+            workflow.footer
+          ) : (
+            <Composer
+              value={text}
+              onChange={setText}
+              onSend={send}
+              onAttach={(f) => void attachFile(f)}
+              busy={pending !== null}
+              placeholder={
+                d.status === "closed"
+                  ? "This role is closed — you can still ask about it"
+                  : undefined
+              }
+            />
+          )}
         </footer>
       </section>
     </div>
@@ -2579,7 +2714,7 @@ function RankedCard({
               <Fragment key={r.applicationId}>
                 <tr className="border-b border-border/60 align-top">
                   <td className="px-2 py-2">
-                    {SCREENABLE.has(r.stage) ? (
+                    {SCREENABLE.has(r.stage) && conv.kind !== "workflow" ? (
                       <Checkbox
                         checked={picked.includes(r.applicationId)}
                         onCheckedChange={(v) => toggle(r.applicationId, Boolean(v))}
@@ -2634,7 +2769,7 @@ function RankedCard({
           })}
         </tbody>
       </table>
-      {screenable.length ? (
+      {conv.kind === "workflow" ? null : screenable.length ? (
         <div className="flex flex-wrap gap-2 border-t border-border p-2">
           <Button size="sm" disabled={busy || !picked.length} onClick={() => screen(picked)}>
             Screen selected ({picked.length})

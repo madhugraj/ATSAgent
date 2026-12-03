@@ -39,12 +39,34 @@ const isLeadership = createServerOnlyFn(async function isLeadership(
   return rows.length > 0;
 });
 
+/** Same roles that see a workflow's runs (org-workflows.functions VIEW_ROLES). */
+const WORKFLOW_VIEW_ROLES = [
+  "hr_head",
+  "president_cbo",
+  "department_head",
+  "hiring_manager",
+  "recruiter",
+] as const;
+
 const accessible = createServerOnlyFn(async function accessible(
   ctx: { orgId: string; userId: string; isOwner: boolean },
   id: string,
+  opts: { read?: boolean } = {},
 ) {
-  const { loadConversation } = await import("../server/desk/desk.server");
+  const { loadConversation, WORKFLOW_THREAD_MESSAGE } = await import("../server/desk/desk.server");
   const conv = await loadConversation(ctx.orgId, id);
+  if (conv.kind === "workflow") {
+    // A workflow run's thread is read-only: the workflow acts, never a desk
+    // action (messages, JDs, roles, screening, closing, deleting).
+    if (!opts.read) throw new Error(WORKFLOW_THREAD_MESSAGE);
+    // Whoever may see the workflow's runs may read it.
+    if (conv.createdBy === ctx.userId || ctx.isOwner) return conv;
+    const { assertRole } = await import("./auth.middleware");
+    await assertRole(ctx.userId, ctx.orgId, [...WORKFLOW_VIEW_ROLES]).catch(() => {
+      throw new Error("Conversation not found.");
+    });
+    return conv;
+  }
   if (conv.createdBy !== ctx.userId && !(await isLeadership(ctx.userId, ctx.orgId, ctx.isOwner)))
     throw new Error("Conversation not found.");
   return conv;
@@ -156,6 +178,8 @@ export type DeskConversationView = {
   id: string;
   title: string;
   status: string;
+  /** `workflow`: a workflow run's thread — it shows the run's work; the workflow acts. */
+  kind: string;
   slots: import("../server/desk/desk.server").DeskSlots;
   requisition: {
     id: string;
@@ -229,7 +253,7 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
   context: { orgId: string; userId: string; isOwner: boolean },
   id: string,
 ): Promise<DeskConversationView> {
-  let conv = await accessible(context, id);
+  let conv = await accessible(context, id, { read: true });
   // Self-heal: the role ended (closed / rejected elsewhere, perhaps before this
   // thread followed it) but the thread did not — sync it now.
   if (conv.requisitionId && conv.status !== "closed") {
@@ -241,7 +265,7 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
     if (r && (r.status === "closed" || r.status === "rejected")) {
       const { onRequisitionEnded } = await import("../server/desk/desk.server");
       await onRequisitionEnded(context.orgId, conv.requisitionId, r.status, null);
-      conv = await accessible(context, id);
+      conv = await accessible(context, id, { read: true });
     }
   }
   const msgs = await db
@@ -292,6 +316,7 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
     id: conv.id,
     title: conv.title,
     status: conv.status,
+    kind: conv.kind,
     slots: conv.slots as import("../server/desk/desk.server").DeskSlots,
     requisition: req
       ? {
