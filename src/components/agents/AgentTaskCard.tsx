@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { RejectionBatch } from "@/components/agents/RejectionBatch";
+import { CandidatePick, pickedArgs } from "@/components/agents/CandidatePick";
 import { AGENT_LABEL, ROLE_NAME } from "@/lib/agents.catalog";
 import {
   decideAgentTask,
@@ -42,6 +43,10 @@ export function AgentTaskCard({
   const batch = task.candidates;
   const [kept, setKept] = useState<Set<string>>(new Set());
   const toReject = batch ? batch.length - kept.size : 0;
+  // An approval naming candidates: everyone ticked is included.
+  const pick = task.pick;
+  const [left, setLeft] = useState<Set<string>>(new Set());
+  const toInclude = pick ? pick.rows.length - left.size : 0;
   const meta = KIND_META[task.kind];
   const Icon = meta.icon;
 
@@ -68,6 +73,14 @@ export function AgentTaskCard({
   }
 
   function approve() {
+    if (pick) {
+      void decide({
+        status: "approved",
+        args: pickedArgs(pick, left),
+        ...(note.trim() ? { comment: note.trim() } : {}),
+      });
+      return;
+    }
     if (task.action) {
       const edited = args.trim() !== task.action.argsJson.trim();
       let parsed: Record<string, unknown> | undefined;
@@ -134,7 +147,20 @@ export function AgentTaskCard({
         />
       ) : null}
 
-      {task.action ? (
+      {pick ? (
+        <CandidatePick
+          rows={pick.rows}
+          left={left}
+          onToggle={(id) =>
+            setLeft((prev) => {
+              const next = new Set(prev);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            })
+          }
+        />
+      ) : task.action ? (
         // The title says what the agent will do in plain words; the exact
         // details stay one click away for anyone who wants to check or edit them.
         <details className="mt-3">
@@ -172,13 +198,19 @@ export function AgentTaskCard({
           </Button>
         ) : (
           <>
-            <Button size="sm" disabled={busy || (!!batch && toReject === 0)} onClick={approve}>
+            <Button
+              size="sm"
+              disabled={busy || (!!batch && toReject === 0) || (!!pick && toInclude === 0)}
+              onClick={approve}
+            >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}{" "}
               {batch
                 ? `Reject ${toReject} ${toReject === 1 ? "candidate" : "candidates"}`
-                : task.subjectType === "panel_review"
-                  ? "Approve — go with the panel"
-                  : "Approve"}
+                : pick
+                  ? `Approve for ${toInclude} ${toInclude === 1 ? "candidate" : "candidates"}`
+                  : task.subjectType === "panel_review"
+                    ? "Approve — go with the panel"
+                    : "Approve"}
             </Button>
             {task.subjectType === "org_profile" ? (
               // A profile version is usually sent back with what to change.

@@ -66,6 +66,8 @@ export type AgentTaskView = {
   createdAt: string;
   /** A rejection batch: one row per candidate, so the reviewer can keep anyone out of it. */
   candidates?: RejectionCandidateView[];
+  /** An approval naming candidates: who they are, ticked by default. */
+  pick?: import("../server/agents/rejection-view.server").CandidatePick;
 };
 
 export type { RejectionCandidateView } from "../server/agents/rejection-view.server";
@@ -160,6 +162,8 @@ async function openTasks(
       .limit(200);
     const { rejectionRows } = await import("../server/agents/rejection-view.server");
     const batches = await rejectionRows(context.orgId, rows);
+    const { candidatePicks } = await import("../server/agents/rejection-view.server");
+    const picks = await candidatePicks(context.orgId, rows);
     return rows.map((r) => {
       const a = r.proposedAction as {
         name?: string;
@@ -167,6 +171,7 @@ async function openTasks(
       } | null;
       return {
         ...(batches.has(r.id) ? { candidates: batches.get(r.id)! } : {}),
+        ...(picks.has(r.id) ? { pick: picks.get(r.id)! } : {}),
         id: r.id,
         kind: r.kind,
         title: r.title,

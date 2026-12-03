@@ -85,6 +85,7 @@ import {
 } from "@/lib/agents.functions";
 import { withStepUp } from "@/lib/step-up-client";
 import { RejectionBatch } from "@/components/agents/RejectionBatch";
+import { CandidatePick, pickedArgs } from "@/components/agents/CandidatePick";
 import { extractResumeText } from "@/lib/cv-extract";
 import {
   acceptDeskProposal,
@@ -2866,6 +2867,9 @@ function TaskCard({
   // A rejection batch: everyone ticked is rejected; untick to keep someone.
   const batch = status === "open" ? conv.taskCandidates?.[taskId] : undefined;
   const [kept, setKept] = useState<Set<string>>(new Set());
+  // An approval naming candidates (e.g. invite past candidates): ticked are included.
+  const pick = status === "open" ? conv.taskPicks?.[taskId] : undefined;
+  const [left, setLeft] = useState<Set<string>>(new Set());
   const [declining, setDeclining] = useState(false);
   // A screening decision decided the other way from the recommendation.
   const [overruling, setOverruling] = useState(false);
@@ -2937,6 +2941,26 @@ function TaskCard({
             kept={kept}
             onToggle={(id) =>
               setKept((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })
+            }
+          />
+        </>
+      ) : pick ? (
+        <>
+          {card["body"] ? (
+            <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
+              {String(card["body"])}
+            </p>
+          ) : null}
+          <CandidatePick
+            rows={pick.rows}
+            left={left}
+            onToggle={(id) =>
+              setLeft((prev) => {
                 const next = new Set(prev);
                 if (next.has(id)) next.delete(id);
                 else next.add(id);
@@ -3145,9 +3169,15 @@ function TaskCard({
           <div className="mt-2 flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={busy || locked || (!!batch && kept.size >= batch.length)}
+              disabled={
+                busy ||
+                locked ||
+                (!!batch && kept.size >= batch.length) ||
+                (!!pick && left.size >= pick.rows.length)
+              }
               onClick={() => {
-                if (batch && kept.size) {
+                if (pick) void decide({ status: "approved", args: pickedArgs(pick, left) });
+                else if (batch && kept.size) {
                   const names = batch.filter((c) => kept.has(c.applicationId)).map((c) => c.name);
                   void decide({
                     status: "approved",
@@ -3159,17 +3189,19 @@ function TaskCard({
             >
               {batch
                 ? `Reject ${batch.length - kept.size} ${batch.length - kept.size === 1 ? "candidate" : "candidates"}`
-                : panel
-                  ? "Approve this panel"
-                  : extraRound
-                    ? "Approve — add this round"
-                    : review
-                      ? "Approve — go with the panel"
-                      : screening
-                        ? proceed
-                          ? "Approve — move to interview (L1)"
-                          : "Approve — put on hold"
-                        : "Approve"}
+                : pick
+                  ? `Approve for ${pick.rows.length - left.size} ${pick.rows.length - left.size === 1 ? "candidate" : "candidates"}`
+                  : panel
+                    ? "Approve this panel"
+                    : extraRound
+                      ? "Approve — add this round"
+                      : review
+                        ? "Approve — go with the panel"
+                        : screening
+                          ? proceed
+                            ? "Approve — move to interview (L1)"
+                            : "Approve — put on hold"
+                          : "Approve"}
             </Button>
             {panel || extraRound ? (
               <Button

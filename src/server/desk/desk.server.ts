@@ -3200,7 +3200,7 @@ export function stepLabel(tool: string | null): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-const HIDDEN_ARG = /(^|_)id$|Id$|^subject$/;
+const HIDDEN_ARG = /(^|_)ids?$|Ids?$|^subject$/;
 const MONEY_ARG = /ctc|budget|band|salary|compensation/i;
 
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
