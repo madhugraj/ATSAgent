@@ -31,7 +31,6 @@ import { addApplicationsToRequisition } from "@/lib/requisitions.functions";
 import { getCandidate } from "@/lib/queries.functions";
 import { moveStage } from "@/lib/lifecycle.functions";
 import { importCandidates } from "@/lib/integrations.functions";
-import { balanceWeights } from "@/lib/cv-extract";
 import { rankPool, type PoolRank } from "@/lib/shortlist";
 import { getShortlistFn } from "@/lib/shortlist.functions";
 
@@ -174,7 +173,10 @@ function Matching() {
   const jds = useQuery({ ...jdQuery(activeId), enabled: Boolean(activeId) });
   const jd = (jds.data ?? [])[0];
 
-  const [weights, setWeights] = useState<Weights | null>(null);
+  const [weightsState, setWeightsState] = useState<{
+    reqId: string;
+    w: Record<string, number>;
+  } | null>(null);
   const [includeSocial, setIncludeSocial] = useState(true);
   const [running, setRunning] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -199,32 +201,75 @@ function Matching() {
     );
   }
 
-  const effWeights: Weights = weights ?? {
+  /** The requisition's own dimensions, defined with its weights (or the organisation template). */
+  const reqCustomDimensions =
+    (
+      requisition as {
+        custom_weights?: { key: string; label: string; hint: string; weight: number }[];
+      }
+    )?.custom_weights ?? [];
+  // Edits belong to one requisition; switching requisitions falls back to its own weights.
+  const edited = weightsState?.reqId === activeId ? weightsState.w : null;
+  /** Built-in and custom weights share one 100-point budget; custom ones are keyed `custom:<key>`. */
+  const allWeights: Record<string, number> = edited ?? {
     skills: requisition?.weight_skills ?? 40,
     experience: requisition?.weight_experience ?? 15,
     career: requisition?.weight_career ?? 10,
     impact: requisition?.weight_impact ?? 10,
     education: requisition?.weight_education ?? 10,
     social: requisition?.weight_social ?? 15,
+    ...Object.fromEntries(reqCustomDimensions.map((d) => [`custom:${d.key}`, d.weight])),
   };
-  /** The requisition's own dimensions, defined with the weights on its page. */
-  const customDimensions =
-    (
-      requisition as {
-        custom_weights?: { key: string; label: string; hint: string; weight: number }[];
-      }
-    )?.custom_weights ?? [];
-  const weightTotal =
-    (Object.keys(effWeights) as (keyof Weights)[]).reduce((s, k) => s + effWeights[k], 0) +
-    customDimensions.reduce((s, d) => s + d.weight, 0);
+  const effWeights: Weights = {
+    skills: allWeights["skills"] ?? 0,
+    experience: allWeights["experience"] ?? 0,
+    career: allWeights["career"] ?? 0,
+    impact: allWeights["impact"] ?? 0,
+    education: allWeights["education"] ?? 0,
+    social: allWeights["social"] ?? 0,
+  };
+  const customDimensions = reqCustomDimensions.map((d) => ({
+    ...d,
+    weight: allWeights[`custom:${d.key}`] ?? d.weight,
+  }));
+  const weightRows: { key: string; label: string }[] = [
+    ...(Object.keys(WEIGHT_LABELS) as (keyof Weights)[]).map((k) => ({
+      key: k as string,
+      label: WEIGHT_LABELS[k],
+    })),
+    ...reqCustomDimensions.map((d) => ({ key: `custom:${d.key}`, label: d.label })),
+  ];
+  const weightTotal = Object.values(allWeights).reduce((s, n) => s + n, 0);
+  const setWeights = (w: Record<string, number> | null) =>
+    setWeightsState(w ? { reqId: activeId, w } : null);
+
+  /** Scale every weight so the total is exactly 100. */
+  function balanceAll(w: Record<string, number>): Record<string, number> {
+    const keys = Object.keys(w);
+    const total = keys.reduce((s, k) => s + w[k]!, 0);
+    if (keys.length === 0) return w;
+    const next: Record<string, number> = {};
+    let assigned = 0;
+    keys.forEach((k, i) => {
+      const v =
+        i === keys.length - 1
+          ? 100 - assigned
+          : total === 0
+            ? Math.floor(100 / keys.length)
+            : Math.round((w[k]! / total) * 100);
+      next[k] = Math.max(0, v);
+      assigned += next[k]!;
+    });
+    return next;
+  }
 
   /** Set one weight and spread the remaining points across the others, keeping the total at 100. */
-  function setWeight(key: keyof Weights, raw: number) {
+  function setWeight(key: string, raw: number) {
     const value = Math.max(0, Math.min(100, Math.round(Number.isFinite(raw) ? raw : 0)));
-    const others = (Object.keys(effWeights) as (keyof Weights)[]).filter((k) => k !== key);
-    const otherTotal = others.reduce((s, k) => s + effWeights[k], 0);
+    const others = Object.keys(allWeights).filter((k) => k !== key);
+    const otherTotal = others.reduce((s, k) => s + allWeights[k]!, 0);
     const remaining = 100 - value;
-    const next = { ...effWeights, [key]: value } as Weights;
+    const next: Record<string, number> = { ...allWeights, [key]: value };
 
     if (otherTotal === 0) {
       const n = others.length;
@@ -235,9 +280,9 @@ function Matching() {
         const v =
           i === others.length - 1
             ? remaining - assigned
-            : Math.round((effWeights[k] / otherTotal) * remaining);
+            : Math.round((allWeights[k]! / otherTotal) * remaining);
         next[k] = Math.max(0, v);
-        assigned += next[k];
+        assigned += next[k]!;
       });
     }
     setWeights(next);
@@ -968,8 +1013,7 @@ function Matching() {
               Move a slider or type a number — the others rebalance so the total always stays 100.
             </p>
             <div className="mt-4 space-y-4">
-              {(Object.keys(WEIGHT_LABELS) as (keyof Weights)[]).map((key) => {
-                const label = WEIGHT_LABELS[key];
+              {weightRows.map(({ key, label }) => {
                 return (
                   <div key={key}>
                     <div className="mb-1.5 flex items-center justify-between gap-3 text-sm">
@@ -978,13 +1022,13 @@ function Matching() {
                         type="number"
                         min={0}
                         max={100}
-                        value={effWeights[key]}
+                        value={allWeights[key] ?? 0}
                         onChange={(e) => setWeight(key, Number(e.target.value))}
                         className="num h-8 w-16 rounded-md border border-border bg-background px-2 text-right text-sm"
                       />
                     </div>
                     <Slider
-                      value={[effWeights[key]]}
+                      value={[allWeights[key] ?? 0]}
                       min={0}
                       max={100}
                       step={1}
@@ -1010,7 +1054,7 @@ function Matching() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => setWeights(balanceWeights(effWeights))}
+                      onClick={() => setWeights(balanceAll(allWeights))}
                     >
                       Balance to 100
                     </Button>
