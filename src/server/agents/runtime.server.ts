@@ -1814,6 +1814,8 @@ export async function runAgentTick(
         agent: run.agentType,
       });
       const scoped = run;
+      hookShutdown();
+      driving.add(scoped.id);
       // Every log line inside the run (gateway, tools) carries the run's trace,
       // not that of whichever request or tick happens to drive it.
       const outcome = await withRequestContext(runTraceContext(scoped.traceId), () =>
@@ -1826,6 +1828,7 @@ export async function runAgentTick(
         await finish(run!, "failed", null, e instanceof Error ? e.message : String(e));
         return "failed" as const;
       });
+      driving.delete(scoped.id);
       runLog.info("agent.run.turn", { outcome, duration_ms: Date.now() - started });
       counts[outcome]++;
     }
@@ -1866,6 +1869,50 @@ export async function runAgentTick(
 }
 
 /* -------------------------------------------------------------- internals */
+
+/* ------------------------------------------------- release on shutdown */
+
+/** Runs this process is driving right now. */
+const driving = new Set<string>();
+let shutdownHooked = false;
+
+/**
+ * Put the runs this process is driving straight back in the queue, so another
+ * replica picks them up on its next tick instead of after the lease expires.
+ * A deploy is not the run's fault: no attempt is counted. Exported for tests.
+ */
+export async function releaseDrivenRuns(): Promise<number> {
+  if (!driving.size) return 0;
+  const released = await db
+    .update(agentRuns)
+    .set({ status: "queued", leaseUntil: null, updatedAt: new Date() })
+    .where(and(inArray(agentRuns.id, [...driving]), eq(agentRuns.status, "running")))
+    .returning({ id: agentRuns.id });
+  driving.clear();
+  return released.length;
+}
+
+/** Test hook: mark a run as driven by this process. */
+export function markDrivingForTest(id: string) {
+  driving.add(id);
+}
+
+function hookShutdown() {
+  if (shutdownHooked || typeof process === "undefined" || !process.on) return;
+  shutdownHooked = true;
+  const stop = (signal: string) => {
+    void releaseDrivenRuns()
+      .then((n) => {
+        if (n) log.info("agent.runs.released_on_shutdown", { signal, runs: n });
+      })
+      .catch((e: unknown) =>
+        log.error("agent.runs.release_failed", { error: e instanceof Error ? e : String(e) }),
+      )
+      .finally(() => process.exit(0));
+  };
+  process.once("SIGTERM", () => stop("SIGTERM"));
+  process.once("SIGINT", () => stop("SIGINT"));
+}
 
 /** Extend this worker's lease on a running run; false when the run is no longer ours. */
 async function renewLease(run: AgentRun): Promise<boolean> {

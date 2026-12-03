@@ -63,3 +63,69 @@ export async function rejectionRows(
   }
   return out;
 }
+
+export type PickCandidateView = {
+  id: string;
+  name: string;
+  /** Experience and location, as a person scans a list. */
+  detail: string;
+};
+
+/**
+ * An approval that names candidates (invite past candidates, add to a role,
+ * send to a client): who they are, so the reviewer ticks people instead of
+ * reading IDs. `field` is the argument the ticked ids go back in; `argsJson` is
+ * the whole proposed call, so approving a subset sends it unchanged otherwise.
+ */
+export type CandidatePick = {
+  field: "candidateIds";
+  /** The whole proposed call's arguments, as JSON (sent back with the ticked ids). */
+  argsJson: string;
+  rows: PickCandidateView[];
+};
+
+export async function candidatePicks(
+  orgId: string,
+  rows: { id: string; kind: string; proposedAction: unknown }[],
+): Promise<Map<string, CandidatePick>> {
+  const wanted = new Map<string, { args: Record<string, unknown>; ids: string[] }>();
+  for (const r of rows) {
+    const args = (r.proposedAction as { args?: Record<string, unknown> } | null)?.args;
+    const ids = args?.["candidateIds"];
+    if (
+      r.kind === "approval" &&
+      args &&
+      Array.isArray(ids) &&
+      ids.length &&
+      ids.every((x) => typeof x === "string")
+    )
+      wanted.set(r.id, { args, ids: ids as string[] });
+  }
+  const out = new Map<string, CandidatePick>();
+  const all = [...new Set([...wanted.values()].flatMap((w) => w.ids))].filter((x) =>
+    /^[0-9a-f-]{36}$/i.test(x),
+  );
+  if (!all.length) return out;
+  const people = await db
+    .select({
+      id: candidates.id,
+      name: candidates.fullName,
+      location: candidates.location,
+      years: candidates.experienceYears,
+    })
+    .from(candidates)
+    .where(and(eq(candidates.orgId, orgId), inArray(candidates.id, all)));
+  const byId = new Map(people.map((p) => [p.id, p]));
+  for (const [taskId, w] of wanted) {
+    const list = w.ids
+      .filter((id) => byId.has(id))
+      .map((id) => {
+        const p = byId.get(id)!;
+        const yrs = p.years != null && Number(p.years) > 0 ? `${Number(p.years)} yrs` : null;
+        return { id, name: p.name, detail: [yrs, p.location].filter(Boolean).join(" · ") };
+      });
+    if (list.length)
+      out.set(taskId, { field: "candidateIds", argsJson: JSON.stringify(w.args), rows: list });
+  }
+  return out;
+}

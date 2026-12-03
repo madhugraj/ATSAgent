@@ -202,6 +202,8 @@ export type DeskConversationView = {
     string,
     import("../server/agents/rejection-view.server").RejectionCandidateView[]
   >;
+  /** An open approval naming candidates: who they are, so the person ticks people. */
+  taskPicks: Record<string, import("../server/agents/rejection-view.server").CandidatePick>;
   /** Why each ranked candidate scored as they did (live from their match score). */
   reasoning: Record<string, import("../server/desk/desk.server").CandidateReasoning>;
   /** Each ranked candidate's current stage (the list is a snapshot; this is live). */
@@ -312,6 +314,8 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
   const selfNeedsYou = Object.values(statuses as Record<string, string>).filter(
     (s) => s === "open",
   ).length;
+  // Open requests read once for the rejection batches, reused for candidate picks.
+  let openTaskRows: { id: string; kind: string; proposedAction: unknown }[] = [];
   return {
     id: conv.id,
     title: conv.title,
@@ -369,7 +373,13 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
           ),
         );
       const { rejectionRows } = await import("../server/agents/rejection-view.server");
+      openTaskRows = rows;
       return Object.fromEntries(await rejectionRows(context.orgId, rows));
+    })(),
+    taskPicks: await (async () => {
+      if (!openTaskRows.length) return {};
+      const { candidatePicks } = await import("../server/agents/rejection-view.server");
+      return Object.fromEntries(await candidatePicks(context.orgId, openTaskRows));
     })(),
     deciders: await (
       await import("../server/desk/desk.server")

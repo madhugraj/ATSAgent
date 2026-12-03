@@ -64,8 +64,15 @@ const {
 } = schema;
 const { registerAgent, registerTool, resetRegistry } =
   await import("../src/server/agents/registry");
-const { cancelRun, closeStaleTasks, resolveTask, runAgentTick, startRun } =
-  await import("../src/server/agents/runtime.server");
+const {
+  cancelRun,
+  closeStaleTasks,
+  markDrivingForTest,
+  releaseDrivenRuns,
+  resolveTask,
+  runAgentTick,
+  startRun,
+} = await import("../src/server/agents/runtime.server");
 const { rollupAgentMetrics } = await import("../src/server/agents/metrics.server");
 
 /* ------------------------------------------------------------- fixtures */
@@ -214,6 +221,25 @@ async function openTasks(runId: string) {
 /* ----------------------------------------------------------------- tests */
 
 describe("agent runtime", () => {
+  test("a run this process is driving goes straight back to the queue on shutdown", async () => {
+    const { runId } = await start();
+    const lease = new Date(Date.now() + 10 * 60_000);
+    await db
+      .update(agentRuns)
+      .set({ status: "running", leaseUntil: lease })
+      .where(eq(agentRuns.id, runId));
+    const before = await runRow(runId);
+    markDrivingForTest(runId);
+    expect(await releaseDrivenRuns()).toBe(1);
+    const after = await runRow(runId);
+    expect(after.status).toBe("queued");
+    expect(after.leaseUntil).toBeNull();
+    // A deploy is not the run's fault: no attempt is spent.
+    expect(after.attempts).toBe(before.attempts);
+    expect(await releaseDrivenRuns()).toBe(0);
+    await cancelRun({ orgId, runId, userId: recruiterId }).catch(() => undefined);
+  });
+
   test("read tools run immediately and the run finishes with the model's summary", async () => {
     const { runId } = await start();
     script.push(call({ id: "c1", name: "lookup", args: { id: "R1" } }), say("All done."));
