@@ -13,6 +13,7 @@ import {
 } from "@/lib/requisitions.functions";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { useRoles } from "@/hooks/useRoles";
+import { useOrg } from "@/hooks/useOrg";
 import {
   addMasterItem,
   applicationsQuery,
@@ -29,7 +30,7 @@ import {
 import { findDuplicateRequisitions } from "@/lib/jd-dedupe";
 import { errorToastMessage } from "@/lib/errors";
 import { suggestRoleProfile } from "@/lib/role-profile.functions";
-import { EmptyState, PageHeader, SkillPills, StatusBadge, inr } from "@/components/ats";
+import { EmptyState, PageHeader, SkillPills, StatusBadge, money } from "@/components/ats";
 import { OrgProfileNotice } from "@/components/OrgProfileNotice";
 import { MarketBenchmarkPanel } from "@/components/MarketBenchmark";
 import { CreatableSelect, MasterSelect, TokenPicker } from "@/components/pickers";
@@ -78,7 +79,7 @@ type TrailEntry = {
 
 /** Mirrors APPROVALS on requisitions.$id.tsx — whose desk each parked status sits on. */
 const WAITING_ON: Partial<Record<string, string>> = {
-  draft: "Department Head review",
+  draft: "Job description, then sending for approval",
   pending_dh: "Department Head approval",
   pending_hr: "HR Head approval",
   pending_cbo: "President / CBO approval",
@@ -112,6 +113,7 @@ function enteredCurrentStateAt(r: Requisition): string {
 
 function Requisitions() {
   const qc = useQueryClient();
+  const orgCurrency = useOrg().org?.currency || "INR";
   const { roles, isAdmin } = useRoles();
   const canDeleteDraft = isAdmin || roles.includes("hr_head");
   const [deletingDraft, setDeletingDraft] = useState<{
@@ -328,7 +330,7 @@ function Requisitions() {
       return;
     }
     setSaving(false);
-    toast.success(`${code} raised and sent for Department Head approval`);
+    toast.success(`${code} saved as a draft — add its JD, then send it for approval`);
     setDupAck(false);
     setOpen(false);
     qc.invalidateQueries({ queryKey: ["requisitions"] });
@@ -453,21 +455,21 @@ function Requisitions() {
                     onChange={(e) => setForm({ ...form, openings: e.target.value })}
                   />
                 </Field>
-                <Field label="Budget CTC (₹)">
+                <Field label={`Budget CTC (${orgCurrency})`}>
                   <Input
                     type="number"
                     value={form.budget_ctc}
                     onChange={(e) => setForm({ ...form, budget_ctc: e.target.value })}
                   />
                 </Field>
-                <Field label="CTC band min (₹)">
+                <Field label={`CTC band min (${orgCurrency})`}>
                   <Input
                     type="number"
                     value={form.ctc_band_min}
                     onChange={(e) => setForm({ ...form, ctc_band_min: e.target.value })}
                   />
                 </Field>
-                <Field label="CTC band max (₹)">
+                <Field label={`CTC band max (${orgCurrency})`}>
                   <Input
                     type="number"
                     value={form.ctc_band_max}
@@ -790,7 +792,9 @@ function Requisitions() {
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">Budget</dt>
-                    <dd className="font-semibold">{inr(Number(r.budget_ctc))}</dd>
+                    <dd className="font-semibold">
+                      {money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)}
+                    </dd>
                   </div>
                 </dl>
                 <div className="mt-4">
@@ -834,6 +838,7 @@ function Requisitions() {
 
 function DepartmentBudgets() {
   const qc = useQueryClient();
+  const orgCurrency = useOrg().org?.currency || "INR";
   const depts = useQuery(departmentsQuery);
   const [form, setForm] = useState({
     name: "",
@@ -901,7 +906,7 @@ function DepartmentBudgets() {
             onChange={(e) => setForm({ ...form, budgeted_headcount: e.target.value })}
           />
         </Field>
-        <Field label="Budgeted cost (₹)">
+        <Field label={`Budgeted cost (${orgCurrency})`}>
           <Input
             inputMode="numeric"
             value={form.budgeted_cost}
@@ -922,7 +927,7 @@ function DepartmentBudgets() {
               <span className="font-medium">{d.name}</span>
               <span className="num text-xs text-muted-foreground">
                 {d.head_name ?? "No head assigned"} · {d.budgeted_headcount} roles ·{" "}
-                {inr(Number(d.budgeted_cost))}
+                {money(Number(d.budgeted_cost), orgCurrency)}
               </span>
             </li>
           ))}

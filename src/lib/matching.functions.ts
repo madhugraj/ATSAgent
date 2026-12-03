@@ -3,7 +3,13 @@ import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { db } from "../server/db";
-import { applications, matchScores, socialProfiles, sourceIntegrations } from "@db/schema";
+import {
+  applications,
+  matchScores,
+  requisitions,
+  socialProfiles,
+  sourceIntegrations,
+} from "@db/schema";
 import { requireIdentity, requireOrg } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 import { aiJson, INJECTION_RULES, untrusted, type AiConfig } from "./ai-gateway.server";
@@ -478,7 +484,29 @@ const MatchInput = z.object({
     social: z.number(),
   }),
   includeSocial: z.boolean().default(true),
+  /** The requisition whose own dimensions join the score; their text is read server-side. */
+  requisitionId: z.string().uuid().optional().nullable(),
+  /** Per-run weights for those dimensions, by key — numbers only, never labels or hints. */
+  customWeights: z.record(z.string(), z.number().min(0).max(100)).optional().nullable(),
 });
+
+/** The requisition's custom dimensions (tenant-scoped), with any per-run weight overrides. */
+async function customDimensionsFor(
+  orgId: string,
+  requisitionId: string | null | undefined,
+  overrides: Record<string, number> | null | undefined,
+) {
+  if (!requisitionId) return [];
+  const [r] = await db
+    .select({ customWeights: requisitions.customWeights })
+    .from(requisitions)
+    .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)))
+    .limit(1);
+  return (r?.customWeights ?? []).map((d) => ({
+    ...d,
+    weight: overrides?.[d.key] ?? d.weight,
+  }));
+}
 
 export const matchJdToCv = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
@@ -489,6 +517,11 @@ export const matchJdToCv = createServerFn({ method: "POST" })
       jd: data.jd,
       candidate: data.candidate as never,
       weights: data.weights,
+      customDimensions: await customDimensionsFor(
+        context.orgId,
+        data.requisitionId,
+        data.customWeights,
+      ),
       includeSocial: data.includeSocial,
     });
     return wire;
@@ -500,6 +533,8 @@ const PipelineInput = z.object({
   jd: MatchInput.shape.jd,
   weights: MatchInput.shape.weights,
   includeSocial: z.boolean().default(true),
+  requisitionId: MatchInput.shape.requisitionId,
+  customWeights: MatchInput.shape.customWeights,
   /** Hard ceiling on parallel AI + provider calls so we never trip rate limits. */
   concurrency: z.number().min(1).max(6).default(3),
   rows: z
@@ -525,14 +560,20 @@ export type PipelineRowResult =
 export const matchPipeline = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => PipelineInput.parse(data))
-  .handler(async ({ data, context }): Promise<PipelineRowResult[]> =>
-    mapWithConcurrency(data.rows, data.concurrency, async (row) => {
+  .handler(async ({ data, context }): Promise<PipelineRowResult[]> => {
+    const customDimensions = await customDimensionsFor(
+      context.orgId,
+      data.requisitionId,
+      data.customWeights,
+    );
+    return mapWithConcurrency(data.rows, data.concurrency, async (row) => {
       try {
         const { model: _model, ...wire } = await scoreCandidate({
           orgId: context.orgId,
           jd: data.jd,
           candidate: row.candidate as never,
           weights: data.weights,
+          customDimensions,
           includeSocial: data.includeSocial,
         });
         return { applicationId: row.applicationId, ok: true as const, result: wire };
@@ -543,8 +584,8 @@ export const matchPipeline = createServerFn({ method: "POST" })
           message: e instanceof Error ? e.message : "Scoring failed",
         };
       }
-    }),
-  );
+    });
+  });
 
 /* --------------------------------------------------- resume text parsing */
 

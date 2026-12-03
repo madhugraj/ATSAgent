@@ -1035,12 +1035,19 @@ describe("cv-extract and cv-intake", () => {
     );
   });
 
-  test("balanceWeights rescales to exactly 100 and parks rounding drift on the biggest bucket", () => {
+  test("balanceWeights rescales to exactly the target, never negative", () => {
     expect(cvExtract.balanceWeights({ a: 1, b: 1 })).toEqual({ a: 50, b: 50 });
     const w = cvExtract.balanceWeights({ a: 10, b: 10, c: 10 });
     expect(Object.values(w).reduce((s, n) => s + n, 0)).toBe(100);
-    const zero = cvExtract.balanceWeights({ a: 0, b: 0 });
-    expect(zero).toEqual({ a: 0, b: 0 });
+    // All zero spreads evenly, so "Balance to 100" always reaches 100.
+    expect(cvExtract.balanceWeights({ a: 0, b: 0 })).toEqual({ a: 50, b: 50 });
+    // A small budget across many buckets: plain rounding drove one to -1.
+    const small = cvExtract.balanceWeights(
+      { experience: 15, career: 10, impact: 10, education: 10, social: 15 },
+      3,
+    );
+    expect(Object.values(small).reduce((s, n) => s + n, 0)).toBe(3);
+    expect(Math.min(...Object.values(small))).toBeGreaterThanOrEqual(0);
   });
 
   test("intakeCvs reports a per-file failure instead of crashing when the save round-trip fails", async () => {

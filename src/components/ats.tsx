@@ -315,6 +315,22 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
+/** A figure in its own currency; INR keeps the crore-aware formatting. */
+export const money = (value: number | null | undefined, currency: string | null | undefined) => {
+  const c = currency && /^[A-Z]{3}$/.test(currency) ? currency : "INR";
+  if (c === "INR" || value == null) return inr(value);
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: c,
+      maximumFractionDigits: 0,
+    }).format(value);
+  } catch {
+    // A well-formed but unknown code must not break the page.
+    return `${c} ${value.toLocaleString()}`;
+  }
+};
+
 export const inr = (value: number | null | undefined) =>
   value == null
     ? "—"

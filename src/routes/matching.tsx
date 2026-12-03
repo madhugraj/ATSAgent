@@ -164,7 +164,14 @@ function Matching() {
   const jds = useQuery({ ...jdQuery(activeId), enabled: Boolean(activeId) });
   const jd = (jds.data ?? [])[0];
 
-  const [weights, setWeights] = useState<Weights | null>(null);
+  const [weightsState, setWeightsState] = useState<{
+    reqId: string;
+    w: Record<string, number>;
+  } | null>(null);
+  // Edits belong to one requisition; switching requisitions falls back to its own weights.
+  const weights = weightsState?.reqId === activeId ? weightsState.w : null;
+  const setWeights = (w: Record<string, number> | null) =>
+    setWeightsState(w ? { reqId: activeId, w } : null);
   const [includeSocial, setIncludeSocial] = useState(true);
   const [running, setRunning] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -189,48 +196,37 @@ function Matching() {
     );
   }
 
-  const effWeights: Weights = weights ?? {
+  /** The requisition's own dimensions, defined with the weights on its page. */
+  const reqCustomDimensions =
+    (
+      requisition as {
+        custom_weights?: { key: string; label: string; hint: string; weight: number }[];
+      }
+    )?.custom_weights ?? [];
+  /** Built-in and custom weights share one 100-point budget; custom ones are keyed `custom:<key>`. */
+  const allWeights: Record<string, number> = weights ?? {
     skills: requisition?.weight_skills ?? 40,
     experience: requisition?.weight_experience ?? 15,
     career: requisition?.weight_career ?? 10,
     impact: requisition?.weight_impact ?? 10,
     education: requisition?.weight_education ?? 10,
     social: requisition?.weight_social ?? 15,
+    ...Object.fromEntries(reqCustomDimensions.map((d) => [`custom:${d.key}`, d.weight])),
   };
-  /** The requisition's own dimensions, defined with the weights on its page. */
-  const customDimensions =
-    (
-      requisition as {
-        custom_weights?: { key: string; label: string; hint: string; weight: number }[];
-      }
-    )?.custom_weights ?? [];
-  const weightTotal =
-    (Object.keys(effWeights) as (keyof Weights)[]).reduce((s, k) => s + effWeights[k], 0) +
-    customDimensions.reduce((s, d) => s + d.weight, 0);
+  const effWeights = Object.fromEntries(
+    (Object.keys(WEIGHT_LABELS) as (keyof Weights)[]).map((k) => [k, allWeights[k] ?? 0]),
+  ) as Weights;
+  const customDimensions = reqCustomDimensions.map((d) => ({
+    ...d,
+    weight: allWeights[`custom:${d.key}`] ?? d.weight,
+  }));
+  const weightTotal = Object.values(allWeights).reduce((s, n) => s + n, 0);
 
   /** Set one weight and spread the remaining points across the others, keeping the total at 100. */
-  function setWeight(key: keyof Weights, raw: number) {
+  function setWeight(key: string, raw: number) {
     const value = Math.max(0, Math.min(100, Math.round(Number.isFinite(raw) ? raw : 0)));
-    const others = (Object.keys(effWeights) as (keyof Weights)[]).filter((k) => k !== key);
-    const otherTotal = others.reduce((s, k) => s + effWeights[k], 0);
-    const remaining = 100 - value;
-    const next = { ...effWeights, [key]: value } as Weights;
-
-    if (otherTotal === 0) {
-      const n = others.length;
-      others.forEach((k, i) => (next[k] = Math.floor(remaining / n) + (i < remaining % n ? 1 : 0)));
-    } else {
-      let assigned = 0;
-      others.forEach((k, i) => {
-        const v =
-          i === others.length - 1
-            ? remaining - assigned
-            : Math.round((effWeights[k] / otherTotal) * remaining);
-        next[k] = Math.max(0, v);
-        assigned += next[k];
-      });
-    }
-    setWeights(next);
+    const others = Object.fromEntries(Object.entries(allWeights).filter(([k]) => k !== key));
+    setWeights({ ...balanceWeights(others, 100 - value), [key]: value });
   }
 
   const scoreMap = latestScores(scores.data ?? []);
@@ -379,7 +375,8 @@ function Matching() {
             workAuthorization: row.candidate.work_authorization,
           },
           weights: effWeights,
-          customDimensions,
+          requisitionId: activeId || null,
+          customWeights: Object.fromEntries(customDimensions.map((d) => [d.key, d.weight])),
           includeSocial,
         },
       });
@@ -505,7 +502,8 @@ function Matching() {
             },
           },
           weights: effWeights,
-          customDimensions,
+          requisitionId: activeId || null,
+          customWeights: Object.fromEntries(customDimensions.map((d) => [d.key, d.weight])),
           includeSocial,
           concurrency: 3,
           rows: targets.map((r) => ({
@@ -912,8 +910,13 @@ function Matching() {
               Move a slider or type a number — the others rebalance so the total always stays 100.
             </p>
             <div className="mt-4 space-y-4">
-              {(Object.keys(WEIGHT_LABELS) as (keyof Weights)[]).map((key) => {
-                const label = WEIGHT_LABELS[key];
+              {[
+                ...(Object.keys(WEIGHT_LABELS) as (keyof Weights)[]).map((key) => ({
+                  key: key as string,
+                  label: WEIGHT_LABELS[key],
+                })),
+                ...reqCustomDimensions.map((d) => ({ key: `custom:${d.key}`, label: d.label })),
+              ].map(({ key, label }) => {
                 return (
                   <div key={key}>
                     <div className="mb-1.5 flex items-center justify-between gap-3 text-sm">
@@ -922,13 +925,13 @@ function Matching() {
                         type="number"
                         min={0}
                         max={100}
-                        value={effWeights[key]}
+                        value={allWeights[key] ?? 0}
                         onChange={(e) => setWeight(key, Number(e.target.value))}
                         className="num h-8 w-16 rounded-md border border-border bg-background px-2 text-right text-sm"
                       />
                     </div>
                     <Slider
-                      value={[effWeights[key]]}
+                      value={[allWeights[key] ?? 0]}
                       min={0}
                       max={100}
                       step={1}
@@ -938,7 +941,7 @@ function Matching() {
                 );
               })}
 
-              <div className="flex items-center justify-between gap-3">
+              <div className="space-y-2">
                 <p
                   className={
                     weightTotal === 100
@@ -949,12 +952,12 @@ function Matching() {
                   Total {weightTotal} / 100
                   {weightTotal !== 100 ? " — rebalance to score" : ""}
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {weightTotal !== 100 && (
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => setWeights(balanceWeights(effWeights))}
+                      onClick={() => setWeights(balanceWeights(allWeights))}
                     >
                       Balance to 100
                     </Button>

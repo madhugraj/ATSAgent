@@ -407,7 +407,8 @@ export const createRequisition = createServerFn({ method: "POST" })
         clientName: data.clientName || null,
         costCenter: data.costCenter || null,
       },
-      "pending_dh",
+      // A new role has no JD yet — it starts as a draft and is sent for approval once it has one.
+      "draft",
     );
     return { ok: true as const, code };
   });
