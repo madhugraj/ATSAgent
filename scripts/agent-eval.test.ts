@@ -75,6 +75,8 @@ const AI_FIXTURES: Record<string, unknown> = {
   jd_generate: JD,
   jd_import: {
     ...JD,
+    is_job_description: true,
+    not_job_description_reason: "",
     detected_title: "Platform SRE",
     experience_min: 5,
     experience_max: 8,
@@ -104,8 +106,20 @@ mock.module("../src/lib/ai-gateway.server", () => ({
     const next = script.shift() ?? { ok: false, status: 500, message: "script exhausted" };
     return typeof next === "function" ? next(opts.messages) : next;
   },
-  aiJson: async (opts: { feature: string }) => {
+  aiJson: async (opts: { feature: string; prompt?: string }) => {
     aiJsonCalls += 1;
+    // The import's JD check: a proposal is not a job description.
+    if (opts.feature === "jd_import" && opts.prompt?.includes("METHODOLOGY PROPOSAL"))
+      return {
+        ok: true,
+        data: {
+          is_job_description: false,
+          not_job_description_reason: "It is a partner proposal.",
+        },
+        model: "m",
+        provider: "openai",
+        usage: null,
+      };
     return opts.feature in AI_FIXTURES
       ? { ok: true, data: AI_FIXTURES[opts.feature], model: "m", provider: "openai", usage: null }
       : { ok: false, status: 500, message: `no fixture for ${opts.feature}` };

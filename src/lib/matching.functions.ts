@@ -126,6 +126,9 @@ const JdImportInput = z.object({
 });
 
 const ImportedJdSchema = z.object({
+  // Missing verdict counts as "not a JD": the gate must fail closed.
+  is_job_description: z.boolean().catch(false),
+  not_job_description_reason: z.string().catch(""),
   detected_title: z.string().catch(""),
   purpose: z.string().catch(""),
   responsibilities: z.string().catch(""),
@@ -156,8 +159,12 @@ export const importJdCore = createServerOnlyFn(async function importJdCore(
     system:
       `${INJECTION_RULES}\n\n` +
       "You are parsing an EXISTING job description supplied by a recruiter. Extract, never invent. " +
+      "First decide whether the document really is a job description for one role (a role's purpose, " +
+      "duties and requirements). Proposals, tenders, expressions of interest, company brochures, CVs, " +
+      "contracts and reports are NOT job descriptions: set is_job_description false, give a one-sentence " +
+      "not_job_description_reason naming what the document is, and leave the other fields empty. " +
       "Keep the original wording where possible; only normalise structure. " +
-      "Return ONLY JSON with keys: detected_title, purpose, responsibilities (markdown bullets), " +
+      "Return ONLY JSON with keys: is_job_description (boolean), not_job_description_reason, detected_title, purpose, responsibilities (markdown bullets), " +
       "must_have (string array of concrete skills), good_to_have (string array), qualifications, " +
       "success_factors, reporting_to, experience_min (number, 0 if absent), experience_max (number, 0 if absent), " +
       "full_text (the JD text as given).",
@@ -168,6 +175,12 @@ export const importJdCore = createServerOnlyFn(async function importJdCore(
     schema: ImportedJdSchema,
   });
   if (!result.ok) throw new Error(result.message);
+  if (result.data.is_job_description !== true) {
+    const why = (result.data.not_job_description_reason ?? "").trim();
+    throw new Error(
+      `This doesn't look like a job description${why ? ` — ${why.replace(/\.$/, "")}` : ""}. Upload the role's JD instead.`,
+    );
+  }
   return result.data;
 });
 

@@ -5,7 +5,8 @@
  * query on the organisation, and emits the domain event the orchestrator
  * listens to (docs/agentic-plan.md §3.1).
  */
-import { and, desc, eq, like } from "drizzle-orm";
+import { and, desc, eq, like, sql } from "drizzle-orm";
+import { jdIncompleteReason } from "./jd-quality";
 
 import { db } from "../server/db";
 import { jobDescriptions, organizations, requisitions } from "@db/schema";
@@ -687,6 +688,9 @@ export async function saveJobDescriptionCore(
   const sections = state.open?.sections ?? state.approved?.sections ?? ({} as OrgProfileSections);
   const internal = internalLineReason(`${input.jd.purpose ?? ""}\n${input.jd.full_text}`, sections);
   if (internal) throw new Error(internal.reason);
+  // Nothing without duties and must-haves is filed — it would be approved and sourced against.
+  const incomplete = jdIncompleteReason(input.jd);
+  if (incomplete) throw new Error(incomplete);
 
   const [latest] = await db
     .select({ version: jobDescriptions.version })
@@ -760,6 +764,9 @@ async function approvePendingJdsForOneLevel(actor: LifecycleActor, requisitionId
         eq(jobDescriptions.requisitionId, requisitionId),
         eq(jobDescriptions.orgId, actor.orgId),
         eq(jobDescriptions.status, "pending_dh"),
+        // Same floor as jdIncompleteReason: an empty version stays for review.
+        sql`coalesce(btrim(${jobDescriptions.responsibilities}), '') <> ''`,
+        sql`cardinality(${jobDescriptions.mustHave}) > 0`,
       ),
     )
     .returning({ id: jobDescriptions.id, version: jobDescriptions.version });
@@ -785,7 +792,12 @@ async function jdForReview(actor: LifecycleActor, id: string) {
     "Only a department head, HR head or the CBO can review a job description.",
   );
   const [jd] = await db
-    .select({ status: jobDescriptions.status, requisitionId: jobDescriptions.requisitionId })
+    .select({
+      status: jobDescriptions.status,
+      requisitionId: jobDescriptions.requisitionId,
+      responsibilities: jobDescriptions.responsibilities,
+      mustHave: jobDescriptions.mustHave,
+    })
     .from(jobDescriptions)
     .where(and(eq(jobDescriptions.id, id), eq(jobDescriptions.orgId, actor.orgId)))
     .limit(1);
@@ -800,6 +812,11 @@ export async function approveJobDescriptionCore(
   input: { id: string; fullText?: string | null },
 ): Promise<void> {
   const jd = await jdForReview(actor, input.id);
+  const incomplete = jdIncompleteReason({
+    responsibilities: jd.responsibilities,
+    must_have: jd.mustHave,
+  });
+  if (incomplete) throw new Error(incomplete);
   await db
     .update(jobDescriptions)
     // Keep the drafted text unless the approver supplied an edited version

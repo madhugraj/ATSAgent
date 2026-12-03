@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { jdIncompleteReason } from "@/lib/jd-quality";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { placeLabel } from "@/lib/work-mode";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1000,8 +1001,16 @@ function RequisitionDetail() {
                   value={jdText ?? latestJd.full_text ?? ""}
                   onChange={(e) => setJdText(e.target.value)}
                 />
+                {latestJd.status !== "approved" && jdIncompleteReason(latestJd) ? (
+                  <p className="text-sm text-destructive">{jdIncompleteReason(latestJd)}</p>
+                ) : null}
                 <div className="flex gap-2">
-                  <Button onClick={approveJd} disabled={latestJd.status === "approved"}>
+                  <Button
+                    onClick={approveJd}
+                    disabled={
+                      latestJd.status === "approved" || Boolean(jdIncompleteReason(latestJd))
+                    }
+                  >
                     {latestJd.status === "approved" ? "JD approved" : "Approve JD"}
                   </Button>
                   {latestJd.status === "pending_dh" ? (

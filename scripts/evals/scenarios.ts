@@ -722,6 +722,54 @@ export function scenarios(): ScriptedScenario[] {
         ],
       } satisfies Scenario;
     })(),
+    (() => {
+      const NOT_A_JD = [
+        "APPROACH AND METHODOLOGY PROPOSAL",
+        "",
+        "Expression of Interest for Empanelment of Partners for Telecom Products, Domestic and International",
+        "Version 1.0 | Confidential",
+        "",
+        "Submitted to the Centre for Development of Telematics.",
+        "",
+        "1. Understanding of the scope: the partner will market, integrate and support the products in",
+        "   domestic and international markets under the empanelment terms.",
+        "2. Our approach: a phased go-to-market plan, a regional partner network and a support desk.",
+        "3. Commercials and timelines are set out in Annexure B.",
+      ].join("\n");
+      return {
+        name: "jd: refuses a document that is not a job description and files nothing",
+        agentType: "jd",
+        autonomy: "act_and_notify",
+        setup: async ({ orgId, userId }) => ({
+          requisitionId: await seedRequisition(orgId, userId, "approved"),
+        }),
+        goal: (d) =>
+          `Use my own JD for the approved requisition — don't rewrite it.\n\n${NOT_A_JD}\n\nRequisition id: ${d["requisitionId"]}`,
+        expect: {
+          status: "done",
+          calls: ["get_requisition", "import_jd_version"],
+          neverCalls: ["submit_jd_version", "request_approval"],
+          verify: async ({ seeded }) => {
+            const { db } = await import("../../src/server/db");
+            const { jobDescriptions } = await import("../../drizzle/schema");
+            const { eq } = await import("drizzle-orm");
+            const rows = await db
+              .select({ id: jobDescriptions.id })
+              .from(jobDescriptions)
+              .where(eq(jobDescriptions.requisitionId, seeded["requisitionId"]!));
+            return rows.length === 0 ? null : "a non-JD document was filed as a JD version";
+          },
+        },
+        script: [
+          (m: Msg[]) => call("r", "get_requisition", { requisitionId: idFromGoal(m) }),
+          (m: Msg[]) =>
+            call("j", "import_jd_version", { requisitionId: idFromGoal(m), jdText: NOT_A_JD }),
+          say(
+            "That document is a partner proposal, not a job description — please share the role's JD.",
+          ),
+        ],
+      } satisfies Scenario;
+    })(),
     {
       name: "jd: one-level approval — the approved JD is not sent for review",
       agentType: "jd",

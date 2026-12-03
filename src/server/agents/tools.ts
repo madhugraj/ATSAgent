@@ -567,7 +567,7 @@ export function registerPhase1Tools(): void {
   registerTool({
     name: "import_jd_version",
     description:
-      "File the person's OWN job description for the requisition, word for word, as the next version for Department Head review — use this instead of submit_jd_version whenever they gave you a JD. Leave jdText out to take the JD they attached or pasted into this hiring thread; pass jdText only when the run has no thread. Blank must-have / good-to-have skills and experience on the requisition are filled from it; nothing already set is overwritten.",
+      "File the person's OWN job description for the requisition, word for word, as the next version for Department Head review — use this instead of submit_jd_version whenever they gave you a JD. Leave jdText out to take the JD they attached or pasted into this hiring thread; pass jdText only when the run has no thread. Blank must-have / good-to-have skills and experience on the requisition are filled from it; nothing already set is overwritten. Refuses (files nothing) when the document is not a job description — a proposal, tender, brochure or CV — or has no duties and must-have skills.",
     input: RequisitionId.extend({
       jdText: z.string().min(200).max(30000).optional(),
     }),
