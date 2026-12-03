@@ -27,6 +27,12 @@ export type Capability = (typeof CAPABILITIES)[number];
 
 /** Profile-level settings keys on org_workflow_profiles.settings (§1.3). */
 export type WorkflowProfileSettings = {
+  /**
+   * Workflows only: the organisation works through its granted workflows alone —
+   * no free hiring-desk conversation, and agents run only as workflow steps (no
+   * standing or event-started runs of their own). Template/custom profiles only.
+   */
+  workflowsOnly?: boolean;
   /** Lightweight requisitions: approval gate (default) or auto-approve on import. */
   jdRequisitionMode?: "approval_gate" | "auto_approved";
   /** Duplicate check: how far back a same-family requisition is a candidate (days). */
@@ -58,6 +64,7 @@ export const DEFAULT_PROFILE_SETTINGS: Required<Pick<WorkflowProfileSettings, ne
 export const SETTING_CAPABILITIES: {
   [K in keyof Required<WorkflowProfileSettings>]: Partial<Record<string, Capability[]>>;
 } = {
+  workflowsOnly: {},
   jdRequisitionMode: {
     approval_gate: ["pipeline.approvals"],
     auto_approved: [],
@@ -403,6 +410,7 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   "copilot.functions.ts": null, // copilot (any-capability; tools gate per call)
   "org-desk.functions.ts": null, // desk (any-capability)
   "workflow-profile.functions.ts": null, // the capability read itself + governance settings
+  "home-insights.functions.ts": null, // dashboard surface (exempt): agent activity on the home page
   "hiring-oversight.functions.ts": null, // cross-cutting oversight reads: exempt dashboard + gated pages
   "salary-benchmark.functions.ts": null, // benchmark reads shared by dashboard and requisition pages
   "market.functions.ts": null, // market benchmark reads shared by dashboard and requisition pages

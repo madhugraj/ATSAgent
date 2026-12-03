@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { requireRouteCapability } from "@/lib/route-guard";
 import {
@@ -51,6 +51,9 @@ import { getRequisition } from "@/lib/queries.functions";
 import {
   deskWorkflows,
   orgWorkflowApp,
+  workflowRunCandidates,
+  deleteWorkflowRun,
+  myHiringMode,
   startOrgWorkflowRun,
   type AppRun,
 } from "@/lib/org-workflows.functions";
@@ -81,6 +84,7 @@ import {
   type AgentDecisionInput,
 } from "@/lib/agents.functions";
 import { withStepUp } from "@/lib/step-up-client";
+import { RejectionBatch } from "@/components/agents/RejectionBatch";
 import { extractResumeText } from "@/lib/cv-extract";
 import {
   acceptDeskProposal,
@@ -172,10 +176,20 @@ function DeskPage() {
     .split(",")
     .filter((s: string) => /^[-0-9a-f]{36}$/.test(s))
     .slice(0, 3);
+  // Workflows only (set by the platform): the organisation hires through its
+  // workflow alone — no free conversations, the workflow is the desk's home.
+  const profile = useQuery({
+    queryKey: ["my_hiring_mode"],
+    queryFn: () => myHiringMode(),
+    staleTime: 60_000,
+  });
+  const wfOnly = profile.data?.workflowsOnly === true;
+  const homeWorkflow = wfOnly ? (profile.data?.workflowId ?? undefined) : undefined;
   const list = useQuery({
     queryKey: ["desk_list"],
     queryFn: () => listDeskConversations(),
     refetchInterval: 15_000,
+    enabled: !profile.isPending && !wfOnly,
   });
   const select = (id: string | undefined) => navigate({ search: id ? { c: id } : {} });
   // The conversation list folds away for more room to work with the agents.
@@ -201,9 +215,21 @@ function DeskPage() {
               )}
               {listOpen ? "Hide conversations" : "Conversations"}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => select(undefined)}>
-              <MessageSquarePlus className="size-4" /> New hiring need
-            </Button>
+            {wfOnly ? (
+              homeWorkflow ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void navigate({ search: { workflow: homeWorkflow } })}
+                >
+                  <MessageSquarePlus className="size-4" /> New hiring need
+                </Button>
+              ) : null
+            ) : (
+              <Button size="sm" variant="outline" onClick={() => select(undefined)}>
+                <MessageSquarePlus className="size-4" /> New hiring need
+              </Button>
+            )}
           </div>
         }
       />
@@ -222,30 +248,36 @@ function DeskPage() {
                 void navigate({ search: r ? { workflow: id, run: r } : { workflow: id } })
               }
             />
-            {list.isLoading ? (
-              <p className="p-3 text-sm text-muted-foreground">Loading…</p>
-            ) : !list.data?.length ? (
-              <p className="p-3 text-sm text-muted-foreground">No conversations yet.</p>
-            ) : (
-              <ThreadList
-                rows={list.data}
-                current={c}
-                onSelect={(id) => select(id)}
-                onSideBySide={(ids) => void navigate({ search: { split: ids.join(",") } })}
-              />
+            {wfOnly ? null : (
+              <>
+                {list.isLoading ? (
+                  <p className="p-3 text-sm text-muted-foreground">Loading…</p>
+                ) : !list.data?.length ? (
+                  <p className="p-3 text-sm text-muted-foreground">No conversations yet.</p>
+                ) : (
+                  <ThreadList
+                    rows={list.data}
+                    current={c}
+                    onSelect={(id) => select(id)}
+                    onSideBySide={(ids) => void navigate({ search: { split: ids.join(",") } })}
+                  />
+                )}
+                <RecentlyDeleted onRestored={(id) => select(id)} />
+              </>
             )}
-            <RecentlyDeleted onRestored={(id) => select(id)} />
           </aside>
-          {workflow ? (
+          {(workflow ?? homeWorkflow) ? (
             run ? (
-              <DeskWorkflowRun workflowId={workflow} runId={run} />
+              <DeskWorkflowRun workflowId={(workflow ?? homeWorkflow)!} runId={run} />
             ) : (
               <DeskWorkflowStart
-                workflowId={workflow}
-                onStarted={(id) => void navigate({ search: { workflow, run: id } })}
+                workflowId={(workflow ?? homeWorkflow)!}
+                onStarted={(id) =>
+                  void navigate({ search: { workflow: workflow ?? homeWorkflow, run: id } })
+                }
               />
             )
-          ) : c ? (
+          ) : wfOnly || profile.isPending ? null : c ? (
             <Thread id={c} onDeleted={() => select(undefined)} />
           ) : (
             <NewThread onStarted={(id) => select(id)} />
@@ -316,6 +348,67 @@ function DeskWorkflowList({
           ) : null}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The run's role's candidates, best match first — what the matching step produced. */
+function WorkflowCandidates({ requisitionId, ended }: { requisitionId: string; ended: boolean }) {
+  const q = useQuery({
+    queryKey: ["workflow_candidates", requisitionId],
+    queryFn: () => workflowRunCandidates({ data: { requisitionId } }),
+    refetchInterval: 20_000,
+  });
+  const rows = q.data ?? [];
+  const live = rows.filter((c) => !c.rejected);
+  const out = rows.filter((c) => c.rejected);
+  if (!rows.length)
+    return ended && q.isSuccess ? (
+      <p className="rounded-lg border border-border p-3 text-sm text-muted-foreground">
+        No candidates matched this role.
+      </p>
+    ) : null;
+  const table = (list: typeof rows, from: number) => (
+    <table className="w-full text-sm">
+      <tbody>
+        {list.map((c, i) => (
+          <tr key={c.applicationId} className="border-b border-border last:border-0 align-top">
+            <td className="px-2 py-2 text-xs text-muted-foreground">{from + i}</td>
+            <td className="px-2 py-2">
+              <Link
+                to="/candidates/$id"
+                params={{ id: c.candidateId }}
+                className="font-medium text-primary hover:underline"
+              >
+                {c.name}
+              </Link>
+              <span className="ml-2 text-xs text-muted-foreground">{c.stage}</span>
+              {c.why ? <p className="mt-0.5 text-xs text-muted-foreground">{c.why}</p> : null}
+            </td>
+            <td className="px-2 py-2 text-xs">
+              {c.matched.length ? <p className="text-emerald-700">{c.matched.join(", ")}</p> : null}
+              {c.missing.length ? <p className="text-amber-700">{c.missing.join(", ")}</p> : null}
+            </td>
+            <td className="num px-2 py-2 text-right font-semibold">{c.score ?? "—"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  return (
+    <div className="rounded-lg border border-border">
+      <div className="border-b border-border px-3 py-2 text-sm font-medium">
+        Matched candidates ({live.length})
+      </div>
+      {live.length ? table(live, 1) : null}
+      {out.length ? (
+        <details className="border-t border-border">
+          <summary className="cursor-pointer px-3 py-2 text-xs text-muted-foreground">
+            Rejected ({out.length})
+          </summary>
+          {table(out, live.length + 1)}
+        </details>
+      ) : null}
     </div>
   );
 }
@@ -410,6 +503,7 @@ function DeskWorkflowStart({
 /** One workflow run, shown like a desk conversation with its journey alongside. */
 function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: string }) {
   const qc = useQueryClient();
+  const navigateDesk = useNavigate({ from: "/desk" });
   const { canApprove, roles, isAdmin } = useRoles();
   const app = useWorkflowApp(workflowId);
   const v = app.data;
@@ -571,6 +665,120 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
     el?.classList.add("ring-2", "ring-primary");
     window.setTimeout(() => el?.classList.remove("ring-2", "ring-primary"), 1600);
   };
+  const journeyEl = (
+    <WorkflowJourney
+      substeps={substeps}
+      needsYou={needsYou}
+      run={r.waitingOn && waitWords ? { ...r, waitingOn: { ...r.waitingOn, text: waitWords } } : r}
+      graph={graph}
+      onReview={showAction}
+    />
+  );
+  const headerEl = (
+    <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+      <h2 className="font-semibold">{v.workflow.name}</h2>
+      <Badge variant="outline">{runOutcome(r)}</Badge>
+      {needsYou ? <span className="inline-block size-2 rounded-full bg-amber-500" /> : null}
+      {r.requisition ? (
+        <Link
+          to="/requisitions/$id"
+          params={{ id: r.requisition.id }}
+          className="ml-auto text-xs text-primary underline"
+        >
+          {r.requisition.code} · {r.requisition.status.replace(/_/g, " ")}
+        </Link>
+      ) : null}
+      {v.canManage ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className={r.requisition ? "" : "ml-auto"}
+          aria-label="Delete this run"
+          title="Delete this run"
+          onClick={async () => {
+            const live = r.status === "running" || r.status === "waiting";
+            if (!window.confirm(live ? "Stop and delete this run?" : "Delete this run?")) return;
+            try {
+              await deleteWorkflowRun({ data: { workflowRunId: r.id } });
+              toast.success("Run deleted");
+              await qc.invalidateQueries({ queryKey: ["workflow_app", workflowId] });
+              void qc.invalidateQueries({ queryKey: ["desk_workflows"] });
+              void navigateDesk({ search: { workflow: workflowId } });
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : "Could not delete the run");
+            }
+          }}
+        >
+          <Trash2 className="size-4" />
+        </Button>
+      ) : null}
+    </header>
+  );
+  const extraEl = (
+    <>
+      {needsYou && !agentAsking ? (
+        <div id={`wf-action-${r.id}`} className="rounded-lg transition-shadow">
+          {canFix ? (
+            <RequisitionApprovalCard
+              requisition={r.requisition!}
+              returned
+              onDone={() => void qc.invalidateQueries({ queryKey: ["workflow_app", workflowId] })}
+            />
+          ) : null}
+          {reqApprovable && reqPending ? (
+            <RequisitionApprovalCard
+              key={reqPending.status}
+              requisition={reqPending}
+              onDone={() => void qc.invalidateQueries({ queryKey: ["workflow_app", workflowId] })}
+            />
+          ) : null}
+          {r.waitingOn?.kind === "stopped" ? (
+            <div className="space-y-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+              <p>{r.waitingOn.text}</p>
+              {v.canStart ? (
+                <StoppedStepActions
+                  workflowRunId={r.id}
+                  invalidate={["workflow_app", workflowId]}
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+  const footerEl = (
+    <>
+      {needsYou ? (
+        <button
+          type="button"
+          onClick={showAction}
+          className="w-full rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-left text-sm text-primary"
+        >
+          {agentAsking
+            ? `${openTasks.data!.length === 1 ? "1 request" : `${openTasks.data!.length} requests`} from an agent waiting for you — show`
+            : r.waitingOn?.kind === "stopped"
+              ? "A step stopped in this run — show"
+              : canFix && r.waitingOn?.kind !== "person"
+                ? "A requisition to correct and resubmit — show"
+                : reqApprovable && r.waitingOn?.kind !== "person"
+                  ? "1 approval waiting for you in this run — show"
+                  : `${r.waitingOn?.text.replace(/^.* — /, "") ?? "Requests"} waiting for you in this run — show`}
+        </button>
+      ) : waitWords ? (
+        <p className="px-1 text-sm text-muted-foreground">{waitWords}</p>
+      ) : null}
+    </>
+  );
+  // The run's own thread: the chat's messages, cards and ranked shortlist.
+  if (r.conversationId)
+    return (
+      <Thread
+        id={r.conversationId}
+        onDeleted={() => void navigateDesk({ search: { workflow: workflowId } })}
+        workflow={{ side: journeyEl, header: headerEl, extra: extraEl, footer: footerEl }}
+      />
+    );
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
       <div className="xl:order-2">
@@ -598,6 +806,31 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
               {r.requisition.code} · {r.requisition.status.replace(/_/g, " ")}
             </Link>
           ) : null}
+          {v.canManage ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={r.requisition ? "" : "ml-auto"}
+              aria-label="Delete this run"
+              title="Delete this run"
+              onClick={async () => {
+                const live = r.status === "running" || r.status === "waiting";
+                if (!window.confirm(live ? "Stop and delete this run?" : "Delete this run?"))
+                  return;
+                try {
+                  await deleteWorkflowRun({ data: { workflowRunId: r.id } });
+                  toast.success("Run deleted");
+                  await qc.invalidateQueries({ queryKey: ["workflow_app", workflowId] });
+                  void qc.invalidateQueries({ queryKey: ["desk_workflows"] });
+                  void navigateDesk({ search: { workflow: workflowId } });
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : "Could not delete the run");
+                }
+              }}
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          ) : null}
         </header>
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
           {r.need ? <Bubble role="user" body={r.need} /> : null}
@@ -612,6 +845,9 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
           {trail.map((t, i) => (
             <Bubble key={`t${i}`} role="agent" who={r.requisition!.code} body={trailText(t)} />
           ))}
+          {reqId ? (
+            <WorkflowCandidates requisitionId={reqId} ended={r.status !== "waiting"} />
+          ) : null}
           {r.error ? <p className="text-xs text-destructive">{r.error}</p> : null}
           {needsYou && !agentAsking ? (
             <div id={`wf-action-${r.id}`} className="rounded-lg transition-shadow">
@@ -1679,6 +1915,7 @@ function Thread({
   compact,
   onFocus,
   onChangedAll,
+  workflow,
 }: {
   id: string;
   /** This thread was deleted (with `also`: the other tracks deleted with it). */
@@ -1689,6 +1926,12 @@ function Thread({
   onFocus?: () => void;
   /** Split-screen column: refresh every pane (the split's one poll). */
   onChangedAll?: () => void;
+  /**
+   * A workflow run's thread: the same messages and cards as the chat, with the
+   * workflow's journey, header, step actions and footer in place of the
+   * chat's (no composer — the workflow decides what runs).
+   */
+  workflow?: { side: ReactNode; header: ReactNode; extra: ReactNode; footer: ReactNode };
 }) {
   const qc = useQueryClient();
   const q = useQuery({
@@ -1846,14 +2089,17 @@ function Thread({
   // clicked — research takes up to a minute and looked like nothing happened.
   const last = d.messages.at(-1);
   const deskWorking =
-    !pending && last?.role === "user" && Date.now() - new Date(last.at).getTime() < 3 * 60_000;
-  const sideJourney = !compact && journeyOpen;
+    !workflow &&
+    !pending &&
+    last?.role === "user" &&
+    Date.now() - new Date(last.at).getTime() < 3 * 60_000;
+  const sideJourney = !compact && (journeyOpen || !!workflow);
   return (
     <div className={sideJourney ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]" : ""}>
       {/* The journey: first on small screens, a sticky column on wide ones — folds away. */}
       {sideJourney ? (
         <div className="xl:order-2">
-          <JourneyPanel conv={d} onChanged={refresh} />
+          {workflow ? workflow.side : <JourneyPanel conv={d} onChanged={refresh} />}
         </div>
       ) : null}
       {/* The conversation: fixed height, scrolls inside, composer always visible. */}
@@ -1862,61 +2108,65 @@ function Thread({
           compact ? "h-[calc(100vh-7.5rem)]" : "h-[calc(100vh-9.5rem)]"
         } min-h-[460px] flex-col xl:order-1`}
       >
-        <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-          <h2 className="font-semibold">{d.title}</h2>
-          <Badge variant="outline">{STATUS_LABEL[d.status] ?? d.status}</Badge>
-          {!compact && (d.tracks?.length ?? 0) >= 2 ? (
-            <TracksChip
-              tracks={d.tracks}
-              onOpenTrack={(id) => void navigate({ search: { c: id } })}
-              onSideBySide={() =>
-                void navigate({ search: { split: d.tracks.map((t) => t.id).join(",") } })
-              }
-            />
-          ) : null}
-          {openTasks > 0 ? (
-            <span
-              className="inline-block size-2 rounded-full bg-amber-500"
-              title={`${openTasks} request${openTasks === 1 ? "" : "s"} waiting for you`}
-            />
-          ) : null}
-          <DeleteThreadButton conv={d} onDeleted={onDeleted} />
-          {!compact ? (
-            <button
-              type="button"
-              aria-label={journeyOpen ? "Hide the hiring journey" : "Show the hiring journey"}
-              title={journeyOpen ? "Hide the hiring journey" : "Show the hiring journey"}
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={() => setJourneyOpen(!journeyOpen)}
-            >
-              {journeyOpen ? (
-                <PanelRightClose className="size-4" />
-              ) : (
-                <PanelRightOpen className="size-4" />
-              )}
-            </button>
-          ) : null}
-          {onFocus ? (
-            <button
-              type="button"
-              aria-label="Open this thread on its own"
-              title="Open this thread on its own"
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              onClick={onFocus}
-            >
-              <Maximize2 className="size-4" />
-            </button>
-          ) : null}
-          {d.requisition ? (
-            <Link
-              to="/requisitions/$id"
-              params={{ id: d.requisition.id }}
-              className="ml-auto text-xs text-primary underline"
-            >
-              {d.requisition.code} · {d.requisition.status.replace(/_/g, " ")}
-            </Link>
-          ) : null}
-        </header>
+        {workflow ? (
+          workflow.header
+        ) : (
+          <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+            <h2 className="font-semibold">{d.title}</h2>
+            <Badge variant="outline">{STATUS_LABEL[d.status] ?? d.status}</Badge>
+            {!compact && (d.tracks?.length ?? 0) >= 2 ? (
+              <TracksChip
+                tracks={d.tracks}
+                onOpenTrack={(id) => void navigate({ search: { c: id } })}
+                onSideBySide={() =>
+                  void navigate({ search: { split: d.tracks.map((t) => t.id).join(",") } })
+                }
+              />
+            ) : null}
+            {openTasks > 0 ? (
+              <span
+                className="inline-block size-2 rounded-full bg-amber-500"
+                title={`${openTasks} request${openTasks === 1 ? "" : "s"} waiting for you`}
+              />
+            ) : null}
+            <DeleteThreadButton conv={d} onDeleted={onDeleted} />
+            {!compact ? (
+              <button
+                type="button"
+                aria-label={journeyOpen ? "Hide the hiring journey" : "Show the hiring journey"}
+                title={journeyOpen ? "Hide the hiring journey" : "Show the hiring journey"}
+                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() => setJourneyOpen(!journeyOpen)}
+              >
+                {journeyOpen ? (
+                  <PanelRightClose className="size-4" />
+                ) : (
+                  <PanelRightOpen className="size-4" />
+                )}
+              </button>
+            ) : null}
+            {onFocus ? (
+              <button
+                type="button"
+                aria-label="Open this thread on its own"
+                title="Open this thread on its own"
+                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={onFocus}
+              >
+                <Maximize2 className="size-4" />
+              </button>
+            ) : null}
+            {d.requisition ? (
+              <Link
+                to="/requisitions/$id"
+                params={{ id: d.requisition.id }}
+                className="ml-auto text-xs text-primary underline"
+              >
+                {d.requisition.code} · {d.requisition.status.replace(/_/g, " ")}
+              </Link>
+            ) : null}
+          </header>
+        )}
         {compact ? (
           <details className="border-b border-border px-4 py-2 text-xs">
             <summary className="cursor-pointer select-none font-medium text-muted-foreground">
@@ -1960,11 +2210,12 @@ function Thread({
               take up to a minute…
             </p>
           ) : null}
+          {workflow?.extra}
         </div>
         <footer className="border-t border-border p-3">
           {/* Requests can be posted while other agents keep writing; never let
               one scroll out of sight unnoticed. */}
-          {openTasks > 0 ? (
+          {openTasks > 0 && !workflow ? (
             <button
               type="button"
               className="mb-2 w-full rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5 text-left text-xs font-medium text-primary"
@@ -1978,16 +2229,22 @@ function Thread({
               show
             </button>
           ) : null}
-          <Composer
-            value={text}
-            onChange={setText}
-            onSend={send}
-            onAttach={(f) => void attachFile(f)}
-            busy={pending !== null}
-            placeholder={
-              d.status === "closed" ? "This role is closed — you can still ask about it" : undefined
-            }
-          />
+          {workflow ? (
+            workflow.footer
+          ) : (
+            <Composer
+              value={text}
+              onChange={setText}
+              onSend={send}
+              onAttach={(f) => void attachFile(f)}
+              busy={pending !== null}
+              placeholder={
+                d.status === "closed"
+                  ? "This role is closed — you can still ask about it"
+                  : undefined
+              }
+            />
+          )}
         </footer>
       </section>
     </div>
@@ -2460,7 +2717,7 @@ function RankedCard({
               <Fragment key={r.applicationId}>
                 <tr className="border-b border-border/60 align-top">
                   <td className="px-2 py-2">
-                    {SCREENABLE.has(r.stage) ? (
+                    {SCREENABLE.has(r.stage) && conv.kind !== "workflow" ? (
                       <Checkbox
                         checked={picked.includes(r.applicationId)}
                         onCheckedChange={(v) => toggle(r.applicationId, Boolean(v))}
@@ -2515,7 +2772,7 @@ function RankedCard({
           })}
         </tbody>
       </table>
-      {screenable.length ? (
+      {conv.kind === "workflow" ? null : screenable.length ? (
         <div className="flex flex-wrap gap-2 border-t border-border p-2">
           <Button size="sm" disabled={busy || !picked.length} onClick={() => screen(picked)}>
             Screen selected ({picked.length})
@@ -2606,6 +2863,9 @@ function TaskCard({
     conv.taskDetails[taskId] ??
     (Array.isArray(card["details"]) ? (card["details"] as { label: string; value: string }[]) : []);
   const [answer, setAnswer] = useState("");
+  // A rejection batch: everyone ticked is rejected; untick to keep someone.
+  const batch = status === "open" ? conv.taskCandidates?.[taskId] : undefined;
+  const [kept, setKept] = useState<Set<string>>(new Set());
   const [declining, setDeclining] = useState(false);
   // A screening decision decided the other way from the recommendation.
   const [overruling, setOverruling] = useState(false);
@@ -2665,7 +2925,27 @@ function TaskCard({
           ))}
         </dl>
       ) : null}
-      {card["body"] ? (
+      {batch ? (
+        <>
+          <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
+            {String(card["body"] ?? "")
+              .split(/\n*Candidates to reject \(\d+\):/)[0]!
+              .trim()}
+          </p>
+          <RejectionBatch
+            candidates={batch}
+            kept={kept}
+            onToggle={(id) =>
+              setKept((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })
+            }
+          />
+        </>
+      ) : card["body"] ? (
         // Decided cards and a brief repeated from the previous step stay collapsed.
         status !== "open" || card["repeated"] ? (
           <details className="mt-1 text-xs text-muted-foreground">
@@ -2865,20 +3145,31 @@ function TaskCard({
           <div className="mt-2 flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={busy || locked}
-              onClick={() => decide({ status: "approved" })}
+              disabled={busy || locked || (!!batch && kept.size >= batch.length)}
+              onClick={() => {
+                if (batch && kept.size) {
+                  const names = batch.filter((c) => kept.has(c.applicationId)).map((c) => c.name);
+                  void decide({
+                    status: "approved",
+                    keep: [...kept],
+                    comment: `Kept out of the rejection: ${names.join(", ")}.`,
+                  });
+                } else void decide({ status: "approved" });
+              }}
             >
-              {panel
-                ? "Approve this panel"
-                : extraRound
-                  ? "Approve — add this round"
-                  : review
-                    ? "Approve — go with the panel"
-                    : screening
-                      ? proceed
-                        ? "Approve — move to interview (L1)"
-                        : "Approve — put on hold"
-                      : "Approve"}
+              {batch
+                ? `Reject ${batch.length - kept.size} ${batch.length - kept.size === 1 ? "candidate" : "candidates"}`
+                : panel
+                  ? "Approve this panel"
+                  : extraRound
+                    ? "Approve — add this round"
+                    : review
+                      ? "Approve — go with the panel"
+                      : screening
+                        ? proceed
+                          ? "Approve — move to interview (L1)"
+                          : "Approve — put on hold"
+                        : "Approve"}
             </Button>
             {panel || extraRound ? (
               <Button
@@ -2918,7 +3209,13 @@ function TaskCard({
               disabled={busy || locked}
               onClick={() => setDeclining(true)}
             >
-              {screening ? "Decline" : sendable ? "Decline (final)" : "Decline"}
+              {batch
+                ? "Keep everyone"
+                : screening
+                  ? "Decline"
+                  : sendable
+                    ? "Decline (final)"
+                    : "Decline"}
             </Button>
             <Link to="/agents" className="self-center text-xs text-primary underline">
               Review or edit in Agent decisions

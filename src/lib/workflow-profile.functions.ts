@@ -33,6 +33,7 @@ import { STEP_UP_MESSAGE } from "../server/step-up";
 /** Zod shape of WorkflowProfileSettings — shared by the apply and settings steps. */
 export const WorkflowProfileSettingsInput = z
   .object({
+    workflowsOnly: z.boolean(),
     jdRequisitionMode: z.enum(["approval_gate", "auto_approved"]),
     jdDuplicateLookbackDays: z.number().int().min(1).max(365),
     payVarianceTolerance: z.number().min(0).max(1),
@@ -54,6 +55,7 @@ export type WorkflowProfileSettingsInput = z.infer<typeof WorkflowProfileSetting
 /** Drop keys the caller did not actually provide (zod partial keeps undefined values). */
 export function providedSettings(input: WorkflowProfileSettingsInput): WorkflowProfileSettings {
   const out: WorkflowProfileSettings = {};
+  if (input.workflowsOnly != null) out.workflowsOnly = input.workflowsOnly;
   if (input.jdRequisitionMode != null) out.jdRequisitionMode = input.jdRequisitionMode;
   if (input.jdDuplicateLookbackDays != null)
     out.jdDuplicateLookbackDays = input.jdDuplicateLookbackDays;
@@ -142,6 +144,9 @@ export async function saveWorkflowProfileSettingsCore(input: {
   request: Request | null;
 }): Promise<{ ok: true; settings: WorkflowProfileSettings }> {
   const patch = providedSettings(input.settings);
+  // Workflows only is the platform's decision (applyWorkflowProfileCore), never the organisation's.
+  if (patch.workflowsOnly !== undefined)
+    throw new Error("Only a platform super user can change how your organisation hires.");
   if (Object.keys(patch).length === 0) throw new Error("Nothing to change.");
 
   const [row] = await db
@@ -276,6 +281,10 @@ export async function applyWorkflowProfileCore(input: {
         ),
       )
       .limit(1);
+    if (!v || !v.graph.nodes.some((n) => n.kind === "agent"))
+      throw new Error(
+        "That workflow has no published agent steps. Publish it from the workflow console.",
+      );
     const { publishedStudioAgent, hasGrant } = await import("../server/agents/blueprints.server");
     for (const n of v?.graph.nodes ?? []) {
       if (n.kind !== "agent" || !n.data.agentType?.startsWith("studio:")) continue;
@@ -300,6 +309,8 @@ export async function applyWorkflowProfileCore(input: {
     ...((stored?.settings ?? {}) as WorkflowProfileSettings),
     ...providedSettings(input.settings ?? {}),
   };
+  // Workflows only needs a workflow to work through.
+  if (!workflowId) settings.workflowsOnly = false;
   assertSettingsFitCapabilities(settings, capabilities);
 
   if (workflowId && capabilities.length === 0) {

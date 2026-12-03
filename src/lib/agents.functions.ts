@@ -64,7 +64,12 @@ export type AgentTaskView = {
   /** What a gate decides (e.g. "requisition", "org_profile"), when it is tied to a record. */
   subjectType: string | null;
   createdAt: string;
+  /** A rejection batch: one row per candidate, so the reviewer can keep anyone out of it. */
+  candidates?: RejectionCandidateView[];
 };
+
+export type { RejectionCandidateView } from "../server/agents/rejection-view.server";
+import type { RejectionCandidateView } from "../server/agents/rejection-view.server";
 
 /** Open agent requests the caller can act on (owner: all of the org's). */
 export const listAgentTasks = createServerFn({ method: "GET" })
@@ -153,12 +158,15 @@ async function openTasks(
       )
       .orderBy(agentTasks.createdAt)
       .limit(200);
+    const { rejectionRows } = await import("../server/agents/rejection-view.server");
+    const batches = await rejectionRows(context.orgId, rows);
     return rows.map((r) => {
       const a = r.proposedAction as {
         name?: string;
         args?: { subject?: { type?: string } } | unknown;
       } | null;
       return {
+        ...(batches.has(r.id) ? { candidates: batches.get(r.id)! } : {}),
         id: r.id,
         kind: r.kind,
         title: r.title,
@@ -188,6 +196,8 @@ const Decision = z.discriminatedUnion("status", [
     comment: z.string().max(2000).optional(),
     /** A screening decision decided the other way: the person's call, with a comment. */
     outcome: z.enum(["proceed", "hold"]).optional(),
+    /** A rejection batch approved in part: these applications are kept, not rejected. */
+    keep: z.array(z.string().uuid()).max(200).optional(),
   }),
   z.object({
     status: z.literal("rejected"),

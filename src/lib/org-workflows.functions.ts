@@ -6,7 +6,7 @@
  * Switching agents on stays in Agent settings (`saveAgentPolicy`).
  */
 import { createServerFn } from "@tanstack/react-start";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import { workflowRuns } from "@db/schema";
@@ -52,6 +52,7 @@ export const orgWorkflows = createServerFn({ method: "GET" })
       .where(
         and(
           eq(workflowRuns.orgId, context.orgId),
+          isNull(workflowRuns.deletedAt),
           inArray(
             workflowRuns.workflowId,
             granted.map((g) => g.id),
@@ -145,6 +146,8 @@ export type AppRun = {
   /** The role the run is working on, once it has one. */
   /** agentBusy: an agent is working on it right now (e.g. applying a send-back). */
   requisition: { id: string; code: string; status: string; agentBusy: boolean } | null;
+  /** The run's own thread (the same cards as the hiring-desk chat), once an agent step started. */
+  conversationId: string | null;
 };
 
 /** Everything the workflow app shows: the workflow, whether it can run here, and its runs. */
@@ -161,7 +164,13 @@ export const orgWorkflowApp = createServerFn({ method: "GET" })
     const rows = await db
       .select()
       .from(workflowRuns)
-      .where(and(eq(workflowRuns.orgId, context.orgId), eq(workflowRuns.workflowId, g.id)))
+      .where(
+        and(
+          eq(workflowRuns.orgId, context.orgId),
+          eq(workflowRuns.workflowId, g.id),
+          isNull(workflowRuns.deletedAt),
+        ),
+      )
       .orderBy(desc(workflowRuns.createdAt))
       .limit(20);
     const { waitingOnFor } = await import("../server/agents/workflows.server");
@@ -205,6 +214,23 @@ export const orgWorkflowApp = createServerFn({ method: "GET" })
       : [];
     const busyIds = new Set(busy.map((b) => b.id));
     const reqById = new Map(reqs.map((x) => [x.id, { ...x, agentBusy: busyIds.has(x.id) }]));
+    const { hiringConversations } = await import("@db/schema");
+    const threads = rows.length
+      ? await db
+          .select({ id: hiringConversations.id, runId: hiringConversations.workflowRunId })
+          .from(hiringConversations)
+          .where(
+            and(
+              eq(hiringConversations.orgId, context.orgId),
+              inArray(
+                hiringConversations.workflowRunId,
+                rows.map((r) => r.id),
+              ),
+              isNull(hiringConversations.deletedAt),
+            ),
+          )
+      : [];
+    const threadOf = new Map(threads.map((t) => [t.runId, t.id]));
     const graphs = new Map<number, import("@db/schema").WorkflowGraph | null>();
     for (const r of rows)
       if (!graphs.has(r.version)) graphs.set(r.version, await runVersionGraph(g.id, r.version));
@@ -237,6 +263,7 @@ export const orgWorkflowApp = createServerFn({ method: "GET" })
           requisition:
             reqById.get((r.context as { subject?: { id?: string } } | null)?.subject?.id ?? "") ??
             null,
+          conversationId: threadOf.get(r.id) ?? null,
         };
       }),
     };
@@ -436,6 +463,7 @@ export const deskWorkflows = createServerFn({ method: "GET" })
       .where(
         and(
           eq(workflowRuns.orgId, context.orgId),
+          isNull(workflowRuns.deletedAt),
           inArray(workflowRuns.status, ["running", "waiting"]),
         ),
       );
@@ -456,4 +484,163 @@ export const deskWorkflows = createServerFn({ method: "GET" })
       });
     }
     return out;
+  });
+
+export type WorkflowCandidateView = {
+  applicationId: string;
+  candidateId: string;
+  name: string;
+  stage: string;
+  rejected: boolean;
+  score: number | null;
+  matched: string[];
+  missing: string[];
+  why: string | null;
+};
+
+/**
+ * The candidates a workflow run's role has, best match first — what a matching
+ * step produced, shown in the workflow window like the hiring desk's ranked list.
+ * Org-scoped; the role must be the run's own.
+ */
+export const workflowRunCandidates = createServerFn({ method: "GET" })
+  .middleware([requireOrg])
+  .validator((d: unknown) => z.object({ requisitionId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }): Promise<WorkflowCandidateView[]> => {
+    const { assertRole } = await import("./auth.middleware");
+    await assertRole(context.userId, context.orgId, [...VIEW_ROLES]);
+    const { applications, candidates, matchScores, requisitions } = await import("@db/schema");
+    const [req] = await db
+      .select({ id: requisitions.id })
+      .from(requisitions)
+      .where(and(eq(requisitions.id, data.requisitionId), eq(requisitions.orgId, context.orgId)))
+      .limit(1);
+    if (!req) throw new Error("Requisition not found.");
+    const apps = await db
+      .select({
+        id: applications.id,
+        candidateId: applications.candidateId,
+        stage: applications.stage,
+        name: candidates.fullName,
+      })
+      .from(applications)
+      .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+      .where(
+        and(
+          eq(applications.orgId, context.orgId),
+          eq(applications.requisitionId, data.requisitionId),
+        ),
+      )
+      .limit(300);
+    if (!apps.length) return [];
+    const scores = await db
+      .select({
+        applicationId: matchScores.applicationId,
+        overall: matchScores.overallScore,
+        matched: matchScores.matchedSkills,
+        missing: matchScores.missingSkills,
+        rationale: matchScores.rationale,
+      })
+      .from(matchScores)
+      .where(
+        and(
+          eq(matchScores.orgId, context.orgId),
+          inArray(
+            matchScores.applicationId,
+            apps.map((a) => a.id),
+          ),
+        ),
+      )
+      .orderBy(desc(matchScores.computedAt));
+    const latest = new Map<string, (typeof scores)[number]>();
+    for (const s of scores) if (!latest.has(s.applicationId)) latest.set(s.applicationId, s);
+    const { STAGE_LABEL } = await import("./lifecycle");
+    return apps
+      .map((a) => {
+        const s = latest.get(a.id);
+        const why = s?.rationale?.split(/(?<=\.)\s/)[0] ?? null;
+        return {
+          applicationId: a.id,
+          candidateId: a.candidateId,
+          name: a.name,
+          stage: STAGE_LABEL[a.stage as keyof typeof STAGE_LABEL] ?? a.stage,
+          rejected: a.stage === "rejected",
+          score: s?.overall ?? null,
+          matched: (s?.matched ?? []).slice(0, 4),
+          missing: (s?.missing ?? []).slice(0, 3),
+          why,
+        };
+      })
+      .sort((x, y) => Number(x.rejected) - Number(y.rejected) || (y.score ?? -1) - (x.score ?? -1));
+  });
+
+/**
+ * Delete a run from the hiring desk: a live run is stopped first (its waiting
+ * agent run cancelled), then hidden. The record and its audit trail stay.
+ */
+export const deleteWorkflowRun = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((d: unknown) => z.object({ workflowRunId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { assertRole } = await import("./auth.middleware");
+    await assertRole(context.userId, context.orgId, [...MANAGE_ROLES]);
+    const [wr] = await db
+      .select({
+        id: workflowRuns.id,
+        status: workflowRuns.status,
+        waitingRunId: workflowRuns.waitingRunId,
+        workflowId: workflowRuns.workflowId,
+      })
+      .from(workflowRuns)
+      .where(
+        and(
+          eq(workflowRuns.id, data.workflowRunId),
+          eq(workflowRuns.orgId, context.orgId),
+          isNull(workflowRuns.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!wr) throw new Error("Run not found.");
+    const now = new Date();
+    const live = wr.status === "running" || wr.status === "waiting";
+    await db
+      .update(workflowRuns)
+      .set({
+        deletedAt: now,
+        updatedAt: now,
+        ...(live
+          ? {
+              status: "cancelled" as const,
+              finishedAt: now,
+              waitingRunId: null,
+              waitingEvent: null,
+              waitingUntil: null,
+            }
+          : {}),
+      })
+      .where(and(eq(workflowRuns.id, wr.id), eq(workflowRuns.orgId, context.orgId)));
+    if (live && wr.waitingRunId) {
+      const { cancelRun } = await import("../server/agents/runtime.server");
+      await cancelRun({ orgId: context.orgId, runId: wr.waitingRunId, userId: context.userId });
+    }
+    const { writeAudit } = await import("../server/audit");
+    await writeAudit({
+      actor: `user:${context.userId}`,
+      actorUserId: context.userId,
+      orgId: context.orgId,
+      action: "workflow.run.deleted",
+      entityType: "workflow_run",
+      entityId: wr.id,
+      detail: { workflowId: wr.workflowId, wasLive: live },
+    });
+    return { ok: true as const };
+  });
+
+/** How the organisation hires: workflows only (platform setting) and the workflow it runs. */
+export const myHiringMode = createServerFn({ method: "GET" })
+  .middleware([requireOrg])
+  .handler(async ({ context }): Promise<{ workflowsOnly: boolean; workflowId: string | null }> => {
+    const { profileOf, isWorkflowsOnly } = await import("./capabilities.server");
+    const p = await profileOf(context.orgId);
+    return { workflowsOnly: await isWorkflowsOnly(context.orgId), workflowId: p.workflowId };
   });

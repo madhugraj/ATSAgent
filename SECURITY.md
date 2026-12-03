@@ -516,3 +516,16 @@ mandatory document type has been validated.
 - Requisition approval levels (`organizations.req_approval_levels`, 1 or 3) are changed only by the organisation owner and recorded as `org.req_approval_levels_changed` in `audit_log`. At one level the server, not the client, moves `pending_dh` to `approved` after checking the department-head role; JD versions are approved only when their requisition is already approved.
 - Aditi's on/off switch (`agent_policies` row for `copilot`) is changed only by a platform super user — `saveAgentPolicy` refuses any other caller whose save would flip it, and the change is audited as `agent.policy.updated`.
 - An agent workflow's requisition approval level comes only from its published, super-admin-approved version; it is stamped server-side on the workflow's own requisition before the department head decides (never after), and audited as `requisition.approval_levels_set`.
+
+## Workflows-only organisations and run deletion (migration 0107)
+
+- `workflowsOnly` on a workflow profile is set only through the platform super user's apply step (`applyWorkflowProfileCore`, audited `platform.workflow_profile.applied` with the settings); the tenant's `saveWorkflowProfileSettingsCore` refuses the key, so an organisation cannot widen its own access.
+- When on, the boundary is server-side: desk conversation start/send refuse, the copilot's `start_agent` refuses, and the orchestrator starts no event or sweep runs for the organisation (follow-up excepted). Hiding the desk chat in the UI is presentation only.
+- Rejection batches can be approved in part (`keep`); only listed applications from the gate's own subject are skipped, and the step-up check on rejecting candidates is unchanged.
+- `deleteWorkflowRun` is org-scoped, needs the HR head or CBO, cancels the live agent run through `cancelRun` (audited) and records `workflow.run.deleted`; the row is kept (`deleted_at`). Platform `deleteWorkflow` hard-deletes only a never-published, never-run workflow and is refused while any organisation's profile references it.
+
+## Workflow run threads (migration 0108)
+
+- A workflow run's thread (`hiring_conversations.kind = 'workflow'`) is readable by its starter, the organisation owner, and holders of the roles that see the workflow's runs (HR head, CBO, department head, hiring manager, recruiter); every read stays org-scoped through `loadConversation`.
+- The thread is read-only: `accessible()` refuses `kind = 'workflow'` for every desk action (message, JD attach, role choice, screening, pool, close, delete, retry, research and the rest) and only the conversation view reads it; `startForThread` also returns without starting. Decisions on the run's request cards go through `decideAgentTask` as everywhere. The workflow engine alone starts its agents, as the run's human principal.
+- One thread per run: a partial unique index on `workflow_run_id`; concurrent advances reuse it.

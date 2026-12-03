@@ -1019,7 +1019,9 @@ async function performGate(
   if (subject.type === "rejection") {
     if (decision.status !== "approved") return; // declining rejects nobody
     const { moveStageCore } = await import("@/lib/pipeline.server");
+    const keep = new Set(decision.keep ?? []);
     for (const item of subject.items) {
+      if (keep.has(item.applicationId)) continue; // the reviewer kept them
       const [app] = await db
         .select({ stage: applications.stage })
         .from(applications)
@@ -1408,6 +1410,8 @@ export type TaskDecision =
       comment?: string | undefined;
       /** A screening decision decided the other way (proceed instead of hold, or the reverse). */
       outcome?: "proceed" | "hold" | undefined;
+      /** A rejection batch approved in part: these applications are kept. */
+      keep?: string[] | undefined;
     }
   | {
       status: "rejected";

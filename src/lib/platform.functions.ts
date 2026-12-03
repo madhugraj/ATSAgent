@@ -8,6 +8,7 @@ import { deletePrefix } from "../server/storage";
 import {
   agentWorkflowGrants,
   agentWorkflows,
+  agentWorkflowVersions,
   aiProviderCredentials,
   aiSettings,
   applications,
@@ -662,13 +663,25 @@ export const readWorkflowProfile = createServerFn({ method: "POST" })
           id: agentWorkflows.id,
           name: agentWorkflows.name,
           publishedVersion: agentWorkflows.publishedVersion,
+          graph: agentWorkflowVersions.graph,
         })
         .from(agentWorkflows)
+        // Only a workflow with a saved published version can be applied.
+        .innerJoin(
+          agentWorkflowVersions,
+          and(
+            eq(agentWorkflowVersions.workflowId, agentWorkflows.id),
+            eq(agentWorkflowVersions.version, agentWorkflows.publishedVersion),
+          ),
+        )
         .where(eq(agentWorkflows.status, "published"))
         .orderBy(agentWorkflows.name),
     ]);
     const publishedWorkflows = published
-      .filter((w): w is typeof w & { publishedVersion: number } => w.publishedVersion != null)
+      .filter(
+        (w): w is typeof w & { publishedVersion: number } =>
+          w.publishedVersion != null && w.graph.nodes.some((n) => n.kind === "agent"),
+      )
       .map(({ id, name, publishedVersion }) => ({ id, name, publishedVersion }));
     return {
       orgId: data.orgId,

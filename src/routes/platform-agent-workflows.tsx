@@ -67,7 +67,7 @@ import { AGENT_LABEL } from "@/lib/agents.catalog";
 import {
   approveWorkflow,
   assistWorkflow,
-  archiveWorkflow,
+  deleteWorkflow,
   createWorkflowFromTemplate,
   grantWorkflow,
   publishWorkflow,
@@ -711,12 +711,15 @@ function Editor({
               variant="ghost"
               className="text-destructive"
               disabled={busy}
+              aria-label="Delete workflow"
+              title="Delete workflow"
               onClick={() =>
                 run(async () => {
-                  await archiveWorkflow({ data: { id: existing.id } });
-                  toast.success("Archived");
+                  if (!window.confirm(`Delete "${existing.name}"?`)) return;
+                  const r = await deleteWorkflow({ data: { id: existing.id } });
+                  toast.success(r.deleted ? "Deleted" : "Archived — its past runs are kept");
                   onBack();
-                }, "Could not archive")
+                }, "Could not delete")
               }
             >
               <Trash2 className="size-4" />

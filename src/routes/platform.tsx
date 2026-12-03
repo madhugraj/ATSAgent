@@ -98,6 +98,7 @@ function Platform() {
   );
   const [wfWorkflowId, setWfWorkflowId] = useState("");
   const [wfMode, setWfMode] = useState<"approval_gate" | "auto_approved">("approval_gate");
+  const [wfOnly, setWfOnly] = useState(false);
   const [wfLookback, setWfLookback] = useState(90);
   const [wfTolerance, setWfTolerance] = useState(0.2);
   const [wfSeededFor, setWfSeededFor] = useState<string | null>(null);
@@ -136,6 +137,7 @@ function Platform() {
     setWfProfile(d.profile);
     setWfWorkflowId(d.workflowId ?? "");
     setWfMode(d.settings.jdRequisitionMode ?? "approval_gate");
+    setWfOnly(d.settings.workflowsOnly === true);
     setWfLookback(d.settings.jdDuplicateLookbackDays ?? 90);
     setWfTolerance(d.settings.payVarianceTolerance ?? 0.2);
   }, [workflowProfile.data, workflowOf, wfSeededFor]);
@@ -632,38 +634,57 @@ function Platform() {
                 ))}
               </select>
             ) : null}
+            {wfProfile !== "full_pipeline" ? (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={wfOnly}
+                  onChange={(e) => setWfOnly(e.target.checked)}
+                />
+                Workflows only — no hiring-desk chat
+              </label>
+            ) : null}
             <div className="grid gap-2 sm:grid-cols-3">
-              <select
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-                value={wfMode}
-                onChange={(e) => setWfMode(e.target.value as "approval_gate" | "auto_approved")}
-              >
-                <option value="approval_gate">Approval gate</option>
-                <option value="auto_approved">Auto-approved</option>
-              </select>
-              <Input
-                type="number"
-                min={1}
-                max={365}
-                value={wfLookback}
-                onChange={(e) => {
-                  const n = e.target.valueAsNumber;
-                  if (Number.isFinite(n)) setWfLookback(n);
-                }}
-                placeholder="Duplicate lookback (days)"
-              />
-              <Input
-                type="number"
-                min={0}
-                max={1}
-                step={0.05}
-                value={wfTolerance}
-                onChange={(e) => {
-                  const n = e.target.valueAsNumber;
-                  if (Number.isFinite(n)) setWfTolerance(n);
-                }}
-                placeholder="Pay variance tolerance"
-              />
+              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                <span>Roles from uploaded JDs</span>
+                <select
+                  className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                  value={wfMode}
+                  onChange={(e) => setWfMode(e.target.value as "approval_gate" | "auto_approved")}
+                >
+                  <option value="approval_gate">Approval gate</option>
+                  <option value="auto_approved">Auto-approved</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                <span>Duplicate look-back (days)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={wfLookback}
+                  onChange={(e) => {
+                    const n = e.target.valueAsNumber;
+                    if (Number.isFinite(n)) setWfLookback(n);
+                  }}
+                  placeholder="Duplicate lookback (days)"
+                />
+              </label>
+              <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                <span>Pay difference allowed (0.2 = 20%)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={wfTolerance}
+                  onChange={(e) => {
+                    const n = e.target.valueAsNumber;
+                    if (Number.isFinite(n)) setWfTolerance(n);
+                  }}
+                  placeholder="Pay variance tolerance"
+                />
+              </label>
             </div>
           </div>
           <DialogFooter>
@@ -694,6 +715,7 @@ function Platform() {
                         profile: wfProfile,
                         workflowId: wfProfile === "full_pipeline" ? undefined : wfWorkflowId,
                         settings: {
+                          workflowsOnly: wfProfile !== "full_pipeline" && wfOnly,
                           jdRequisitionMode: wfMode,
                           jdDuplicateLookbackDays: wfLookback,
                           payVarianceTolerance: wfTolerance,

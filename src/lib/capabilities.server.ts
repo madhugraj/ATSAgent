@@ -130,6 +130,18 @@ export async function profileOf(orgId: string): Promise<ResolvedProfile> {
   return value;
 }
 
+/**
+ * Whether the organisation works through its granted workflows only: no free
+ * hiring-desk conversation, and agents run only as workflow steps.
+ */
+export async function isWorkflowsOnly(orgId: string): Promise<boolean> {
+  const p = await profileOf(orgId);
+  return p.profile !== "full_pipeline" && p.settings.workflowsOnly === true;
+}
+
+export const WORKFLOWS_ONLY_MESSAGE =
+  "Your organisation hires through its workflows. Start one from the hiring desk.";
+
 /** The tenant's capability set. */
 export async function capabilitiesOf(orgId: string): Promise<Capability[]> {
   return (await profileOf(orgId)).capabilities;

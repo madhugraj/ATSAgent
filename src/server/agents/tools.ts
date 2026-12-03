@@ -725,6 +725,8 @@ export function registerPhase1Tools(): void {
     risk: "write",
     describe: (i) => `Start the ${i.agent} agent: ${i.goal.slice(0, 120)}`,
     run: async (ctx, i) => {
+      const { isWorkflowsOnly, WORKFLOWS_ONLY_MESSAGE } = await import("@/lib/capabilities.server");
+      if (await isWorkflowsOnly(ctx.orgId)) throw new Error(WORKFLOWS_ONLY_MESSAGE);
       if (i.agent !== "requisition" && !i.requisitionId) {
         throw new Error("Only the requisition agent can start without a requisitionId.");
       }
