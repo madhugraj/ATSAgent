@@ -35,7 +35,8 @@ export function registerPhase1Agents(): void {
     // stays "copilot" so runs, settings and the audit trail keep their links. No behaviour change.
     // 1.3.2: shown to people as "Aditi", one name with the HR copilot that hands it work. No
     // behaviour change.
-    version: "1.3.2",
+    // 1.3.3: start_agent refuses in a workflows-only organisation (platform setting); no instruction change.
+    version: "1.3.3",
     owner: "hr_head",
     responsibility:
       "Turns a person's request into work for the specialist agents and starts them only after the person confirms.",

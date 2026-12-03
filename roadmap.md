@@ -1,5 +1,8 @@
-# Agent decision cards in workflows (2026-12-03)
+# Workflow-only organisations and agent decision cards (2026-12-03)
 
+- **Workflows only** (platform setting on a template/custom workflow profile, `settings.workflowsOnly`): the organisation hires through its granted workflow alone — the hiring desk opens on the workflow, free conversations are refused server-side (`startDeskConversation`, `sendDeskMessage`), the copilot's `start_agent` refuses (copilot 1.3.3), and event- and sweep-started agent runs are skipped (`orchestrator.server.ts`; the follow-up agent still chases open requests). Set only by a platform super user in the apply step (audited); the organisation's own settings save refuses it.
+- **Workflow results**: the workflow window lists the role's candidates best match first (score, matched and missing skills, stage, link to the CV), rejected ones folded away.
+- **Delete**: a workflow run can be deleted from the hiring desk by the HR head or CBO (live run stopped first; `workflow_runs.deleted_at`, migration 0107; audited `workflow.run.deleted`). In the platform console, Delete removes a workflow that never ran or published and archives one with history; refused while an organisation's profile runs it.
 - **Rejection batches as rows**: the Intake & matching agent's rejection request shows one row per candidate (name, score, stage in words, reason) in the workflow window, Waiting for you and the hiring desk, instead of a text list with internal stage names. Unticking a candidate keeps them (`keep` on the approval; the rest are rejected as before, step-up unchanged).
 - **Intake & matching agent 1.8.0**: extra experience is never a rejection reason alone, listed alternatives count as either one, and a pipeline almost nobody meets is flagged as a too-narrow requisition instead of rejected in bulk. New eval scenario.
 

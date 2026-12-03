@@ -26,7 +26,7 @@ import {
   requisitions,
 } from "@db/schema";
 import { log } from "../log";
-import { capabilitiesOf } from "@/lib/capabilities.server";
+import { capabilitiesOf, isWorkflowsOnly } from "@/lib/capabilities.server";
 import { agentRunScope } from "./context";
 import { loadPolicy } from "./policy";
 import { agentGatedOff, getAgent } from "./registry";
@@ -258,6 +258,12 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
     }
     // The tenant's workflow profile gates the agent off entirely (§1.2) — the
     // same rule startRun enforces; the scheduler must not even try.
+    // Workflows only (platform setting): agents run as workflow steps, never
+    // on their own from an event — the workflow starts its own step run.
+    if (await isWorkflowsOnly(e.orgId)) {
+      log.info("agent.orchestrator.workflows_only", { org_id: e.orgId, agent, type: e.type });
+      return;
+    }
     if (agentGatedOff(await capabilitiesOf(e.orgId), agent)) {
       log.info("agent.orchestrator.gated", { org_id: e.orgId, agent, type: e.type });
       return;
@@ -859,7 +865,12 @@ async function enabledOrgs(agentType: string, orgId?: string): Promise<string[]>
         sql`not exists (select 1 from agent_policies p where p.org_id = ${agentPolicies.orgId} and p.agent_type = '*' and p.enabled = false)`,
       ),
     );
-  return rows.map((r) => r.orgId);
+  // Workflows-only organisations get no standing agent work (platform setting);
+  // the follow-up agent still chases their open requests, workflow ones included.
+  if (agentType === "followup") return rows.map((r) => r.orgId);
+  const out: string[] = [];
+  for (const r of rows) if (!(await isWorkflowsOnly(r.orgId))) out.push(r.orgId);
+  return out;
 }
 
 async function ownerOf(orgId: string): Promise<string | null> {

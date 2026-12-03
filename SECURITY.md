@@ -510,3 +510,10 @@ mandatory document type has been validated.
   `ai_field_issues` with its name and value shape only — never the content.
 - A CV parse that leaves education empty while the CV names a degree is recorded as
   `missing`. Agent health `skills.ai_fields_lost` turns repeated losses into a serious issue.
+
+## Workflows-only organisations and run deletion (migration 0107)
+
+- `workflowsOnly` on a workflow profile is set only through the platform super user's apply step (`applyWorkflowProfileCore`, audited `platform.workflow_profile.applied` with the settings); the tenant's `saveWorkflowProfileSettingsCore` refuses the key, so an organisation cannot widen its own access.
+- When on, the boundary is server-side: desk conversation start/send refuse, the copilot's `start_agent` refuses, and the orchestrator starts no event or sweep runs for the organisation (follow-up excepted). Hiding the desk chat in the UI is presentation only.
+- Rejection batches can be approved in part (`keep`); only listed applications from the gate's own subject are skipped, and the step-up check on rejecting candidates is unchanged.
+- `deleteWorkflowRun` is org-scoped, needs the HR head or CBO, cancels the live agent run through `cancelRun` (audited) and records `workflow.run.deleted`; the row is kept (`deleted_at`). Platform `deleteWorkflow` hard-deletes only a never-published, never-run workflow and is refused while any organisation's profile references it.

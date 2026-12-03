@@ -381,10 +381,17 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
 
 const Text = z.string().trim().min(1).max(2000);
 
+/** A workflows-only organisation has no free hiring-desk conversation (platform setting). */
+async function refuseWhenWorkflowsOnly(orgId: string) {
+  const { isWorkflowsOnly, WORKFLOWS_ONLY_MESSAGE } = await import("./capabilities.server");
+  if (await isWorkflowsOnly(orgId)) throw new Error(WORKFLOWS_ONLY_MESSAGE);
+}
+
 export const startDeskConversation = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((d: unknown) => z.object({ message: Text }).parse(d))
   .handler(async ({ data, context }) => {
+    await refuseWhenWorkflowsOnly(context.orgId);
     await needsAiKey(context.orgId);
     await registered();
     const [conv] = await db
@@ -400,6 +407,7 @@ export const sendDeskMessage = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((d: unknown) => z.object({ id: z.string().uuid(), message: Text }).parse(d))
   .handler(async ({ data, context }) => {
+    await refuseWhenWorkflowsOnly(context.orgId);
     const conv = await accessible(context, data.id);
     await needsAiKey(context.orgId);
     await registered();

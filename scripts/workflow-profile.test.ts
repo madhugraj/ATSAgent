@@ -435,3 +435,64 @@ describe("stale workflow resolution", () => {
     await applyWorkflowProfileCore({ orgId, profile: "full_pipeline", actor });
   });
 });
+
+describe("workflows only", () => {
+  test("is off by default and on only with a workflow profile; audited with the apply", async () => {
+    caps.resetCapabilitiesCache();
+    const wf = await publishedWorkflow(["requisition", "jd", "intake"]);
+    await applyWorkflowProfileCore({
+      orgId,
+      profile: "full_pipeline",
+      settings: { workflowsOnly: true },
+      actor,
+    });
+    caps.resetCapabilitiesCache();
+    expect(await caps.isWorkflowsOnly(orgId)).toBe(false);
+    await applyWorkflowProfileCore({
+      orgId,
+      profile: "template",
+      workflowId: wf,
+      settings: { workflowsOnly: true },
+      actor,
+    });
+    caps.resetCapabilitiesCache();
+    expect(await caps.isWorkflowsOnly(orgId)).toBe(true);
+    const applied = await auditRows("platform.workflow_profile.applied");
+    expect(
+      applied.some(
+        (a) => (a.detail as { settings?: { workflowsOnly?: boolean } }).settings?.workflowsOnly,
+      ),
+    ).toBe(true);
+  });
+
+  test("the organisation cannot switch it off through its own settings", async () => {
+    await expect(
+      saveWorkflowProfileSettingsCore({
+        orgId,
+        settings: { workflowsOnly: false },
+        actor,
+        request: null,
+      }),
+    ).rejects.toThrow("Only a platform super user");
+    caps.resetCapabilitiesCache();
+    expect(await caps.isWorkflowsOnly(orgId)).toBe(true);
+  });
+
+  test("the copilot cannot start an agent in a workflows-only organisation", async () => {
+    const { ensureAgentsRegistered } = await import("../src/server/agents");
+    ensureAgentsRegistered();
+    const { getTool } = await import("../src/server/agents/registry");
+    await expect(
+      getTool("start_agent")!.run(
+        {
+          orgId,
+          principalUserId: userId,
+          runId: crypto.randomUUID(),
+          agentType: "copilot",
+          actor: "agent:copilot:test",
+        } as never,
+        { agent: "requisition", goal: "Open a role" } as never,
+      ),
+    ).rejects.toThrow(caps.WORKFLOWS_ONLY_MESSAGE);
+  });
+});
