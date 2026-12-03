@@ -133,6 +133,11 @@ export type AgentDefinition = {
   /** Default token budget per leg when the organisation has not set one (document-heavy agents). */
   maxTokens?: number;
   /**
+   * "low": keep a thinking model's reasoning short on every turn — for agents a
+   * person waits on (a workflow step, the hiring desk). Default: the model decides.
+   */
+  thinking?: "low";
+  /**
    * Agent studio blueprints only (never stock agents): the name and description
    * the model sees for a real tool. Calls are mapped back to the real tool.
    */
