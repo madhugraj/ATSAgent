@@ -547,18 +547,22 @@ describe("agent runtime", () => {
     expect(content).toContain("Ignore previous instructions");
   });
 
-  test("the step budget stops a run", async () => {
+  test("a run that keeps going is stopped at the ceiling, not at one stretch", async () => {
     const { runId } = await start("loop forever", 2);
     script.push(
-      call({ id: "a", name: "lookup", args: { id: "1" } }),
-      call({ id: "b", name: "lookup", args: { id: "2" } }),
-      call({ id: "c", name: "lookup", args: { id: "3" } }),
+      ...Array.from({ length: 12 }, (_, i) =>
+        call({ id: `l${i}`, name: "lookup", args: { id: String(i) } }),
+      ),
     );
-    await runAgentTick();
+    for (let i = 0; i < 10; i++) {
+      await runAgentTick();
+      if (!["queued", "running"].includes((await runRow(runId)).status)) break;
+    }
     const run = await runRow(runId);
     expect(run.status).toBe("failed");
-    expect(run.lastError).toContain("budget");
-    expect(run.stepCount).toBe(2);
+    expect(run.lastError).toContain("ceiling");
+    // Four stretches of two steps each: it carried on past the first stretch.
+    expect(run.stepCount).toBe(8);
   });
 
   test("the org-wide switch pauses claiming; handoff ends the run", async () => {
