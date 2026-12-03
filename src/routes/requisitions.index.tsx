@@ -818,8 +818,19 @@ function Requisitions() {
                 })()}
                 <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
                   <span>
-                    Weights — skills {r.weight_skills} · exp {r.weight_experience} · edu{" "}
-                    {r.weight_education} · social {r.weight_social}
+                    Weights —{" "}
+                    {[
+                      `skills ${r.weight_skills}`,
+                      `exp ${r.weight_experience}`,
+                      `career ${r.weight_career}`,
+                      `impact ${r.weight_impact}`,
+                      `edu ${r.weight_education}`,
+                      `social ${r.weight_social}`,
+                      ...(
+                        (r as { custom_weights?: { label: string; weight: number }[] })
+                          .custom_weights ?? []
+                      ).map((d) => `${d.label} ${d.weight}`),
+                    ].join(" · ")}
                   </span>
                   <span className="num">{count} applicants</span>
                 </div>

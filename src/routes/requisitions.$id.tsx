@@ -1797,6 +1797,23 @@ type Weights = {
   social: number;
 };
 
+/** Scale the built-in weights proportionally so they sum to `budget` (largest-remainder). */
+function scaleWeightsTo(w: Weights, budget: number): Weights {
+  const keys = Object.keys(w) as (keyof Weights)[];
+  const target = Math.max(0, budget);
+  const sum = keys.reduce((t, k) => t + w[k], 0);
+  if (sum === 0) return w;
+  const raw = keys.map((k) => ({ k, v: (w[k] / sum) * target }));
+  const out = Object.fromEntries(raw.map(({ k, v }) => [k, Math.floor(v)])) as Weights;
+  let left = target - keys.reduce((t, k) => t + out[k], 0);
+  for (const { k } of [...raw].sort((a, b) => (b.v % 1) - (a.v % 1))) {
+    if (left <= 0) break;
+    out[k] += 1;
+    left -= 1;
+  }
+  return out;
+}
+
 /** An organisation-specific scoring dimension (drizzle: requisitions.custom_weights). */
 type CustomWeight = { key: string; label: string; hint: string; weight: number };
 
@@ -1971,6 +1988,19 @@ function WeightsPanel({
               </div>
             ))}
           </div>
+        ) : draftCustom.length ? (
+          // Closed or in approval: the organisation's own dimensions still count, so show them.
+          <div className="space-y-4 border-t border-border pt-3">
+            {draftCustom.map((d) => (
+              <div key={d.key}>
+                <div className="mb-1.5 flex items-center justify-between text-sm">
+                  <span>{d.label}</span>
+                  <span className="num font-semibold">{d.weight}</span>
+                </div>
+                <Slider value={[d.weight]} min={0} max={70} step={5} disabled />
+              </div>
+            ))}
+          </div>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
           <p
@@ -2050,16 +2080,26 @@ function WeightsPanel({
                   <Button
                     size="sm"
                     onClick={() => {
-                      setDraft({
+                      const built: Weights = {
                         skills: advice.skills,
                         experience: advice.experience,
                         career: advice.career,
                         impact: advice.impact,
                         education: advice.education,
                         social: advice.social,
-                      });
-                      // The advice's split is complete: its custom dimensions replace the draft's.
-                      setDraftCustom(advice.customDimensions);
+                      };
+                      if (!savedCustom.length) {
+                        // No organisation dimensions: the advice's split is complete as it is.
+                        setDraft(built);
+                        setDraftCustom(advice.customDimensions);
+                        return;
+                      }
+                      // The organisation's own dimensions stay as set; the advice's built-in
+                      // split is scaled into the points they leave.
+                      setDraft(
+                        scaleWeightsTo(built, 100 - savedCustom.reduce((t, d) => t + d.weight, 0)),
+                      );
+                      setDraftCustom(savedCustom);
                     }}
                   >
                     Use these weights
