@@ -8,7 +8,7 @@
  * Run: bun test scripts/workflow-profile.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, like } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const {
@@ -62,6 +62,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Leave no test workflows behind: a copied database would list them.
+  await db.delete(agentWorkflows).where(like(agentWorkflows.name, `%WF ${stamp}%`));
   await db.delete(organizations).where(eq(organizations.id, orgId));
   await db.delete(users).where(eq(users.id, userId));
 });
@@ -200,6 +202,22 @@ describe("apply core", () => {
     const applied = await auditRows("platform.workflow_profile.applied");
     expect(applied.length).toBeGreaterThanOrEqual(1);
     expect((applied[0]!.detail as { to?: string }).to).toBe("full_pipeline");
+  });
+
+  test("refuses a workflow marked published with no saved published version", async () => {
+    const [w] = await db
+      .insert(agentWorkflows)
+      .values({
+        name: `Versionless WF ${stamp}`,
+        graph: graphWith(["intake"]),
+        status: "published",
+        publishedVersion: 1,
+        createdBy: userId,
+      })
+      .returning({ id: agentWorkflows.id });
+    await expect(
+      applyWorkflowProfileCore({ orgId, profile: "template", workflowId: w!.id, actor }),
+    ).rejects.toThrow("no published agent steps");
   });
 
   test("refuses an unpublished workflow and writes nothing", async () => {
