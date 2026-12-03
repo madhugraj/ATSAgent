@@ -7,11 +7,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 
+import { readFileSync } from "node:fs";
 import type { AgentMessage, AgentStepResult, AgentToolCall } from "../src/lib/ai-gateway.server";
 
 /* ------------------------------------------------------------ fake model */
 
-type Seen = { messages: AgentMessage[]; toolNames: string[] };
+type Seen = { messages: AgentMessage[]; toolNames: string[]; thinking?: "low" | undefined };
 const script: AgentStepResult[] = [];
 const seen: Seen[] = [];
 const say = (text: string): AgentStepResult => ({
@@ -32,10 +33,15 @@ const call = (...calls: AgentToolCall[]): AgentStepResult => ({
 const realGateway = await import("../src/lib/ai-gateway.server");
 mock.module("../src/lib/ai-gateway.server", () => ({
   ...realGateway,
-  aiAgentStep: async (opts: { messages: AgentMessage[]; tools?: { name: string }[] }) => {
+  aiAgentStep: async (opts: {
+    messages: AgentMessage[];
+    tools?: { name: string }[];
+    thinking?: "low";
+  }) => {
     seen.push({
       messages: structuredClone(opts.messages),
       toolNames: (opts.tools ?? []).map((t) => t.name),
+      thinking: opts.thinking,
     });
     return script.shift() ?? say("(script exhausted)");
   },
@@ -218,6 +224,8 @@ describe("agent runtime", () => {
     const run = await runRow(runId);
     expect(run.status).toBe("done");
     expect(run.result).toBe("All done.");
+    // No reasoning setting on this agent: the model decides.
+    expect(seen[0]!.thinking).toBeUndefined();
     expect(run.stepCount).toBe(2);
     expect(run.tokensUsed).toBe(30);
     expect(executed).toEqual([{ tool: "lookup", args: { id: "R1" }, principal: recruiterId }]);
@@ -232,6 +240,27 @@ describe("agent runtime", () => {
       [2, "tool", "ok"],
       [3, "model", "ok"],
     ]);
+  });
+
+  test("an agent marked thinking low asks for short reasoning on every turn", async () => {
+    const { getAgent } = await import("../src/server/agents/registry");
+    const def = getAgent("requisition")!;
+    (def as { thinking?: "low" }).thinking = "low";
+    try {
+      await start();
+      script.push(call({ id: "t1", name: "lookup", args: { id: "R1" } }), say("Done."));
+      await runAgentTick();
+      expect(seen.map((x) => x.thinking)).toEqual(["low", "low"]);
+    } finally {
+      delete (def as { thinking?: "low" }).thinking;
+    }
+    // The stock agents a person waits on in a workflow reason briefly.
+    const src = readFileSync("src/server/agents/definitions.ts", "utf8");
+    for (const t of ["requisition", "jd"]) {
+      const at = src.indexOf(`type: "${t}",`);
+      const block = src.slice(at, src.indexOf("system:", at));
+      expect(block).toContain('thinking: "low"');
+    }
   });
 
   test("a reply cut off at the length limit is not an answer: one nudge, then a clear failure", async () => {

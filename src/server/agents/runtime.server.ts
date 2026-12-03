@@ -2039,6 +2039,7 @@ async function driveRun(run: AgentRun): Promise<"done" | "awaiting" | "yielded" 
       tools: specs,
       orgId: run.orgId,
       feature: def.feature,
+      ...(def.thinking ? { thinking: def.thinking } : {}),
       ...(modelOverride ? { config: modelOverride } : {}),
     });
     stepCount++;

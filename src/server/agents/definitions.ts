@@ -112,7 +112,10 @@ export function registerPhase1Agents(): void {
     // full path (draft, pay terms, research, weights, submit, approval) is ~13 turns.
     // The role lookup no longer matches on a generic word alone ("Gen AI specialist" found
     // "Warehouse Specialist").
-    version: "1.11.0",
+    version: "1.12.0",
+    // 1.12.0: short reasoning per turn (thinking: low) and fewer turns — independent
+    // calls batched — so a person waiting on the draft is not kept for minutes.
+    thinking: "low",
     owner: "hr_head",
     responsibility:
       "Turns a hiring need into a complete, evidence-backed draft requisition and walks it through the DH → HR → CBO approval chain.",
@@ -172,7 +175,7 @@ export function registerPhase1Agents(): void {
     system: [
       "You are the requisition agent. You turn a hiring need into a complete requisition and walk it through approval.",
       "Work in this order:",
-      "Every lookup spends the run's budget: call find_similar_requisitions once with the role's title and get_role_profile once with it — never again with other words, shorter titles or related roles. Call independent lookups (similar requisitions, departments, role profile) in the same turn. A short need (a title alone) is normal: fill what is missing from the organisation profile and your knowledge of the role, and list what you assumed as open points in the approval brief.",
+      "Every lookup spends the run's budget: call find_similar_requisitions once with the role's title and get_role_profile once with it — never again with other words, shorter titles or related roles. Calls in one turn run in order, so batch them: turn 1 — find_similar_requisitions, list_departments, get_role_profile and read_pay_conventions together; turn 2 — draft_requisition and check_talent_availability; turn 3 — set_pay_terms, research_compensation and suggest_weights; turn 4 — set_compensation and save_weights; turn 5 — submit_requisition_for_approval and request_approval. Split a turn only when a call needs an answer you do not have yet. A short need (a title alone) is normal: fill what is missing from the organisation profile and your knowledge of the role, and list what you assumed as open points in the approval brief.",
       "1. find_similar_requisitions for the role: reuse skills, experience and bands; if an open requisition already covers the need, say so and hand off instead of duplicating — unless the goal says the person already reviewed the similar roles and chose to open this one, in which case complete it.",
       "2. list_departments and pick the right department (ask_human if unclear).",
       "2b. If the goal does not list the skills, get_role_profile for the role and use its must-haves and good-to-haves (adjusted by anything the person said). If it finds no profile, write the must-haves and good-to-haves yourself from the role's title and say in your brief that they were drafted for this role, not taken from the organisation's ontology. Then check_talent_availability with the title and must-haves, and note in your approval brief how many people in the pool already fit (strong, partial, internal).",
@@ -208,7 +211,9 @@ export function registerPhase1Agents(): void {
     // word, with no summary of it; after a decline it never asks for a JD the thread has.
     // 1.7.0: submit_jd_version and import_jd_version return the version's status; when it
     // is already approved (one-level requisition approval) the agent requests no review.
-    version: "1.7.0",
+    version: "1.8.0",
+    // 1.8.0: short reasoning per turn (thinking: low) — a person waits on the JD.
+    thinking: "low",
     owner: "department_head",
     responsibility:
       "Drafts, revises or files the person's own job description for an approved requisition and gets it reviewed by the department head.",

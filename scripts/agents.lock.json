@@ -32,8 +32,8 @@
     "hash": "e8ad0877233149946c2922df5cf7d35684d999567dbf0b02547c5f5dc718071a"
   },
   "jd": {
-    "version": "1.7.0",
-    "hash": "65215dacfb07ffbdde7d8f64e398b5890a7048b5da77fcd513504a859b0232dc"
+    "version": "1.8.0",
+    "hash": "bd9486a30aaec7461e65bc45d8974efb6ffec2fa1712ae4e74017f13cc48ed13"
   },
   "labour_policy": {
     "version": "1.4.0",
@@ -76,8 +76,8 @@
     "hash": "66cd3c2f368389590d34718198fb72a9e6fdb7f658b7f77cc8f93dd1981047e2"
   },
   "requisition": {
-    "version": "1.11.0",
-    "hash": "dcd5205faa6657dc605e30c972754a6ba238c756b5bb54cb5fbc4ef38fed9ab8"
+    "version": "1.12.0",
+    "hash": "377eca8c925a7b8cdef8aa2643941ca4ecfcb54409109f7aeec6e24440c0ec26"
   },
   "scheduling_call": {
     "version": "1.9.0",
