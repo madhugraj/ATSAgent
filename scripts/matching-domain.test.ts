@@ -906,11 +906,29 @@ describe("autoscore (scoreUnscored)", () => {
 
   test("one run scores org A's pending applications and never touches org B's", async () => {
     restore = stubProvider(STRONG_SCORE);
+    // Scoring runs CVs side by side (at most four at once), not one after another.
+    const stubbed = globalThis.fetch;
+    let live = 0;
+    let peak = 0;
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      if (!String(init?.body ?? "").includes("rigorous technical recruiter"))
+        return stubbed(url, init);
+      live += 1;
+      peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 40));
+      try {
+        return await stubbed(url, init);
+      } finally {
+        live -= 1;
+      }
+    }) as typeof fetch;
     try {
       run = await autoscore.scoreUnscored({ orgId: orgA });
     } finally {
       restore();
     }
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
     // Every unscored org A application gets a score (appClean, appInj, plus
     // the two already past the auto stages — scored, but never stage-moved);
     // org B's application is not attempted at all.
