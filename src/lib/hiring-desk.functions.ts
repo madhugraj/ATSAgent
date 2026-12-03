@@ -51,11 +51,15 @@ const WORKFLOW_VIEW_ROLES = [
 const accessible = createServerOnlyFn(async function accessible(
   ctx: { orgId: string; userId: string; isOwner: boolean },
   id: string,
+  opts: { read?: boolean } = {},
 ) {
-  const { loadConversation } = await import("../server/desk/desk.server");
+  const { loadConversation, WORKFLOW_THREAD_MESSAGE } = await import("../server/desk/desk.server");
   const conv = await loadConversation(ctx.orgId, id);
   if (conv.kind === "workflow") {
-    // A workflow run's thread: whoever may see the workflow's runs may read it.
+    // A workflow run's thread is read-only: the workflow acts, never a desk
+    // action (messages, JDs, roles, screening, closing, deleting).
+    if (!opts.read) throw new Error(WORKFLOW_THREAD_MESSAGE);
+    // Whoever may see the workflow's runs may read it.
     if (conv.createdBy === ctx.userId || ctx.isOwner) return conv;
     const { assertRole } = await import("./auth.middleware");
     await assertRole(ctx.userId, ctx.orgId, [...WORKFLOW_VIEW_ROLES]).catch(() => {
@@ -249,7 +253,7 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
   context: { orgId: string; userId: string; isOwner: boolean },
   id: string,
 ): Promise<DeskConversationView> {
-  let conv = await accessible(context, id);
+  let conv = await accessible(context, id, { read: true });
   // Self-heal: the role ended (closed / rejected elsewhere, perhaps before this
   // thread followed it) but the thread did not — sync it now.
   if (conv.requisitionId && conv.status !== "closed") {
@@ -261,7 +265,7 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
     if (r && (r.status === "closed" || r.status === "rejected")) {
       const { onRequisitionEnded } = await import("../server/desk/desk.server");
       await onRequisitionEnded(context.orgId, conv.requisitionId, r.status, null);
-      conv = await accessible(context, id);
+      conv = await accessible(context, id, { read: true });
     }
   }
   const msgs = await db
@@ -430,10 +434,6 @@ export const sendDeskMessage = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await refuseWhenWorkflowsOnly(context.orgId);
     const conv = await accessible(context, data.id);
-    if (conv.kind === "workflow") {
-      const { WORKFLOW_THREAD_MESSAGE } = await import("../server/desk/desk.server");
-      throw new Error(WORKFLOW_THREAD_MESSAGE);
-    }
     await needsAiKey(context.orgId);
     await registered();
     const { handleUserMessage } = await import("../server/desk/desk.server");

@@ -3742,7 +3742,9 @@ export const hiringConversations = pgTable(
     }),
   },
   (t) => [
-    index("hiring_conversations_workflow_run_idx").on(t.workflowRunId),
+    uniqueIndex("hiring_conversations_workflow_run_idx")
+      .on(t.workflowRunId)
+      .where(sql`${t.workflowRunId} is not null`),
     index("hiring_conversations_org_idx").on(t.orgId, t.updatedAt),
     index("hiring_conversations_org_kind_idx").on(t.orgId, t.kind, t.updatedAt),
     index("hiring_conversations_split_group_idx").on(t.splitGroupId),

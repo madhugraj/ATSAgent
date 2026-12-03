@@ -521,4 +521,5 @@ mandatory document type has been validated.
 ## Workflow run threads (migration 0108)
 
 - A workflow run's thread (`hiring_conversations.kind = 'workflow'`) is readable by its starter, the organisation owner, and holders of the roles that see the workflow's runs (HR head, CBO, department head, hiring manager, recruiter); every read stays org-scoped through `loadConversation`.
-- The thread cannot start work: `startForThread` returns without starting, a thread retry refuses, and `sendDeskMessage` refuses with "This role runs in its workflow". The workflow engine alone starts its agents, as the run's human principal.
+- The thread is read-only: `accessible()` refuses `kind = 'workflow'` for every desk action (message, JD attach, role choice, screening, pool, close, delete, retry, research and the rest) and only the conversation view reads it; `startForThread` also returns without starting. Decisions on the run's request cards go through `decideAgentTask` as everywhere. The workflow engine alone starts its agents, as the run's human principal.
+- One thread per run: a partial unique index on `workflow_run_id`; concurrent advances reuse it.

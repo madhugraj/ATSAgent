@@ -721,12 +721,15 @@ export async function runThread(
         requisitionId,
         workflowRunId: wr.id,
       })
+      .onConflictDoNothing()
       .returning({ id: hiringConversations.id });
+    // Another advance created it a moment ago: use that one.
+    if (!c) return runThread(wr, ctx);
     if (need)
       await db
         .insert(hiringMessages)
-        .values({ conversationId: c!.id, orgId: wr.orgId, role: "user", body: need });
-    return c!.id;
+        .values({ conversationId: c.id, orgId: wr.orgId, role: "user", body: need });
+    return c.id;
   } catch (e) {
     log.warn("workflow.thread_failed", { org_id: wr.orgId, error: e as Error });
     return null;

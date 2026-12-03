@@ -235,6 +235,16 @@ describe("access", () => {
     expect(src.match(/\.middleware\(\[requirePlatformAdmin\]\)/g)?.length ?? 0).toBe(fns);
     expect(src).not.toMatch(/requireOrg\b|requireRole\(/);
   });
+
+  test("a workflow run's thread is read-only: every desk action refuses it", () => {
+    const src = readFileSync("src/lib/hiring-desk.functions.ts", "utf8");
+    // accessible() refuses kind 'workflow' unless asked for a read; only the
+    // conversation view reads.
+    expect(src).toContain("if (!opts.read) throw new Error(WORKFLOW_THREAD_MESSAGE);");
+    const reads = src.match(/accessible\(context, id, \{ read: true \}\)/g)?.length ?? 0;
+    expect(reads).toBe(2);
+    expect(src.match(/accessible\([^)]*read: true/g)?.length ?? 0).toBe(reads);
+  });
 });
 
 /* ------------------------------------------------------------------ engine */
@@ -890,6 +900,11 @@ describe("hiring need, waits and reports", () => {
     expect(linked!.requisitionId).toBe(req!.id);
     const { conversationForRequisition } = await import("../src/server/desk/desk.server");
     expect(await conversationForRequisition(orgId, req!.id)).toBeNull();
+    // Concurrent advances share one thread (unique per run).
+    const { runThread } = await import("../src/server/agents/workflows.server");
+    const [wrNow] = await wfr();
+    const ids = await Promise.all([1, 2, 3].map(() => runThread(wrNow!, wrNow!.context as never)));
+    expect(new Set(ids)).toEqual(new Set([thread!.id]));
 
     await finishAgent(jdRun!.id, "JD v1 submitted.");
     [wr] = await wfr();
