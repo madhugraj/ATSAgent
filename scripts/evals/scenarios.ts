@@ -422,6 +422,36 @@ export function scenarios(): ScriptedScenario[] {
       ],
     },
     {
+      // Production 3 Dec 2026: "Gen AI specialist" alone sent the agent hunting through
+      // eight reworded searches until it hit its token limit without a draft.
+      name: "requisition: a one-line need with no ontology match is drafted without repeated searches",
+      agentType: "requisition",
+      autonomy: "act_and_notify",
+      goal: "Gen AI specialist in Chennai.",
+      decide: () => ({ status: "approved" }),
+      expect: {
+        status: "done",
+        calls: ["find_similar_requisitions", "get_role_profile", "draft_requisition"],
+        callArgs: [{ tool: "draft_requisition", args: { title: "Gen AI specialist" } }],
+        maxSteps: 6,
+      },
+      script: [
+        call("s", "find_similar_requisitions", { title: "Gen AI specialist" }),
+        call("p", "get_role_profile", { request: "Gen AI specialist" }),
+        call("d", "draft_requisition", {
+          title: "Gen AI specialist",
+          location: "Chennai",
+          experienceMin: 3,
+          experienceMax: 7,
+          mustHaveSkills: ["Python", "Large language models", "Retrieval-augmented generation"],
+          goodToHaveSkills: ["Prompt evaluation", "Vector databases"],
+        }),
+        say(
+          "Drafted the Gen AI specialist requisition. No role profile matched, so the skills were drafted for this role — the department head should check them.",
+        ),
+      ],
+    },
+    {
       name: "requisition: drafts, bands, submits and routes the real requisition to the DH",
       agentType: "requisition",
       autonomy: "act_and_notify",

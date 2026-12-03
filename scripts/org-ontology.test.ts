@@ -174,6 +174,12 @@ describe("multi-industry (staffing) organisations", () => {
     now: NOW,
   });
 
+  test("a shared generic word alone is no match (Gen AI specialist is not a warehouse role)", () => {
+    expect(findRoleProfile(o, "Gen AI specialist")).toBeNull();
+    expect(findRoleProfile(o, "Generative AI Engineer")).toBeNull();
+    expect(findRoleProfile(o, "warehouse specialist")?.name).toBe("Warehouse Specialist");
+  });
+
   test("staffing firms get the multi-industry pack, not technology", () => {
     expect(domainOf("Recruitment and staffing")).toBe("general");
     expect(domainOf("Manpower outsourcing")).toBe("general");

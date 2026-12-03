@@ -812,6 +812,33 @@ export type RoleProfile = {
  * and starter roles, matched on title words and known titles. Null when
  * nothing in the ontology resembles it.
  */
+/** Title words that say a level or kind of job, not which job. */
+const GENERIC_TITLE_WORDS = new Set([
+  "specialist",
+  "engineer",
+  "manager",
+  "lead",
+  "senior",
+  "sr",
+  "junior",
+  "jr",
+  "head",
+  "executive",
+  "consultant",
+  "analyst",
+  "associate",
+  "officer",
+  "director",
+  "principal",
+  "staff",
+  "expert",
+  "developer",
+  "assistant",
+  "coordinator",
+  "intern",
+  "trainee",
+]);
+
 export function findRoleProfile(ont: OrgOntology, query: string): RoleProfile | null {
   const pack = PACKS[ont.domain.key];
   const words = new Set(
@@ -831,8 +858,11 @@ export function findRoleProfile(ont: OrgOntology, query: string): RoleProfile | 
           .split(" ")
           .filter((w) => w.length >= 2);
         if (!ws.length) return 0;
-        const hits = ws.filter((w) => stems.has(stem(w))).length;
-        return hits / ws.length;
+        // A shared generic word ("specialist", "engineer") alone is no match:
+        // "Gen AI specialist" must not find "Warehouse Specialist".
+        const hit = ws.filter((w) => stems.has(stem(w)));
+        if (!hit.some((w) => !GENERIC_TITLE_WORDS.has(w))) return 0;
+        return hit.length / ws.length;
       }),
     );
   const famsOf = (skills: string[]) => [
