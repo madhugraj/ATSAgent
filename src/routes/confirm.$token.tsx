@@ -51,6 +51,7 @@ function ConfirmPage() {
   /** Offer times NOT ticked (all are ticked to start). */
   const [unticked, setUnticked] = useState<string[]>([]);
   const [suggest, setSuggest] = useState("");
+  const [length, setLength] = useState<number | null>(null);
   const q = useQuery({
     queryKey: ["confirmation", token],
     queryFn: () => load({ data: { token } }),
@@ -129,6 +130,7 @@ function ConfirmPage() {
           accept,
           note: note.trim(),
           ...(offer ? { okSlots: accept ? ticked : [] } : {}),
+          ...(offer && length && length !== c.durationMins ? { durationMins: length } : {}),
           suggestedAt,
         },
       });
@@ -203,6 +205,28 @@ function ConfirmPage() {
               </label>
             ))}
           </div>
+          {c.durations.length ? (
+            <div className="mt-4" role="radiogroup" aria-label="Length">
+              <p className="text-xs text-muted-foreground">Length</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {c.durations.map((m) => {
+                  const on = (length ?? c.durationMins) === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setLength(m)}
+                      className={`rounded-full border px-3 py-1 text-xs tabular-nums ${on ? "border-primary bg-primary font-semibold text-primary-foreground" : "border-border"}`}
+                    >
+                      {m} min
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
           <div className="mt-4">{suggestBox}</div>
           <Button
             className="mt-4 w-full"

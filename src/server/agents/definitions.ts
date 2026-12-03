@@ -804,7 +804,10 @@ export function registerPhase3Agents(): void {
     // 2.7.0: a panel no-show (a panellist did not join a booked round and gave no
     // notice) — a stand-in for each who missed is proposed before new times, and
     // nobody who missed is offered to the candidate again for that round.
-    version: "2.7.0",
+    // 2.8.0 (a panellist was asked three times about the time they had suggested):
+    // offer_interview_slots treats a panellist's own suggested time as their yes,
+    // and a suggestion the whole panel agrees goes to the candidate directly.
+    version: "2.8.0",
     owner: "hr_head",
     responsibility:
       "Books the next interview round for candidates who advanced: proposes each round's panel from the panel directory for a person to approve (asking HR to add someone when nobody fits), then free times for that panel, the candidate's choice of time, a meeting link, and invites to both the candidate and the interviewers.",

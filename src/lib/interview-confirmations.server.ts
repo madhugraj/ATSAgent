@@ -273,11 +273,16 @@ export async function askPanelAboutOffer(
     .where(and(eq(applications.id, offer.applicationId), eq(applications.orgId, orgId)))
     .limit(1);
   const seen = new Set<string>();
+  let preAgreed = false;
   for (const p of offer.people) {
     const email = p.email.toLowerCase();
     if (seen.has(email)) continue;
     seen.add(email);
     const token = newToken();
+    // A time they suggested themselves for this round is already their yes:
+    // they are not asked about it again.
+    const own = await ownSuggestions(orgId, offer.applicationId, offer.level, email);
+    const mine = offer.slots.map((d) => d.toISOString()).filter((t) => own.has(Date.parse(t)));
     await db.insert(interviewConfirmations).values({
       orgId,
       offerId: offer.id,
@@ -285,7 +290,14 @@ export async function askPanelAboutOffer(
       email,
       name: p.name,
       token,
+      ...(mine.length
+        ? { state: "accepted" as const, okSlots: mine, respondedAt: new Date() }
+        : {}),
     });
+    if (mine.length) {
+      preAgreed = true;
+      continue;
+    }
     await enqueueEmail({
       orgId,
       kind: "panel_time_check",
@@ -305,6 +317,61 @@ export async function askPanelAboutOffer(
       },
     });
   }
+  // Everyone already agreed (their own suggestions): go on without waiting.
+  if (preAgreed) {
+    const rows = await liveRows(orgId, { offerId: offer.id });
+    const first = rows.find((x) => x.party === "panelist");
+    const c = first ? await contextOf(first) : null;
+    if (first && c) await afterOfferAnswer(orgId, offer.id, first, c);
+  }
+}
+
+/** Times (ms) this panellist suggested for this candidate's round, on any offer or booking. */
+async function ownSuggestions(
+  orgId: string,
+  applicationId: string,
+  level: number,
+  email: string,
+): Promise<Set<number>> {
+  const rows = await db
+    .select({ at: interviewConfirmations.suggestedAt })
+    .from(interviewConfirmations)
+    .leftJoin(interviewSlotOffers, eq(interviewSlotOffers.id, interviewConfirmations.offerId))
+    .leftJoin(interviews, eq(interviews.id, interviewConfirmations.interviewId))
+    .where(
+      and(
+        eq(interviewConfirmations.orgId, orgId),
+        eq(interviewConfirmations.email, email),
+        eq(interviewConfirmations.party, "panelist"),
+        sql`${interviewConfirmations.suggestedAt} is not null`,
+        sql`coalesce(${interviewSlotOffers.applicationId}, ${interviews.applicationId}) = ${applicationId}`,
+        sql`coalesce(${interviewSlotOffers.level}, ${interviews.level}) = ${level}`,
+      ),
+    );
+  return new Set(rows.map((r) => r.at!.getTime()));
+}
+
+/**
+ * Suggested times the whole panel has agreed to (pure): each panellist either
+ * suggested that very time or ticked it.
+ */
+export function agreedSuggestions(
+  rows: { party: string; state: string; okSlots: string[] | null; suggestedAt: Date | null }[],
+): string[] {
+  const panel = rows.filter((r) => r.party === "panelist" && r.state !== "superseded");
+  const wanted = [
+    ...new Set(panel.filter((r) => r.suggestedAt).map((r) => r.suggestedAt!.getTime())),
+  ];
+  return wanted
+    .filter((t) =>
+      panel.every(
+        (r) =>
+          r.suggestedAt?.getTime() === t ||
+          (r.state === "accepted" && (r.okSlots ?? []).some((x) => Date.parse(x) === t)),
+      ),
+    )
+    .sort((a, b) => a - b)
+    .map((t) => new Date(t).toISOString());
 }
 
 /* ------------------------------------------------------------ public page */
@@ -324,6 +391,8 @@ export type PublicConfirmation = {
   times: string[];
   /** The round no longer happens, or the offer is closed. */
   closed: boolean;
+  /** Offers to a panellist: the lengths they may pick. Empty otherwise. */
+  durations: number[];
 };
 
 export async function rowByToken(token: string) {
@@ -415,6 +484,10 @@ export async function publicConfirmation(token: string): Promise<PublicConfirmat
     timeZone: (await getOrgEmailSettings(r.orgId)).timezone,
     times: c.times,
     closed: c.closed || r.state === "superseded",
+    durations:
+      r.offerId && r.party === "panelist"
+        ? [...(await import("./panel-changes.server")).PANEL_CHANGE.durations]
+        : [],
   };
 }
 
@@ -428,6 +501,8 @@ export type Answer = {
   okSlots?: string[];
   /** Another time that suits them (ISO). */
   suggestedAt?: string | null;
+  /** Offers: a different length for the round (one of PANEL_CHANGE.durations). */
+  durationMins?: number | null;
 };
 
 /** Which of `times` a panelist can do (pure): the ones ticked, or all when accepting without ticks. */
@@ -473,6 +548,11 @@ export async function answerConfirmation(
   // A lapsed panelist may still answer: their late yes is what was waited for.
   if (r.state !== "pending" && r.state !== "lapsed")
     return { ok: false, error: `You already ${r.state === "accepted" ? "accepted" : "declined"}.` };
+  if (r.offerId && a.durationMins && a.durationMins !== c.durationMins) {
+    const why = await setOfferLength(r, a.durationMins);
+    if (why) return { ok: false, error: why };
+    c.durationMins = a.durationMins;
+  }
   const okSlots = r.offerId ? workableTimes(c.times, a) : null;
   // Ticking none of the offered times is a "no".
   const accept = r.offerId ? okSlots!.length > 0 : a.accept;
@@ -521,6 +601,41 @@ export async function answerConfirmation(
   return { ok: true, state };
 }
 
+/**
+ * A panellist sets the round's length on the offer, before the candidate hears
+ * of it. Not once another panellist has agreed at the old length. Audited.
+ */
+async function setOfferLength(r: Row, durationMins: number): Promise<string | null> {
+  const { PANEL_CHANGE } = await import("./panel-changes.server");
+  if (!(PANEL_CHANGE.durations as readonly number[]).includes(durationMins))
+    return "Choose one of the lengths shown.";
+  const rows = await liveRows(r.orgId, { offerId: r.offerId! });
+  if (rows.some((x) => x.party === "panelist" && x.id !== r.id && x.state === "accepted"))
+    return "Another panellist has already agreed at the current length. Ask the hiring team to change it.";
+  const [o] = await db
+    .update(interviewSlotOffers)
+    .set({ durationMins, updatedAt: new Date() })
+    .where(
+      and(
+        eq(interviewSlotOffers.id, r.offerId!),
+        eq(interviewSlotOffers.orgId, r.orgId),
+        eq(interviewSlotOffers.status, "offered"),
+      ),
+    )
+    .returning({ id: interviewSlotOffers.id });
+  if (!o) return "These times are no longer open.";
+  const { writeAudit } = await import("../server/audit");
+  await writeAudit({
+    actor: `panelist:${r.email}`,
+    orgId: r.orgId,
+    action: "interview.offer_length_changed",
+    entityType: "interview_slot_offer",
+    entityId: r.offerId!,
+    detail: { durationMins },
+  });
+  return null;
+}
+
 type Ctx = NonNullable<Awaited<ReturnType<typeof contextOf>>>;
 type Row = typeof interviewConfirmations.$inferSelect;
 
@@ -535,9 +650,28 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
   // Wait for every panelist who has not answered — a lapsed one too.
   if (rows.some((x) => x.party === "panelist" && (x.state === "pending" || x.state === "lapsed")))
     return;
-  const common = commonTimes(c.times, rows);
   const { SLOT_OFFER, contactCandidate, withdrawOfferEmails } =
     await import("./slot-offers.server");
+  let common = commonTimes(c.times, rows);
+  let fromSuggestion = false;
+  if (!common.length) {
+    // A time the panel suggested and every one of them agrees to is their yes —
+    // offer it to the candidate rather than asking the panel all over again.
+    const { assertAfterEarlierRounds } = await import("./calendar-availability.server");
+    const soonest = Date.now() + SLOT_OFFER.leadHours * 3600_000;
+    const ok: string[] = [];
+    for (const t of agreedSuggestions(rows)) {
+      if (Date.parse(t) < soonest) continue;
+      try {
+        await assertAfterEarlierRounds(orgId, c.applicationId, c.level, [new Date(t)]);
+        ok.push(t);
+      } catch {
+        /* before an earlier round ends: not offerable */
+      }
+    }
+    common = ok.slice(0, 3);
+    fromSuggestion = common.length > 0;
+  }
   if (common.length) {
     // The candidate's clock starts now: the link's life and the wait before any
     // follow-up are counted from when they are first contacted.
@@ -565,6 +699,17 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
         ),
       )
       .returning({ id: interviewSlotOffers.id });
+    if (claimed && fromSuggestion) {
+      const { getOrgEmailSettings } = await import("./email-outbox.server");
+      const { localWhen } = await import("./local-time");
+      const tz = (await getOrgEmailSettings(orgId)).timezone;
+      await tellDesk(
+        orgId,
+        c.applicationId,
+        (cand) =>
+          `The panel agreed ${common.map((t) => localWhen(new Date(t), tz)).join(", ")} for ${cand}'s L${c.level} interview (their own suggestion); it goes to ${cand} now.`,
+      );
+    }
     // Voice first: the AI call, else the e-mailed link.
     if (claimed) await contactCandidate(orgId, offerId);
     return;

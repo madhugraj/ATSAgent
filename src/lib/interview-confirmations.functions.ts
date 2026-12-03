@@ -35,6 +35,7 @@ export const answerTime = createServerFn({ method: "POST" })
           .max(5)
           .optional(),
         suggestedAt: z.string().datetime({ offset: true }).nullable().optional(),
+        durationMins: z.number().int().min(15).max(240).nullable().optional(),
       })
       .parse(d),
   )
@@ -45,6 +46,7 @@ export const answerTime = createServerFn({ method: "POST" })
       note: data.note,
       ...(data.okSlots ? { okSlots: data.okSlots } : {}),
       suggestedAt: data.suggestedAt ?? null,
+      durationMins: data.durationMins ?? null,
     });
   });
 
