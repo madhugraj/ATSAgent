@@ -109,6 +109,8 @@ export function registerPhase1Agents(): void {
     // matches — each lookup runs once, with no reworded retries; with no ontology match it
     // drafts the skills itself and says so. Budget raised to 24 turns / 500k tokens: the
     // full path (draft, pay terms, research, weights, submit, approval) is ~13 turns.
+    // The role lookup no longer matches on a generic word alone ("Gen AI specialist" found
+    // "Warehouse Specialist").
     version: "1.11.0",
     owner: "hr_head",
     responsibility:
