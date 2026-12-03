@@ -102,8 +102,11 @@ export const HARNESS_LIMITS = {
   maxAttempts: MAX_ATTEMPTS,
   turnsPerTick: TURNS_PER_TICK,
   concurrency: CONCURRENCY,
-  /** agent_runs.max_tokens default (per run). */
-  maxTokensPerRun: 200_000,
+  /**
+   * Default token allowance per stretch of work. Successful runs use up to
+   * ~570k (requisition) and ~300k (intake); 200k stopped real work mid-way.
+   */
+  maxTokensPerRun: 600_000,
   /** Budget-paused runs are re-checked after this many minutes. */
   budgetRecheckMinutes: 60,
 } as const;
@@ -1279,14 +1282,10 @@ export async function startRun(input: {
         ...(resolved.blueprintId
           ? { blueprintId: resolved.blueprintId, blueprintVersion: resolved.blueprintVersion }
           : {}),
-        ...(startPolicy.maxTokensPerLeg || def.maxTokens
-          ? {
-              maxTokens: Math.min(
-                startPolicy.maxTokensPerLeg ?? def.maxTokens!,
-                RUN_LIMITS.maxTokensPerLeg,
-              ),
-            }
-          : {}),
+        maxTokens: Math.min(
+          startPolicy.maxTokensPerLeg ?? def.maxTokens ?? HARNESS_LIMITS.maxTokensPerRun,
+          RUN_LIMITS.maxTokensPerLeg,
+        ),
         conversationId,
         transcript: [{ role: "user", content: input.goal } satisfies AgentMessage],
         // Started from an HTTP request: join its trace, so the request ID finds the run.
@@ -2064,19 +2063,26 @@ async function driveRun(run: AgentRun): Promise<"done" | "awaiting" | "yielded" 
       tokensUsed,
       legStepStart: run.legStepStart,
       legTokenStart: run.legTokenStart,
-      // The organisation's raised limits apply to runs already under way.
+      // The organisation's raised limits apply to runs already under way, and
+      // runs started under the old 200k default get today's allowance.
       maxSteps: policy.maxStepsPerLeg ?? run.maxSteps,
-      maxTokens: policy.maxTokensPerLeg ?? run.maxTokens,
+      maxTokens: policy.maxTokensPerLeg ?? Math.max(run.maxTokens, HARNESS_LIMITS.maxTokensPerRun),
     });
-    if (reached) {
+    if (reached === "ceiling") {
       await save(run, transcript, null, stepCount, tokensUsed);
-      await finish(
-        run,
-        "failed",
-        null,
-        reached === "ceiling" ? CEILING_MESSAGE : LEG_LIMIT_MESSAGE,
-      );
+      await finish(run, "failed", null, CEILING_MESSAGE);
       return "failed";
+    }
+    if (reached === "leg") {
+      // A stretch used its allowance: carry on with a fresh one rather than
+      // stopping work part-done. The ceiling (legCeiling stretches) and the
+      // organisation's monthly budget still stop a run that goes round in circles.
+      run.legStepStart = stepCount;
+      run.legTokenStart = tokensUsed;
+      await db
+        .update(agentRuns)
+        .set({ legStepStart: stepCount, legTokenStart: tokensUsed })
+        .where(eq(agentRuns.id, run.id));
     }
 
     const started = Date.now();

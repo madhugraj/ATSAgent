@@ -184,11 +184,12 @@ describe("pure rules", () => {
 });
 
 describe("in a run", () => {
-  test("one stretch that uses up its turns stops, saying what to do", async () => {
+  test("a stretch that uses up its turns carries on with a fresh one and finishes", async () => {
     script.push(look("a"), look("b"), look("c"), say("done"));
     const { runId } = await start();
     const r = await tickUntilSettled(runId);
-    expect(r).toMatchObject({ status: "failed", lastError: LEG_LIMIT_MESSAGE, stepCount: 3 });
+    expect(r).toMatchObject({ status: "done", stepCount: 4, legStepStart: 3 });
+    expect(r.lastError).not.toBe(LEG_LIMIT_MESSAGE);
   });
 
   test("a person's decision gives a fresh allowance", async () => {
