@@ -34,6 +34,7 @@ import {
   candidateCvVersions,
   candidates,
   jdRequirementProfiles,
+  jobDescriptions,
   profileMatchRuns,
   profileMatchScores,
   requisitions,
@@ -899,13 +900,124 @@ export async function queueMatchesForOrgs(orgIds: string[]): Promise<void> {
   `);
 }
 
+/** Marks a requisition whose JD could not be read, so the tick does not retry it forever. */
+export const PROFILE_EXTRACT_FAILED = "profile_extract_failed";
+
+/** A JD's own text, or its sections joined when the JD was written field by field. */
+export function jdText(jd: {
+  title?: string | null;
+  fullText: string | null;
+  purpose: string | null;
+  responsibilities: string | null;
+  mustHave: string[];
+  goodToHave: string[];
+  qualifications: string | null;
+}): string {
+  if (jd.fullText && jd.fullText.trim().length >= 80) return jd.fullText;
+  return [
+    jd.title ? `Title: ${jd.title}` : "",
+    jd.purpose ? `Purpose: ${jd.purpose}` : "",
+    jd.responsibilities ? `Responsibilities: ${jd.responsibilities}` : "",
+    jd.mustHave.length ? `Must have:\n- ${jd.mustHave.join("\n- ")}` : "",
+    jd.goodToHave.length ? `Good to have:\n- ${jd.goodToHave.join("\n- ")}` : "",
+    jd.qualifications ? `Qualifications: ${jd.qualifications}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * Requisitions whose JD was written in the app (JD agent, a workflow, or by
+ * hand) have no requirement profile — only bulk import made one — so they were
+ * never ranked and never reached the pool-gaps read. Build the profile from the
+ * latest approved JD (one gateway call each, a few per tick); the discovery
+ * below then queues the ranking.
+ */
+export async function backfillRequirementProfiles(
+  opts: { limit?: number; orgId?: string } = {},
+): Promise<number> {
+  const due = (await db.execute(sql`
+    select distinct on (q.id) q.id as requisition_id, q.org_id, q.title, j.id as jd_id
+    from requisitions q
+    join job_descriptions j on j.requisition_id = q.id and j.org_id = q.org_id
+    where q.status = 'approved' and j.status = 'approved'
+      and not exists (select 1 from jd_requirement_profiles p where p.requisition_id = q.id)
+      and not exists (
+        select 1 from profile_match_runs r
+        where r.requisition_id = q.id and r.last_error = ${PROFILE_EXTRACT_FAILED})
+      ${opts.orgId ? sql`and q.org_id = ${opts.orgId}` : sql``}
+    order by q.id, j.version desc
+    limit ${opts.limit ?? 2}
+  `)) as unknown as { rows?: DueRow[] } | DueRow[];
+  type DueRow = { requisition_id: string; org_id: string; title: string; jd_id: string };
+  const rows: DueRow[] = Array.isArray(due) ? due : (due.rows ?? []);
+  const { extractRequirementProfile } = await import("@/lib/jd-import.server");
+  let built = 0;
+  for (const r of rows) {
+    const [jd] = await db
+      .select({
+        fullText: jobDescriptions.fullText,
+        purpose: jobDescriptions.purpose,
+        responsibilities: jobDescriptions.responsibilities,
+        mustHave: jobDescriptions.mustHave,
+        goodToHave: jobDescriptions.goodToHave,
+        qualifications: jobDescriptions.qualifications,
+      })
+      .from(jobDescriptions)
+      .where(and(eq(jobDescriptions.id, r.jd_id), eq(jobDescriptions.orgId, r.org_id)))
+      .limit(1);
+    const text = jd ? jdText({ ...jd, title: r.title }) : "";
+    const profile =
+      text.trim().length >= 80 ? await extractRequirementProfile(r.org_id, text) : null;
+    if (!profile) {
+      await db
+        .insert(profileMatchRuns)
+        .values({
+          requisitionId: r.requisition_id,
+          orgId: r.org_id,
+          status: "failed",
+          lastError: PROFILE_EXTRACT_FAILED,
+        })
+        .onConflictDoUpdate({
+          target: profileMatchRuns.requisitionId,
+          set: { status: "failed", lastError: PROFILE_EXTRACT_FAILED, updatedAt: new Date() },
+        });
+      log.warn("profile_match.profile_extract_failed", {
+        org_id: r.org_id,
+        requisition_id: r.requisition_id,
+      });
+      continue;
+    }
+    const inserted = await db
+      .insert(jdRequirementProfiles)
+      .values({
+        orgId: r.org_id,
+        requisitionId: r.requisition_id,
+        jobDescriptionId: r.jd_id,
+        profile,
+        roleFamily: profile.roleFamily,
+        sector: profile.sector,
+      })
+      .onConflictDoNothing()
+      .returning({ id: jdRequirementProfiles.id });
+    if (inserted.length) {
+      built += 1;
+      // A run row may already exist (asked for before the profile was there): rank it now.
+      await requestRequisitionMatch(r.org_id, r.requisition_id);
+    }
+  }
+  return built;
+}
+
 /**
  * Tick: discover approved requisitions with a requirement profile that were
- * never ranked (bulk JD import creates these), then run queued ones.
+ * never ranked (bulk JD import creates these; JDs written in the app get one
+ * from backfillRequirementProfiles), then run queued ones.
  */
 export async function drainProfileMatches(
   opts: { limit?: number } = {},
 ): Promise<Record<string, number>> {
+  const profiled = await backfillRequirementProfiles();
   await db.execute(sql`
     insert into profile_match_runs (requisition_id, org_id, status, requested_at)
     select distinct p.requisition_id, p.org_id, 'queued', now()
@@ -937,7 +1049,7 @@ export async function drainProfileMatches(
   `)) as unknown as { rows?: Row[] } | Row[];
   type Row = { requisition_id: string; org_id: string };
   const runs: Row[] = Array.isArray(claimed) ? claimed : (claimed.rows ?? []);
-  const counts: Record<string, number> = { runs: runs.length, judged: 0 };
+  const counts: Record<string, number> = { runs: runs.length, judged: 0, profiled };
   for (const r of runs) {
     try {
       const out = await runRequisitionMatch(r.org_id, r.requisition_id);
