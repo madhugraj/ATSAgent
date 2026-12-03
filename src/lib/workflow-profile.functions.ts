@@ -281,6 +281,10 @@ export async function applyWorkflowProfileCore(input: {
         ),
       )
       .limit(1);
+    if (!v || !v.graph.nodes.some((n) => n.kind === "agent"))
+      throw new Error(
+        "That workflow has no published agent steps. Publish it from the workflow console.",
+      );
     const { publishedStudioAgent, hasGrant } = await import("../server/agents/blueprints.server");
     for (const n of v?.graph.nodes ?? []) {
       if (n.kind !== "agent" || !n.data.agentType?.startsWith("studio:")) continue;
