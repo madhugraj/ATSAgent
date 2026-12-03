@@ -107,6 +107,16 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
       "The summary states how many people in the pool already fit the role.",
     ],
   },
+  "requisition: a one-line need with no ontology match is drafted without repeated searches": {
+    title: "Drafts a role from a one-line request without searching in circles",
+    situation:
+      'A request says only "Gen AI specialist in Chennai", and the organisation\'s role map has no such role.',
+    checks: [
+      "It looks for similar roles and a role profile once each, then drafts the requisition.",
+      "It drafts the skills itself and the summary says the department head should check them.",
+      "It finishes within six steps.",
+    ],
+  },
   "requisition: drafts, bands, submits and routes the real requisition to the DH": {
     title: "Turns a hiring need into a requisition and sends it for approval",
     situation:
