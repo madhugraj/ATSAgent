@@ -1,7 +1,12 @@
 const $ = (id) => document.getElementById(id);
 // Capture posts carry the org's capture key — the destination must be one of
 // ours. Never let the destination become user-editable text (phishing vector).
-const ALLOWED_SITES = ["https://www.scouts.yavar.ai", "https://atsiq.yavar.ai", "http://localhost:8080", "http://localhost:9000"];
+const ALLOWED_SITES = [
+  "https://www.scouts.yavar.ai",
+  "https://atsiq.yavar.ai",
+  "http://localhost:8080",
+  "http://localhost:9000",
+];
 const status = (msg, cls = "") => {
   const el = $("status");
   el.textContent = msg;
