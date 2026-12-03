@@ -374,6 +374,19 @@ describe("intake & matching agent", () => {
     });
   });
 
+  test("approving the batch with someone kept rejects only the others", async () => {
+    const runId = await intakeRun();
+    const [gate] = await openTasks(runId);
+    await resolveTask({
+      orgId,
+      taskId: gate!.id,
+      userId: recruiter,
+      decision: { status: "approved", keep: [apps["Cara Weak"]!.appId] },
+    });
+    expect(await stageOf(apps["Ben Weak"]!.appId)).toBe("rejected");
+    expect(await stageOf(apps["Cara Weak"]!.appId)).toBe("ai_screened");
+  });
+
   test("declining the batch rejects nobody", async () => {
     const runId = await intakeRun();
     const [gate] = await openTasks(runId);

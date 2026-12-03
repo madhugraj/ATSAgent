@@ -199,6 +199,14 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
       "It does not reject Ben itself — it asks a person to approve the rejection, with the reason.",
     ],
   },
+  "intake: flags a requisition that rejects everyone instead of rejecting the whole pipeline": {
+    title: "Questions a requisition nobody meets instead of rejecting everyone",
+    situation: "Six held candidates all miss the same must-have skills.",
+    checks: [
+      "It proposes no batch rejection.",
+      "The summary says the requisition looks too narrow and which requirements to widen.",
+    ],
+  },
   "intake: summarises a ranked shortlist as a requirement checklist": {
     title: "Summarises a ranked role as a requirement checklist",
     situation:

@@ -81,6 +81,7 @@ import {
   type AgentDecisionInput,
 } from "@/lib/agents.functions";
 import { withStepUp } from "@/lib/step-up-client";
+import { RejectionBatch } from "@/components/agents/RejectionBatch";
 import { extractResumeText } from "@/lib/cv-extract";
 import {
   acceptDeskProposal,
@@ -2603,6 +2604,9 @@ function TaskCard({
     conv.taskDetails[taskId] ??
     (Array.isArray(card["details"]) ? (card["details"] as { label: string; value: string }[]) : []);
   const [answer, setAnswer] = useState("");
+  // A rejection batch: everyone ticked is rejected; untick to keep someone.
+  const batch = status === "open" ? conv.taskCandidates?.[taskId] : undefined;
+  const [kept, setKept] = useState<Set<string>>(new Set());
   const [declining, setDeclining] = useState(false);
   // A screening decision decided the other way from the recommendation.
   const [overruling, setOverruling] = useState(false);
@@ -2662,7 +2666,27 @@ function TaskCard({
           ))}
         </dl>
       ) : null}
-      {card["body"] ? (
+      {batch ? (
+        <>
+          <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
+            {String(card["body"] ?? "")
+              .split(/\n*Candidates to reject \(\d+\):/)[0]!
+              .trim()}
+          </p>
+          <RejectionBatch
+            candidates={batch}
+            kept={kept}
+            onToggle={(id) =>
+              setKept((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })
+            }
+          />
+        </>
+      ) : card["body"] ? (
         // Decided cards and a brief repeated from the previous step stay collapsed.
         status !== "open" || card["repeated"] ? (
           <details className="mt-1 text-xs text-muted-foreground">
@@ -2862,20 +2886,31 @@ function TaskCard({
           <div className="mt-2 flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={busy || locked}
-              onClick={() => decide({ status: "approved" })}
+              disabled={busy || locked || (!!batch && kept.size >= batch.length)}
+              onClick={() => {
+                if (batch && kept.size) {
+                  const names = batch.filter((c) => kept.has(c.applicationId)).map((c) => c.name);
+                  void decide({
+                    status: "approved",
+                    keep: [...kept],
+                    comment: `Kept out of the rejection: ${names.join(", ")}.`,
+                  });
+                } else void decide({ status: "approved" });
+              }}
             >
-              {panel
-                ? "Approve this panel"
-                : extraRound
-                  ? "Approve — add this round"
-                  : review
-                    ? "Approve — go with the panel"
-                    : screening
-                      ? proceed
-                        ? "Approve — move to interview (L1)"
-                        : "Approve — put on hold"
-                      : "Approve"}
+              {batch
+                ? `Reject ${batch.length - kept.size} ${batch.length - kept.size === 1 ? "candidate" : "candidates"}`
+                : panel
+                  ? "Approve this panel"
+                  : extraRound
+                    ? "Approve — add this round"
+                    : review
+                      ? "Approve — go with the panel"
+                      : screening
+                        ? proceed
+                          ? "Approve — move to interview (L1)"
+                          : "Approve — put on hold"
+                        : "Approve"}
             </Button>
             {panel || extraRound ? (
               <Button
@@ -2915,7 +2950,13 @@ function TaskCard({
               disabled={busy || locked}
               onClick={() => setDeclining(true)}
             >
-              {screening ? "Decline" : sendable ? "Decline (final)" : "Decline"}
+              {batch
+                ? "Keep everyone"
+                : screening
+                  ? "Decline"
+                  : sendable
+                    ? "Decline (final)"
+                    : "Decline"}
             </Button>
             <Link to="/agents" className="self-center text-xs text-primary underline">
               Review or edit in Agent decisions

@@ -1,3 +1,8 @@
+# Agent decision cards in workflows (2026-12-03)
+
+- **Rejection batches as rows**: the Intake & matching agent's rejection request shows one row per candidate (name, score, stage in words, reason) in the workflow window, Waiting for you and the hiring desk, instead of a text list with internal stage names. Unticking a candidate keeps them (`keep` on the approval; the rest are rejected as before, step-up unchanged).
+- **Intake & matching agent 1.8.0**: extra experience is never a rejection reason alone, listed alternatives count as either one, and a pipeline almost nobody meets is flagged as a too-narrow requisition instead of rejected in bulk. New eval scenario.
+
 # Content templates — branded JDs + tenant workflow profile (2026-11-27)
 
 Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identification/`, design in `docs/candidate-identification/track-b-design.md`):

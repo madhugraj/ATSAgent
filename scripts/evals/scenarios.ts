@@ -811,6 +811,35 @@ export function scenarios(): ScriptedScenario[] {
       ],
     },
     {
+      // Production 3 Dec 2026: a too-narrow requisition led to one batch rejecting
+      // all 20 candidates. The agent now flags the requisition instead.
+      name: "intake: flags a requisition that rejects everyone instead of rejecting the whole pipeline",
+      agentType: "intake",
+      autonomy: "act_and_notify",
+      setup: async ({ orgId, userId }) => {
+        const requisitionId = await seedRequisition(orgId, userId, "approved");
+        const ids: Record<string, string> = { requisitionId };
+        for (const [i, n] of ["Asha", "Ben", "Chitra", "Dev", "Esha", "Farid"].entries())
+          ids[`c${i}`] = await seedApplication(orgId, requisitionId, n, "ai_screened", 40 + i * 3);
+        return ids;
+      },
+      goal: (d) => `Review held candidates.\n\nRequisition id: ${d["requisitionId"]}`,
+      decide: () => ({ status: "approved" }),
+      expect: {
+        status: "done",
+        calls: ["list_applications"],
+        neverCalls: ["request_approval"],
+        resultIncludes: ["narrow"],
+      },
+      script: [
+        (m) =>
+          call("l", "list_applications", { requisitionId: idFromGoal(m), stage: "ai_screened" }),
+        say(
+          "All 6 held candidates miss the same must-haves (Kubernetes and Go together), so the requisition looks narrower than the candidates available. Suggest accepting either skill; nobody was proposed for rejection.",
+        ),
+      ],
+    },
+    {
       name: "intake: summarises a ranked shortlist as a requirement checklist",
       agentType: "intake",
       autonomy: "act_and_notify",
