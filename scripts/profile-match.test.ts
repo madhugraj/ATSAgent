@@ -60,6 +60,16 @@ mock.module("../src/lib/ai-gateway.server", () => ({
   },
 }));
 
+let extractCalls = 0;
+const realJdImport = await import("../src/lib/jd-import.server");
+mock.module("../src/lib/jd-import.server", () => ({
+  ...realJdImport,
+  extractRequirementProfile: async (_orgId: string, text: string) => {
+    extractCalls++;
+    return /UNREADABLE/.test(text) ? null : (REQ as never);
+  },
+}));
+
 const { db } = await import("../src/server/db");
 const S = await import("../drizzle/schema");
 const pm = await import("../src/server/candidates/profile-match.server");
@@ -382,5 +392,63 @@ describe("a ranking run", () => {
       .from(S.profileMatchScores)
       .where(and(eq(S.profileMatchScores.requisitionId, r!.id)));
     expect(any).toHaveLength(0);
+  });
+});
+
+describe("JDs written in the app get a requirement profile", () => {
+  test("a JD written field by field is read as one text", () => {
+    const text = pm.jdText({
+      title: "Generative AI Engineer",
+      fullText: null,
+      purpose: "Build GenAI products.",
+      responsibilities: "Ship LLM features.",
+      mustHave: ["Python", "LLM APIs"],
+      goodToHave: ["Spanish"],
+      qualifications: null,
+    });
+    expect(text).toContain("Title: Generative AI Engineer");
+    expect(text).toContain("Must have:\n- Python\n- LLM APIs");
+    expect(text).toContain("Good to have:\n- Spanish");
+  });
+
+  test("an approved JD with no profile is profiled once and queued; an unreadable one is not retried", async () => {
+    const mk = async (code: string, fullText: string) => {
+      const [r] = await db
+        .insert(S.requisitions)
+        .values({ orgId: orgA, title: code, code: `${code}-${stamp}`, status: "approved" } as never)
+        .returning();
+      const [jd] = await db
+        .insert(S.jobDescriptions)
+        .values({ orgId: orgA, requisitionId: r!.id, status: "approved", fullText } as never)
+        .returning();
+      return { req: r!.id, jd: jd!.id };
+    };
+    const good = await mk("GEN", "Generative AI Engineer. ".repeat(10));
+    const bad = await mk("BAD", "UNREADABLE ".repeat(20));
+
+    extractCalls = 0;
+    await pm.backfillRequirementProfiles({ limit: 10, orgId: orgA });
+    expect(extractCalls).toBe(2);
+
+    const [prof] = await db
+      .select()
+      .from(S.jdRequirementProfiles)
+      .where(eq(S.jdRequirementProfiles.requisitionId, good.req));
+    expect(prof?.jobDescriptionId).toBe(good.jd);
+    const [run] = await db
+      .select()
+      .from(S.profileMatchRuns)
+      .where(eq(S.profileMatchRuns.requisitionId, good.req));
+    expect(run?.status).toBe("queued");
+
+    const [failed] = await db
+      .select()
+      .from(S.profileMatchRuns)
+      .where(eq(S.profileMatchRuns.requisitionId, bad.req));
+    expect(failed?.lastError).toBe(pm.PROFILE_EXTRACT_FAILED);
+
+    // Neither is extracted again: one has its profile, the other is marked.
+    await pm.backfillRequirementProfiles({ limit: 10, orgId: orgA });
+    expect(extractCalls).toBe(2);
   });
 });
