@@ -13,6 +13,7 @@ import type { AgentMessage, AgentToolSpec } from "@/lib/ai-gateway.server";
 import { log } from "../log";
 import { loadOntology } from "../org-ontology.server";
 import { talentAvailability } from "../agents/tools-ontology";
+import { cvLanguageSearch } from "../candidates/cv-language.server";
 import {
   budgetSummary,
   demandOutlook,
@@ -141,6 +142,18 @@ export const COPILOT_TOOLS: CopilotTool[] = [
       talentAvailability(ctx.orgId, i),
   },
   {
+    name: "cv_document_language",
+    description:
+      "CVs in the talent pool that are WRITTEN IN a language (the document's own language, detected from its text — not the languages the candidate speaks), optionally narrowed by keywords (e.g. RAN), with how the whole pool splits by CV language. Use for any question about the language a CV is written in.",
+    input: z.object({
+      language: z.string().min(2).max(40),
+      keywords: z.array(z.string().min(1).max(60)).max(6).optional(),
+    }),
+    allowed: (s) => s.pool,
+    untrusted: true,
+    run: (ctx, i: { language: string; keywords?: string[] }) => cvLanguageSearch(ctx.orgId, i),
+  },
+  {
     name: "pool_coverage",
     description:
       "Whether the talent pool is enough: for every open requisition and every role in the ontology, strong fits per opening (green 3+, amber 1–3, red under 1), how many fits are internal, how fresh their profiles are, and the must-have skills almost nobody in the pool has.",
@@ -200,6 +213,7 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
     "- For 'how do I ...' questions use the USER MANUAL only; no tool is needed.",
     "- For future demand, always use demand_outlook and say how confident it is and why; separate the organisation's own trend from the market signal; if history is thin, say so.",
     "- For 'do we have enough people', use pool_coverage (and talent_availability for one role).",
+    "- A CV 'written in' a language is about the document, not the candidate's spoken languages: use cv_document_language. talent_availability matches spoken languages and keywords only — never present its results as CVs written in a language. If cv_document_language finds none, say so plainly.",
     "- When the person wants work done, describe what you would hand over and call propose_agent_handoff; never claim the work has started.",
     "- Say a cause only when a tool returned data that shows it. If the data shows the symptom but not the cause, say the cause is unknown and name the one page or record that would show it. Never present a guess as a finding.",
     "",

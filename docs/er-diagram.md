@@ -403,6 +403,8 @@ erDiagram
     text education "nullable"
     text skills
     text resume_text "nullable"
+    text cv_language "nullable"
+    text cv_language_of "nullable"
     text linkedin_url "nullable"
     text github_url "nullable"
     text website_url "nullable"
@@ -1579,7 +1581,7 @@ erDiagram
 | `candidate_ownership_events` | Candidates & pipeline | 8 | — |
 | `candidate_referrals` | Candidates & pipeline | 11 | — |
 | `candidate_verifications` | Candidates & pipeline | 11 | — |
-| `candidates` | Candidates & pipeline | 45 | — |
+| `candidates` | Candidates & pipeline | 47 | — |
 | `capture_events` | Sourcing & integrations | 10 | — |
 | `comp_knowledge` | Intelligence | 17 | — |
 | `compensation_details` | — | 19 | — |
