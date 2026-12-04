@@ -57,7 +57,7 @@ export const LIKELY = { mustShare: 0.5, noMustFloor: 0.5 } as const;
 /** AI reviews per run; more remaining keeps the run queued for the next tick. */
 export const REVIEW_BATCH = 100;
 /** Overall score from which a reviewed candidate counts as a strong fit. */
-export const STRONG_FIT = 70;
+export const STRONG_FIT = 75;
 
 /** Did the quick scan find enough evidence that the AI should review this candidate? */
 export function isLikelyMatch(r: CoarseResult): boolean {

@@ -72,7 +72,7 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
       half the must-haves) is AI-reviewed as well as the top K, 100 per run, the run staying
       queued until all are done; spend cap still applies (migration 0114)
 - [x] C2: Shortlists (`/shortlists`): every ranked role as a funnel — scanned, likely
-      match, AI-checked, strong fit (70+), shortlisted, best score — with a badge for likely
+      match, AI-checked, strong fit (75+), shortlisted, best score — with a badge for likely
       matches still waiting; per role, candidates in score order with factor breakdown, per-requirement
       verdicts and the CV passages behind them, knock-outs and the rationale; Shortlist /
       Reject / Undo (recruiter-side roles, audited, recorded as training feedback when
