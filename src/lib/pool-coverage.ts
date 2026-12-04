@@ -54,8 +54,11 @@ const norm = (s: string) =>
 
 /** Whether a person's skill satisfies a wanted skill (either contains the other). */
 export function skillMatches(have: string, want: string): boolean {
-  const h = norm(have);
-  const w = norm(want);
+  return normMatches(norm(have), norm(want));
+}
+
+/** skillMatches on already-normalised strings (hot loop: normalise once, not per pair). */
+function normMatches(h: string, w: string): boolean {
   if (!h || !w) return false;
   if (h === w) return true;
   // short tokens ("c", "r", "go") must match whole words
@@ -73,6 +76,23 @@ export function computeCoverage(
   now = new Date(),
 ): CoverageRow[] {
   const freshSince = now.getTime() - COVERAGE.freshDays * 86_400_000;
+  // Normalise every person's skills once. Re-normalising inside the
+  // demand × person × skill × skill loop took ~10 s per Talent pool visit on a
+  // 1,500-person pool and blocked the server (2026-12-04 RCA).
+  const people = pool.map((p) => ({ p, skills: [...new Set(p.skills.map(norm))] }));
+  const distinct = [...new Set(people.flatMap((x) => x.skills))];
+  // For a wanted skill, the set of pool skill names that satisfy it — computed
+  // once per wanted skill, so each person is a cheap set lookup.
+  const satisfiers = new Map<string, Set<string>>();
+  const satisfying = (w: string) => {
+    let set = satisfiers.get(w);
+    if (!set) satisfiers.set(w, (set = new Set(distinct.filter((h) => normMatches(h, w)))));
+    return set;
+  };
+  const holds = (skills: string[], w: string) => {
+    const set = satisfying(w);
+    return set.size > 0 && skills.some((h) => set.has(h));
+  };
   return demands
     .filter((d) => d.skills.length > 0)
     .map((d) => {
@@ -82,10 +102,11 @@ export function computeCoverage(
       let partial = 0;
       let internal = 0;
       let fresh = 0;
-      for (const p of pool) {
+      const wanted = skills.map((s) => [s, norm(s)] as const);
+      for (const { p, skills: have } of people) {
         let hits = 0;
-        for (const want of skills) {
-          if (p.skills.some((have) => skillMatches(have, want))) {
+        for (const [want, w] of wanted) {
+          if (holds(have, w)) {
             hits++;
             holders.set(want, (holders.get(want) ?? 0) + 1);
           }
