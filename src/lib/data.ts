@@ -6,6 +6,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import {
+  getCandidateRecords,
   listAiInterviews,
   listAllScreeningRuns,
   listApplications,
@@ -179,6 +180,19 @@ export const offersQuery = queryOptions({
   queryKey: ["offers"],
   queryFn: async () => (await listOffers()) as Offer[],
 });
+
+/**
+ * One candidate's slice of a table. The key starts with the table's own key so
+ * every existing invalidateQueries({ queryKey: ["applications"] }) refreshes it.
+ */
+export const candidateRecordsQuery = <T>(
+  kind: "applications" | "match_scores" | "social_profiles" | "evaluations" | "ai_interviews",
+  id: string,
+) =>
+  queryOptions({
+    queryKey: [kind, "candidate", id],
+    queryFn: async () => (await getCandidateRecords({ data: { id, kind } })) as T[],
+  });
 
 export const aiInterviewsQuery = queryOptions({
   queryKey: ["ai_interviews"],
