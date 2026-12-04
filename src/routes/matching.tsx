@@ -475,7 +475,9 @@ function Matching() {
             workAuthorization: row.candidate.work_authorization,
           },
           weights: effWeights,
-          customDimensions,
+          // The server loads the dimensions' text itself (org-scoped); only weights travel.
+          requisitionId: requisition.id,
+          customWeights: Object.fromEntries(customDimensions.map((d) => [d.key, d.weight])),
           includeSocial,
         },
       });
@@ -604,7 +606,9 @@ function Matching() {
             },
           },
           weights: effWeights,
-          customDimensions,
+          // The server loads the dimensions' text itself (org-scoped); only weights travel.
+          requisitionId: requisition.id,
+          customWeights: Object.fromEntries(customDimensions.map((d) => [d.key, d.weight])),
           includeSocial,
           concurrency: 3,
           rows: targets.map((r) => ({
