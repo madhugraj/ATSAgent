@@ -371,6 +371,31 @@ const Command = z.discriminatedUnion("type", [
       .optional(),
     reason: z.string().trim().max(500).optional(),
   }),
+  /** "Show me the candidates" / "who is shortlisted?": post the role's pipeline, optionally one stage. */
+  z.object({
+    type: z.literal("show_candidates"),
+    stage: z
+      .enum([
+        "sourced",
+        "applied",
+        "ai_screened",
+        "shortlisted",
+        "l1",
+        "l2",
+        "l3",
+        "on_hold",
+        "reserve",
+      ])
+      .optional(),
+  }),
+  /** "Any other matching CVs in the pool?" / "rescan the pool": search the talent pool (not yet in this pipeline). */
+  z.object({ type: z.literal("search_pool") }),
+  /** "Add them" / "add Priya and Arun" after a pool search: add those people to the pipeline and score them. */
+  z.object({
+    type: z.literal("add_from_pool"),
+    names: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
+    all: z.boolean().optional(),
+  }),
   z.object({ type: z.literal("new_role") }),
   z.object({ type: z.literal("use_existing"), code: z.string().max(40).optional() }),
   z.object({ type: z.literal("close_role") }),
@@ -378,6 +403,8 @@ const Command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("show_jd") }),
   /** "Show the interview plan / rounds / panel size": post the role's plan, editable in place. */
   z.object({ type: z.literal("show_interview_plan") }),
+  /** "Ask the hiring manager what this role needs": start the Role expert interview agent. */
+  z.object({ type: z.literal("interview_hiring_manager") }),
   /** The person delegated details to market research ("as per market", "you decide"). */
   z.object({
     type: z.literal("research"),
@@ -435,11 +462,14 @@ const SYSTEM = [
   '- JD details (only when the person gives them): responsibilities (their key responsibilities, as text), reportingTo, successMeasures (what success looks like), education. If they ask you to fill these from the market / research / "you decide", set researchRole true.',
   '- "command": {"type":"none"} unless the person asks to act: "talk to / screen / call the first 5" → {"type":"screen","top":5}; "screen 1, 3 and 4" → {"type":"screen","ranks":[1,3,4]}; "create a new role" → {"type":"new_role"}; "use REQ-2026-014" → {"type":"use_existing","code":"REQ-2026-014"}.',
   '- "command" also: "close / cancel / delete / withdraw this role" → {"type":"close_role"}.',
+  '- Candidates: "show me the candidates / the list", "who is shortlisted?", "who is in L1?" → {"type":"show_candidates"} with "stage" when they ask about one stage (shortlisted, l1, …); the system posts the list with names. "Any other / more matching CVs in the pool?", "rescan / search / check the pool", "find more candidates like X" → {"type":"search_pool"}; the system searches the talent pool for people not yet in this role\'s pipeline. Right after a pool search, "add them", "add Priya and Arun", "add all" → {"type":"add_from_pool"} with "names" (as they said them) or "all":true. Never answer these from FACTS counts and never send the person to another page instead; never treat a pool search as a re-score.',
   '- Going back a step: "re-score the candidates" → {"type":"go_back","step":"rescore"}; "send Meera back to screening", "move candidate 2 back to shortlisted", "undo the rejection of Ravi", "bring her back to L1" → {"type":"go_back","step":"move_candidate"} with "name" or "ranks":[n] and "toStage" (one of sourced, applied, ai_screened, shortlisted, l1, l2, l3, reserve — "screening" is "applied", undoing a rejection is "shortlisted" unless they say otherwise). Add "reason":"<their words>" when they say why; when the desk has just asked why and they answer, it is the same go_back command with "reason" and the details from the conversation. Never feedback.',
   '- An AI screening call that FACTS shows is already arranged: "when is the call?" → {"type":"manage_call","action":"when"}; "call now", "call her now", "move the call to Friday 3 pm", "she is unavailable tomorrow, call on Thursday" → {"type":"manage_call","action":"move","when":"now" or "YYYY-MM-DD HH:mm" in the organisation\'s time (NOW gives today)}; "cancel the call" → {"type":"manage_call","action":"cancel"}. Add "name" when they name the candidate and "reason" with their words. With no call arranged, calling is call_candidate.',
   '- "call again", "do the screening call again", "redo the AI call", "phone Meera", "call candidate 2" → {"type":"call_candidate"} with "name" when they name the candidate (as they said it) or "ranks":[n] for a rank — never feedback, even when OPEN REQUESTS lists something: the system arranges an AI phone screening call. Add "reason":"<their words>" when they say why. When the desk has just asked why a call should be repeated and they answer, that is the same command with "reason" (and the name from the conversation).',
   '- When the person delegates a detail to you or to the market ("as per market needs", "you decide", "what does the market say?", "pick it up from research") → {"type":"research","fields":[...]} with the fields they delegated: "skills", "experience" and/or "budget". (JD details are not a research command — for those set researchRole true as above.) When OPEN PROPOSAL is yes and they agree ("ok", "yes", "use these", "go ahead") → {"type":"accept"}.',
   '- "show / see / open / read the JD (job description)" → {"type":"show_jd"}; the system posts the full text. Never summarise the JD instead or send the person elsewhere to read it.',
+  '- "ask / interview the hiring manager what this role needs", "get the hiring manager\'s input on the role" → {"type":"interview_hiring_manager"}; the system starts the Role expert interview agent (or says why it cannot).',
+  '- Whether an agent is switched on is checked by the system when it acts — never say an agent is on or off, or repeat an earlier "switched off" message: issue the command and let the system report.',
   '- "show / change the interview plan, the rounds, the panel size, what a round rates, or who the hiring manager is" → {"type":"show_interview_plan"}; the system posts the plan, which the person edits right in the card. Never describe or change the plan yourself.',
   '- Templates: whenever the person names or asks about a template ("use the Yavar template", "which template did you use?"), return {"type":"feedback","text":"<their words>","template":"<the name as they said it>"} — even when no request is open. The system checks the templates (by name and by content) and answers. Never state from memory or from earlier messages which templates exist; FACTS lists them.',
   '- When OPEN REQUESTS lists a request and the person comments on it, objects to it or asks for a change ("give more weight to experience", "budget is too high", "use Pune instead") — or answers an agent\'s question — → {"type":"feedback","text":"<what they want, faithfully, in their words>","request":"<the title of the OPEN REQUEST it is about, copied exactly>"}. Only when the message is clearly about that request; otherwise use another command or none. The system sends it to the agent, which revises and asks again. This includes a job description waiting for approval: "use the X template", "make it shorter", "add a section on Y" are feedback (changes to the JD), not an approval decision; when they name a template add "template":"<the name as they said it>".',
@@ -610,6 +640,13 @@ async function startForThread(
   goal: string,
   requisitionId: string,
   announce: string,
+  /**
+   * Work about one candidate: the run's subject is the application, not the
+   * role, so a role-level run parked on a person's decision cannot swallow it
+   * (one active run per agent and requisition is a database rule — startRun
+   * hands back the parked run). The caller dedupes per candidate.
+   */
+  opts: { applicationId?: string; quiet?: boolean } = {},
 ): Promise<string | null> {
   if (!(await agentOn(conv.orgId, agentType))) {
     await postMessage(conv, {
@@ -622,7 +659,7 @@ async function startForThread(
   const { activeRunFor } = await import("../agents/tools");
   // One run per requisition per agent: the desk path used to bypass the
   // dispatch dedupe, so a re-ask could stack a second active run.
-  if (await activeRunFor(conv.orgId, agentType, requisitionId)) {
+  if (!opts.applicationId && (await activeRunFor(conv.orgId, agentType, requisitionId))) {
     await postMessage(conv, {
       role: "desk",
       body: `The ${AGENT_NAME[agentType] ?? agentType} is already working on this role — its requests will appear here as they come.`,
@@ -635,11 +672,11 @@ async function startForThread(
     agentType,
     principalUserId,
     goal: `${goal}\n\nRequisition id: ${requisitionId}`,
-    subjectType: "requisition",
-    subjectId: requisitionId,
+    subjectType: opts.applicationId ? "application" : "requisition",
+    subjectId: opts.applicationId ?? requisitionId,
     conversationId: conv.id,
   });
-  await postMessage(conv, { role: "desk", body: announce, agentType });
+  if (!opts.quiet) await postMessage(conv, { role: "desk", body: announce, agentType });
   const { kickAgents } = await import("../agents/orchestrator.server");
   kickAgents(conv.orgId);
   return runId;
@@ -978,6 +1015,7 @@ export async function rankedCandidates(
   orgId: string,
   requisitionId: string,
   limit = 15,
+  stage?: string,
 ): Promise<RankedItem[]> {
   const rows = await db
     .select({
@@ -1000,6 +1038,7 @@ export async function rankedCandidates(
         eq(applications.orgId, orgId),
         eq(applications.requisitionId, requisitionId),
         notInArray(applications.stage, CLOSED_STAGES as never),
+        stage ? eq(applications.stage, stage as never) : undefined,
       ),
     )
     .orderBy(desc(sql`coalesce(${matchScores.overallScore}, -1)`), asc(candidates.fullName))
@@ -1048,6 +1087,126 @@ export async function postRankedList(conv: Conversation): Promise<void> {
   });
 }
 
+/** "Show me the candidates" / "who is shortlisted?": the pipeline as a ranked card, with names. */
+export async function showCandidates(conv: Conversation, stage?: string): Promise<void> {
+  if (!conv.requisitionId) {
+    await postMessage(conv, { role: "desk", body: "There is no role yet, so no candidates." });
+    return;
+  }
+  const items = await rankedCandidates(conv.orgId, conv.requisitionId, 50, stage);
+  const { STAGE_LABEL } = await import("@/lib/lifecycle");
+  const where = stage ? ` at ${STAGE_LABEL[stage as Stage] ?? stage}` : " in this role's pipeline";
+  if (!items.length) {
+    await postMessage(conv, {
+      role: "desk",
+      body: `No candidates${where} right now. Say "search the pool" to look for matching CVs in your talent pool.`,
+    });
+    return;
+  }
+  await postMessage(conv, {
+    role: "desk",
+    body: `${plural(items.length, "candidate")}${where}, best first: ${items
+      .map((i) => `${i.rank}. ${i.name}${i.score != null ? ` (${i.score})` : ""}`)
+      .join(", ")}.`,
+    card: { type: "ranked_candidates", requisitionId: conv.requisitionId, items },
+  });
+}
+
+type PoolPick = { candidateId: string; name: string };
+
+/** "Any other matching CVs in the pool?": search the talent pool for people not yet in this pipeline. */
+export async function searchPoolFromDesk(conv: Conversation): Promise<void> {
+  if (!conv.requisitionId) {
+    await postMessage(conv, {
+      role: "desk",
+      body: "Let's settle the role first, then I'll search the pool.",
+    });
+    return;
+  }
+  const { searchTalentPool } = await import("../agents/talent-search.server");
+  let r: Awaited<ReturnType<typeof searchTalentPool>>;
+  try {
+    r = await searchTalentPool(conv.orgId, conv.requisitionId, 15);
+  } catch (e) {
+    await postMessage(conv, {
+      role: "desk",
+      body: `I couldn't search the talent pool: ${e instanceof Error ? e.message : "it failed."}`,
+    });
+    return;
+  }
+  const searched = r.searchedFor.map((g) => g.skill).join(", ");
+  if (!r.matches.length) {
+    await postMessage(conv, {
+      role: "desk",
+      body: `I searched the talent pool${searched ? ` for ${searched}` : ""} and found no one else who matches and isn't already in this role's pipeline.`,
+      card: { type: "bring_candidates", requisitionId: conv.requisitionId, found: 0 },
+    });
+    return;
+  }
+  const items: PoolPick[] = r.matches.map((m) => ({ candidateId: m.candidateId, name: m.name }));
+  await postMessage(conv, {
+    role: "desk",
+    body: [
+      `${plural(r.matches.length, "more person", "more people")} in the talent pool match${searched ? ` (searched for ${searched})` : ""} and aren't in this pipeline yet:`,
+      ...r.matches.map(
+        (m, i) =>
+          `${i + 1}. ${m.name} — ${m.experienceYears} yrs${m.location ? `, ${m.location}` : ""}${m.inBand ? "" : " (outside the experience band)"}: ${m.why}`,
+      ),
+      'Say "add them" (or name the ones you want) to add them to the pipeline and score them.',
+    ].join("\n"),
+    card: { type: "pool_matches", requisitionId: conv.requisitionId, items },
+  });
+}
+
+/** "Add them" after a pool search: the person's pick is the decision; add as that person, then score. */
+export async function addFromPoolDesk(
+  conv: Conversation,
+  userId: string,
+  cmd: { names?: string[] | undefined; all?: boolean | undefined },
+): Promise<void> {
+  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  if (!conv.requisitionId) return say("Let's settle the role first.");
+  const [m] = await db
+    .select({ card: hiringMessages.card })
+    .from(hiringMessages)
+    .where(
+      and(
+        eq(hiringMessages.conversationId, conv.id),
+        sql`${hiringMessages.card} ->> 'type' = 'pool_matches'`,
+      ),
+    )
+    .orderBy(desc(hiringMessages.createdAt))
+    .limit(1);
+  const found = ((m?.card as { items?: PoolPick[] } | null)?.items ?? []) as PoolPick[];
+  if (!found.length) return say('Search the pool first — say "search the pool".');
+  const wanted = cmd.names?.map((n) => n.toLowerCase()) ?? [];
+  const pick =
+    cmd.all || !wanted.length
+      ? found
+      : found.filter((f) => wanted.some((w) => f.name.toLowerCase().includes(w)));
+  if (!pick.length)
+    return say(
+      `None of those names are in the last pool search: ${found.map((f) => f.name).join(", ")}.`,
+    );
+  const { activeOrgOf } = await import("@/lib/auth.middleware");
+  const org = await activeOrgOf(userId);
+  if (!org || org.orgId !== conv.orgId)
+    return say("You are not a member of this organisation any more.");
+  const { addApplicationsCore } = await import("@/lib/pipeline.server");
+  const r = await addApplicationsCore(
+    { orgId: conv.orgId, userId, memberEmail: org.memberEmail },
+    {
+      requisitionId: conv.requisitionId,
+      candidateIds: pick.map((p) => p.candidateId),
+      source: "talent_pool",
+    },
+  );
+  await say(
+    `Added ${plural(r.added, "candidate")} to the pipeline${r.skipped.length ? ` (skipped ${r.skipped.map((s) => `${s.name}: ${s.reason}`).join("; ")})` : ""}. Scoring them now.`,
+  );
+  if (r.added) await scoreAndRank(conv, userId);
+}
+
 /** Resolve "the first 5" / ranks against the latest ranked list in the thread. */
 export async function resolveRanks(
   conv: Conversation,
@@ -1084,7 +1243,7 @@ export async function screenCandidates(
   const ids = [...new Set(applicationIds)].slice(0, 20);
   if (!ids.length) throw new Error("No candidates selected.");
   const rows = await db
-    .select({ id: applications.id, name: candidates.fullName })
+    .select({ id: applications.id, name: candidates.fullName, stage: applications.stage })
     .from(applications)
     .innerJoin(candidates, eq(candidates.id, applications.candidateId))
     .where(
@@ -1137,27 +1296,81 @@ export async function screenCandidates(
           )`)) as unknown as { id: string }[]
     ).map((r) => r.id),
   );
+  // Picked candidates already named by an active Screening run are in hand;
+  // anyone else starts now, even while an older run waits on a person.
+  const active = (await db
+    .select({ goal: agentRuns.goal })
+    .from(agentRuns)
+    .where(
+      and(
+        eq(agentRuns.orgId, conv.orgId),
+        eq(agentRuns.agentType, "screening"),
+        inArray(agentRuns.status, ["queued", "running", "awaiting_human"]),
+      ),
+    )) as { goal: string | null }[];
+  for (const r of rows)
+    if (active.some((a) => a.goal?.includes(`application ${r.id}`))) underWay.add(r.id);
   const busy = rows.filter((r) => underWay.has(r.id));
   const fresh = rows.filter((r) => !underWay.has(r.id));
   if (busy.length) {
     await postMessage(conv, {
       role: "desk",
-      body: `${busy.map((r) => r.name).join(", ")} ${busy.length === 1 ? "is" : "are"} already being screened for this role (a call is arranged or the assessment was sent), so I haven't started again. Their progress shows on the candidate page.`,
+      body: `${busy.map((r) => r.name).join(", ")} ${busy.length === 1 ? "is" : "are"} already being screened for this role, so I haven't started again. Their progress shows on the candidate page.`,
     });
   }
+  // Picking someone to screen is the person's decision to shortlist them: the
+  // Screening agent only calls or sends assessments to shortlisted candidates,
+  // and agents never take someone out of reserve or on hold themselves.
   if (fresh.length) {
-    await startForThread(
-      conv,
-      "screening",
-      userId,
-      [
-        `The recruiter chose these candidates for screening for ${req?.code} "${req?.title}":`,
-        ...fresh.map((r) => `- application ${r.id}`),
-        "Shortlist any that are not shortlisted yet, prepare a screening kit for each that has none (reuse an existing kit), arrange their screening as your instructions say, and summarise who should proceed.",
-      ].join("\n"),
-      conv.requisitionId,
-      `Screening ${plural(fresh.length, "candidate")}: ${fresh.map((r) => r.name).join(", ")}. The Screening agent is preparing their screening.`,
+    const { canMove } = await import("@/lib/lifecycle");
+    const toShortlist = fresh.filter(
+      (r) => r.stage !== "shortlisted" && canMove(r.stage as Stage, "shortlisted"),
     );
+    if (toShortlist.length) {
+      const { activeOrgOf } = await import("@/lib/auth.middleware");
+      const org = await activeOrgOf(userId);
+      if (!org || org.orgId !== conv.orgId)
+        throw new Error("You are not a member of this organisation any more.");
+      const { moveStageCore } = await import("@/lib/pipeline.server");
+      const actor = { orgId: conv.orgId, userId, memberEmail: org.memberEmail };
+      for (const r of toShortlist)
+        await moveStageCore(actor, {
+          applicationId: r.id,
+          toStage: "shortlisted",
+          reason: "Picked for screening on the Hiring desk",
+        });
+    }
+  }
+  if (fresh.length) {
+    // One run per candidate (subject: the application), so each pick starts
+    // even while an older role-level Screening run waits on a person.
+    let started = 0;
+    for (const r of fresh) {
+      const runId = await startForThread(
+        conv,
+        "screening",
+        userId,
+        [
+          `The recruiter chose this candidate for screening for ${req?.code} "${req?.title}":`,
+          `- application ${r.id}`,
+          "Shortlist them if they are not shortlisted yet, prepare a screening kit if they have none (reuse an existing kit), arrange their screening as your instructions say, and summarise whether they should proceed.",
+        ].join("\n"),
+        conv.requisitionId,
+        "",
+        { applicationId: r.id, quiet: true },
+      );
+      if (runId) started++;
+      else break; // agent switched off: startForThread already said so
+    }
+    if (started)
+      await postMessage(conv, {
+        role: "desk",
+        body: `Screening ${plural(started, "candidate")}: ${fresh
+          .slice(0, started)
+          .map((r) => r.name)
+          .join(", ")}. The Screening agent is preparing their screening.`,
+        agentType: "screening",
+      });
   }
   return rows.length;
 }
@@ -1279,6 +1492,18 @@ async function handleUserMessageInner(
     await screenCandidates(conv, userId, ids);
     return;
   }
+  if (cmd.type === "show_candidates") {
+    await showCandidates(conv, cmd.stage);
+    return;
+  }
+  if (cmd.type === "search_pool") {
+    await searchPoolFromDesk(conv);
+    return;
+  }
+  if (cmd.type === "add_from_pool") {
+    await addFromPoolDesk(conv, userId, cmd);
+    return;
+  }
   if (cmd.type === "manage_call") {
     await manageCallFromDesk(conv, userId, cmd);
     return;
@@ -1297,6 +1522,10 @@ async function handleUserMessageInner(
   }
   if (cmd.type === "show_interview_plan") {
     await showInterviewPlan(conv);
+    return;
+  }
+  if (cmd.type === "interview_hiring_manager") {
+    await startExpertInterview(conv, userId);
     return;
   }
   if (cmd.type === "close_role") {
@@ -3444,6 +3673,17 @@ export type RoleProposal = z.infer<typeof Proposal>;
  * when the organisation's AI model supports it, else the model's knowledge —
  * labelled as such) and post a proposal they can accept or change.
  */
+/** Reasoning text with any links, bare URLs or markdown citations taken out (pure). */
+export function withoutLinks(text: string): string {
+  return text
+    .replace(/^\s*[*-]\s*\[[^\]]*\]\([^)]*\)\s*$/gm, "")
+    .replace(/\[([^\]]+)\]\((?:https?:)?[^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export async function researchRole(
   conv: Conversation,
   fields: ("skills" | "experience" | "budget")[],
@@ -3466,6 +3706,8 @@ export async function researchRole(
       "Use live web sources when available (job postings, salary surveys, skills reports) and cite them. Be concrete and current: " +
       "skills as short names (tools, frameworks, methods), experience as a year range, budget as annual CTC in lakhs (LPA) for the location. " +
       "Only fill the fields asked for; leave the others empty / null. " +
+      "Cite only pages you actually read, in `sources`; never put links, URLs or source names in `reasoning`. " +
+      "If you have no live sources, leave `sources` empty and say in `reasoning` that it is an estimate. " +
       'Return ONLY JSON: {"mustHaveSkills":[],"goodToHaveSkills":[],"experienceMin":null,"experienceMax":null,' +
       '"budgetLpaMin":null,"budgetLpaMax":null,"reasoning":"2-4 sentences: why these, what the market shows","sources":[{"title","url"}]}',
     prompt: JSON.stringify({
@@ -3497,8 +3739,10 @@ export async function researchRole(
     return;
   }
   const p = parsed.data;
-  // Keep only http(s) links; never render anything else as a link.
-  p.sources = p.sources.filter((x) => /^https?:\/\//i.test(x.url));
+  // Keep only http(s) links; never render anything else as a link. An estimate made
+  // without live sources cites nothing — a link there would be invented.
+  p.sources = res.grounded ? p.sources.filter((x) => /^https?:\/\//i.test(x.url)) : [];
+  p.reasoning = withoutLinks(p.reasoning);
   await postMessage(conv, {
     role: "desk",
     body: `Here is what the market expects for a ${s.roleTitle}${s.location ? ` (${s.location})` : ""}. Use these, or tell me what to change.`,
@@ -3508,13 +3752,10 @@ export async function researchRole(
       proposal: p as never,
       grounded: res.grounded,
       accepted: false,
-      why: {
-        understood,
-        missing: missingSlots(s).map((m) => REQUIRED_LABEL[m]),
-        next: res.grounded
-          ? `Researched ${fields.join(", ")} from live web sources (${p.sources.length}).`
-          : `Estimated ${fields.join(", ")} from the AI model's knowledge — no live web sources were available.`,
-      },
+      // No "How I read that" here: the person pressed a button, there is no message to read.
+      ...(understood.length
+        ? { why: { understood, missing: missingSlots(s).map((m) => REQUIRED_LABEL[m]) } }
+        : {}),
     },
   });
 }

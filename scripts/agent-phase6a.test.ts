@@ -402,6 +402,24 @@ describe("choosing the role", () => {
     expect(runs[0]!.goal).toMatch(/chose to open this new requisition — complete it/);
   });
 
+  test("typing 'ask the hiring manager what this role needs' goes through the live agent check", async () => {
+    const conv = await confirming();
+    await desk.createNewRole(conv, recruiter);
+    // The model's reply claims it is off; the system checks and answers for itself.
+    deskScript.push({
+      command: { type: "interview_hiring_manager" },
+      reply: "The Role expert interview agent is switched off.",
+    });
+    await desk.handleUserMessage(
+      await reload(conv.id),
+      recruiter,
+      "Ask the hiring manager what this role needs",
+    );
+    const last = (await messages(conv.id)).at(-1)!.body;
+    // The system's own message (the agent is not on in this organisation), not the model's.
+    expect(last).toMatch(/Role expert interview agent is switched off, so I can't continue/);
+  });
+
   test("a switched-off agent is reported in the thread, not silently queued", async () => {
     await db
       .update(agentPolicies)
@@ -506,12 +524,34 @@ describe("talk to the first N", () => {
     await runAgentTick({ orgId });
     deskScript.push({ command: { type: "screen", top: 2 } });
     await desk.handleUserMessage(await reload(conv.id), recruiter, "talk to the first 2");
-    const screening = (await runsOf(conv.id)).find((r) => r.agentType === "screening");
-    expect(screening).toBeDefined();
-    expect(screening!.goal).toContain(apps[1]!); // Bala, rank 1
-    expect(screening!.goal).toContain(apps[2]!); // Chitra, rank 2
-    expect(screening!.goal).not.toContain(apps[0]!);
+    // One run per picked candidate, each scoped to its application.
+    const screening = (await runsOf(conv.id)).filter((r) => r.agentType === "screening");
+    const goals = screening.map((r) => r.goal).join("\n");
+    expect(screening).toHaveLength(2);
+    expect(goals).toContain(apps[1]!); // Bala, rank 1
+    expect(goals).toContain(apps[2]!); // Chitra, rank 2
+    expect(goals).not.toContain(apps[0]!);
     expect((await messages(conv.id)).at(-1)!.body).toMatch(/Bala, Chitra/);
+  });
+
+  test("a later pick starts while an earlier Screening run is still active; a re-pick does not stack", async () => {
+    const conv = await confirming();
+    await desk.continueWithRole(conv, recruiter, existingReq);
+    agentScript.push(say("Ranked."));
+    await runAgentTick({ orgId });
+    deskScript.push({ command: { type: "screen", ranks: [1] } });
+    await desk.handleUserMessage(await reload(conv.id), recruiter, "screen 1");
+    // The first run is still active (not ticked) when the person picks again.
+    deskScript.push({ command: { type: "screen", ranks: [2] } });
+    await desk.handleUserMessage(await reload(conv.id), recruiter, "screen 2");
+    let screening = (await runsOf(conv.id)).filter((r) => r.agentType === "screening");
+    expect(screening).toHaveLength(2);
+    expect(screening.map((r) => r.goal).join("\n")).toContain(apps[2]!); // Chitra
+    expect((await messages(conv.id)).at(-1)!.body).not.toMatch(/already working/);
+    deskScript.push({ command: { type: "screen", ranks: [2] } });
+    await desk.handleUserMessage(await reload(conv.id), recruiter, "screen 2 again");
+    screening = (await runsOf(conv.id)).filter((r) => r.agentType === "screening");
+    expect(screening).toHaveLength(2);
   });
 
   test("candidates of another role are refused", async () => {
@@ -1022,6 +1062,36 @@ describe("delegating to the market, and showing the desk's thinking", () => {
       "hiring manager",
     ]);
     expect(card.next).toMatch(/experience/);
+  });
+
+  test("an estimate without live sources cites nothing; research shows no empty 'how I read that'", async () => {
+    // Reasoning text is stripped of links, bare URLs and markdown citations.
+    expect(
+      desk.withoutLinks(
+        "Openings ask for Java.\n\n* [Jobs - Cutshort](https://cutshort.io/x)\nSee https://x.y/z and [Naukri](https://naukri.com) data.",
+      ),
+    ).toBe("Openings ask for Java.\n\nSee and Naukri data.");
+    const conv = await newConversation();
+    await db
+      .update(hiringConversations)
+      .set({ slots: { roleTitle: "Backend Engineer", location: "Chennai" } as never })
+      .where(eq(hiringConversations.id, conv.id));
+    researchResult = {
+      ok: true,
+      data: {
+        ...proposal,
+        reasoning: "Market wants Java.\n* [Indeed](https://www.indeed.com/)",
+      },
+      grounded: false,
+      usage: null,
+    };
+    await desk.researchRole(await reload(conv.id), ["skills"]);
+    const card = (await messages(conv.id)).at(-1)!.card as Record<string, unknown>;
+    const p = card["proposal"] as typeof proposal;
+    expect(card["grounded"]).toBe(false);
+    expect(p.sources).toEqual([]);
+    expect(p.reasoning).toBe("Market wants Java.");
+    expect(card["why"]).toBeUndefined();
   });
 
   test("'as per market' researches; 'ok' applies the proposal and moves on", async () => {
