@@ -186,8 +186,11 @@ function Dashboard() {
   const reqs = useQuery(requisitionsQuery);
   const apps = useQuery(applicationsQuery);
   const scores = useQuery(matchScoresQuery);
-  const cands = useQuery(candidatesQuery);
-  const depts = useQuery(departmentsQuery);
+  // The whole talent pool (~3 MB for a large org) and departments feed only the
+  // platform analytics below, which only super users see. Organisation users
+  // never download them (2026-12-04 RCA).
+  const cands = useQuery({ ...candidatesQuery, enabled: isSuperUser });
+  const depts = useQuery({ ...departmentsQuery, enabled: isSuperUser });
   const offers = useQuery(offersQuery);
   const interviews = useQuery(interviewsQuery);
   const runs = useQuery(allScreeningRunsQuery);
