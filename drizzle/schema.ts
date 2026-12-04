@@ -192,7 +192,7 @@ export const organizations = pgTable(
     /** End-to-end hiring SLA: days from application to offer (migration 0088). */
     hiringSlaDays: smallint("hiring_sla_days").notNull().default(5),
     /**
-     * Default scoring weights copied into every new requisition (0105). Null =
+     * Default scoring weights copied into every new requisition (0106). Null =
      * the built-in split. Same shape as a requisition's weights + custom dims.
      */
     scoringWeights: jsonb("scoring_weights").$type<{
