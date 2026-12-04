@@ -8,7 +8,10 @@
  *    requisition), then every candidate's claims are searched — a hit inside a
  *    demonstrated claim counts more than a listed one, a bare CV-text hit least.
  *    Experience band, location and sector add their factors.
- * 2. Requirement review for the top K (tenant setting): one gateway call per
+ * 2. Requirement review for every likely match (evidence for at least half
+ *    the must-haves, LIKELY) plus the top K (tenant setting), so a good
+ *    candidate is never dropped by a fixed cut-off. At most REVIEW_BATCH per
+ *    run; the run stays queued until all are reviewed. One gateway call per
  *    candidate judges each requirement met / partial / missing and must cite
  *    the candidate's own claim ids as evidence. Citations are verified in code;
  *    the overall score is computed in code from the verdicts and the tenant's
@@ -49,6 +52,19 @@ export const DEFAULT_WEIGHTS: Record<FactorKey, number> = {
   location: 0.05,
 };
 export const DEFAULT_TOP_K = 50;
+/** A likely match: evidence (claim or CV text) for at least this share of the must-haves. */
+export const LIKELY = { mustShare: 0.5, noMustFloor: 0.5 } as const;
+/** AI reviews per run; more remaining keeps the run queued for the next tick. */
+export const REVIEW_BATCH = 100;
+/** Overall score from which a reviewed candidate counts as a strong fit. */
+export const STRONG_FIT = 75;
+
+/** Did the quick scan find enough evidence that the AI should review this candidate? */
+export function isLikelyMatch(r: CoarseResult): boolean {
+  const must = r.requirementHits.filter((h) => h.kind === "must");
+  if (!must.length) return r.score >= LIKELY.noMustFloor;
+  return must.filter((h) => h.score > 0).length / must.length >= LIKELY.mustShare;
+}
 const STRENGTH_WEIGHT = { demonstrated: 1, listed: 0.6, inferred: 0.4 } as const;
 const TEXT_ONLY_WEIGHT = 0.35;
 const JUDGE_CLAIMS_CAP = 120;
@@ -578,7 +594,7 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
 }
 
 export type RunOutcome = {
-  status: "done" | "deferred" | "no_profile" | "not_approved";
+  status: "done" | "continuing" | "deferred" | "no_profile" | "not_approved";
   pool: number;
   judged: number;
 };
@@ -587,7 +603,12 @@ export type RunOutcome = {
 export async function runRequisitionMatch(
   orgId: string,
   requisitionId: string,
-  opts: { topK?: number; weights?: Partial<Record<FactorKey, number>> | null } = {},
+  opts: {
+    topK?: number;
+    weights?: Partial<Record<FactorKey, number>> | null;
+    /** Reviews this run (tests); defaults to REVIEW_BATCH. */
+    batch?: number;
+  } = {},
 ): Promise<RunOutcome> {
   const [rq] = await db
     .select({ status: requisitions.status })
@@ -631,6 +652,7 @@ export async function runRequisitionMatch(
       candidateId: c.id,
       coarseScore: String(r.score),
       coarseRank: i + j + 1,
+      likelyMatch: isLikelyMatch(r),
       factors: r.factors,
       knockouts: r.knockouts,
       computedAt: new Date(),
@@ -643,6 +665,7 @@ export async function runRequisitionMatch(
         set: {
           coarseScore: sql`excluded.coarse_score`,
           coarseRank: sql`excluded.coarse_rank`,
+          likelyMatch: sql`excluded.likely_match`,
           computedAt: sql`excluded.computed_at`,
           factors: sql`case when ${profileMatchScores.reviewStage} = 'judged' then ${profileMatchScores.factors} else excluded.factors end`,
           knockouts: sql`case when ${profileMatchScores.reviewStage} = 'judged' then ${profileMatchScores.knockouts} else excluded.knockouts end`,
@@ -650,11 +673,15 @@ export async function runRequisitionMatch(
       });
   }
 
-  // Requirement review for the top K whose profile changed (or never reviewed).
-  const top = coarse.slice(0, topK).filter(({ c }) => {
+  // Requirement review for every likely match and the top K, best first, whose
+  // profile changed (or was never reviewed) — REVIEW_BATCH per run.
+  const due = coarse.filter(({ c, r }, i) => {
+    if (i >= topK && !isLikelyMatch(r)) return false;
     const p = prior.get(c.id);
     return !p || p.stage !== "judged" || p.stamp !== c.stamp;
   });
+  const top = due.slice(0, opts.batch ?? REVIEW_BATCH);
+  const more = due.length > top.length;
   const { spendCapRefusal } = await import("../ai-spend-cap");
   let judged = 0;
   let deferred = false;
@@ -702,7 +729,10 @@ export async function runRequisitionMatch(
   await db
     .update(profileMatchRuns)
     .set({
-      status: deferred ? "queued" : "idle",
+      // Still likely matches to review: stay queued, the next tick continues.
+      status: deferred || more ? "queued" : "idle",
+      // Continuing goes to the back of the queue so other roles get their turn.
+      ...(more && !deferred ? { requestedAt: new Date() } : {}),
       poolSize: pool.length,
       judged: sql`${profileMatchRuns.judged} + ${judged}`,
       lastRunAt: new Date(),
@@ -710,7 +740,11 @@ export async function runRequisitionMatch(
       updatedAt: new Date(),
     })
     .where(eq(profileMatchRuns.requisitionId, requisitionId));
-  return { status: deferred ? "deferred" : "done", pool: pool.length, judged };
+  return {
+    status: deferred ? "deferred" : more ? "continuing" : "done",
+    pool: pool.length,
+    judged,
+  };
 }
 
 /** Mark a requisition for (re)ranking on the next tick. */

@@ -24,6 +24,7 @@ import { db } from "../server/db";
 import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 import { evaluateRanking, type EvaluationResult } from "./shortlist-eval";
+import { STRONG_FIT } from "../server/candidates/profile-match.server";
 
 export type { EvaluationResult };
 
@@ -37,7 +38,14 @@ export type RankedRequisition = {
   runStatus: string | null;
   lastRunAt: string | null;
   pool: number;
+  /** The quick scan found evidence for at least half the must-haves. */
+  likely: number;
+  /** Likely matches (or top-K) the AI has reviewed. */
   reviewed: number;
+  /** Likely matches still waiting for the AI review. */
+  waiting: number;
+  /** Reviewed with an overall score of STRONG_FIT or more. */
+  strong: number;
   shortlisted: number;
   topScore: number | null;
 };
@@ -64,6 +72,9 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
       .select({
         requisitionId: profileMatchScores.requisitionId,
         reviewed: sql<number>`count(*) filter (where ${profileMatchScores.reviewStage} = 'judged')::int`,
+        likely: sql<number>`count(*) filter (where ${profileMatchScores.likelyMatch})::int`,
+        waiting: sql<number>`count(*) filter (where ${profileMatchScores.likelyMatch} and ${profileMatchScores.reviewStage} <> 'judged')::int`,
+        strong: sql<number>`count(*) filter (where ${profileMatchScores.reviewStage} = 'judged' and ${profileMatchScores.overallScore} >= ${STRONG_FIT})::int`,
         shortlisted: sql<number>`count(*) filter (where ${profileMatchScores.decision} = 'shortlisted')::int`,
         top: sql<number | null>`max(${profileMatchScores.overallScore})`,
       })
@@ -87,7 +98,10 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
       runStatus: r.runStatus,
       lastRunAt: r.lastRunAt?.toISOString() ?? null,
       pool: r.pool,
+      likely: by.get(r.id)?.likely ?? 0,
       reviewed: by.get(r.id)?.reviewed ?? 0,
+      waiting: by.get(r.id)?.waiting ?? 0,
+      strong: by.get(r.id)?.strong ?? 0,
       shortlisted: by.get(r.id)?.shortlisted ?? 0,
       topScore: by.get(r.id)?.top ?? null,
     }));

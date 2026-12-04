@@ -1645,7 +1645,7 @@ erDiagram
 | `pooling_regions` | — | 5 | (orgId+name) |
 | `product_catalogue_commercials` | Organisations & masters | 8 | — |
 | `profile_match_runs` | — | 11 | — |
-| `profile_match_scores` | — | 19 | (requisitionId+candidateId) |
+| `profile_match_scores` | — | 20 | (requisitionId+candidateId) |
 | `rate_limit_hits` | — | 3 | — |
 | `requisition_board_postings` | — | 16 | (requisitionId+provider) |
 | `requisitions` | Requisitions & job content | 56 | (orgId+code) |

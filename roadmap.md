@@ -67,9 +67,13 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
       count as missing; the score is computed in code from the verdicts and tenant
       weights; reruns re-review only candidates whose profile changed; new evidence
       re-queues the organisation's requisitions. Merged, non-consented and portal-terms
-      people stay out of the pool. The pool-match agent's own limits are unchanged
-- [x] C2: Shortlists (`/shortlists`): every ranked role with pool / reviewed / shortlisted
-      counts; per role, candidates in score order with factor breakdown, per-requirement
+      people stay out of the pool. The pool-match agent's own limits are unchanged.
+      No good candidate dropped by the cut-off: every likely match (evidence for at least
+      half the must-haves) is AI-reviewed as well as the top K, 100 per run, the run staying
+      queued until all are done; spend cap still applies (migration 0114)
+- [x] C2: Shortlists (`/shortlists`): every ranked role as a funnel — scanned, likely
+      match, AI-checked, strong fit (75+), shortlisted, best score — with a badge for likely
+      matches still waiting; per role, candidates in score order with factor breakdown, per-requirement
       verdicts and the CV passages behind them, knock-outs and the rationale; Shortlist /
       Reject / Undo (recruiter-side roles, audited, recorded as training feedback when
       consented) — shortlisting adds the person to the role like a pool match, never moves an
