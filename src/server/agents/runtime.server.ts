@@ -217,6 +217,11 @@ type RejectionSubject = {
   type: "rejection";
   items: { applicationId: string; reason: string; expects?: string }[];
 };
+/** The final shortlist, in rank order: ticked go forward, nobody is rejected. */
+type ShortlistSubject = {
+  type: "shortlist";
+  items: { applicationId: string; reason: string; expects?: string }[];
+};
 type HiringDecisionSubject = {
   type: "hiring_decision";
   applicationId: string;
@@ -257,6 +262,7 @@ type GateSubject =
   | NewPanelistSubject
   | RecordSubject
   | RejectionSubject
+  | ShortlistSubject
   | HiringDecisionSubject
   | ScreeningDecisionSubject
   | OfferReleaseSubject
@@ -717,6 +723,7 @@ async function gateFor(orgId: string, subject: GateSubject): Promise<GateInfo | 
       subject: { ...subject, expects: row.stage },
     };
   }
+  if (subject.type === "shortlist") return shortlistGate(orgId, subject);
   if (subject.type === "rejection") {
     const ids = subject.items.map((i) => i.applicationId);
     const rows = await db
@@ -774,6 +781,47 @@ async function gateFor(orgId: string, subject: GateSubject): Promise<GateInfo | 
     return { error: `The job description is ${jd.status}, not waiting for review.` };
   }
   return { role: "department_head", status: jd.status };
+}
+
+/** Stages a shortlist may draw from: still being screened, never past it. */
+export const SHORTLIST_FROM = new Set(["applied", "ai_screened", "shortlisted", "reserve"]);
+
+async function shortlistGate(
+  orgId: string,
+  subject: ShortlistSubject,
+): Promise<GateInfo | { error: string }> {
+  const ids = [...new Set(subject.items.map((i) => i.applicationId))];
+  if (ids.length !== subject.items.length) return { error: "A candidate is listed twice." };
+  const rows = await db
+    .select({
+      id: applications.id,
+      stage: applications.stage,
+      requisitionId: applications.requisitionId,
+      name: candidates.fullName,
+    })
+    .from(applications)
+    .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+    .where(and(inArray(applications.id, ids), eq(applications.orgId, orgId)));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const missing = ids.filter((id) => !byId.has(id));
+  if (missing.length) return { error: `Applications not found: ${missing.join(", ")}` };
+  if (new Set(rows.map((r) => r.requisitionId)).size > 1)
+    return { error: "A shortlist is for one requisition; propose one per role." };
+  const past = rows.filter((r) => !SHORTLIST_FROM.has(r.stage));
+  if (past.length)
+    return {
+      error: `Leave out candidates already past screening or closed (${past.length}); list only applied, scored, shortlisted or kept-for-later candidates.`,
+    };
+  const items = subject.items.map((i) => ({ ...i, expects: byId.get(i.applicationId)!.stage }));
+  return {
+    role: null,
+    status: "batch",
+    toPrincipal: true,
+    detail: `Shortlist (${items.length}):\n${items
+      .map((i, n) => `${n + 1}. ${byId.get(i.applicationId)!.name} — ${i.reason}`)
+      .join("\n")}`,
+    subject: { type: "shortlist", items },
+  };
 }
 
 /**
@@ -1017,6 +1065,39 @@ async function performGate(
       candidateId: app.candidateId,
       body: `Screening recommendation (${subject.recommendation}) declined — kept in screening.${why ? ` Reason: ${why}` : ""}`,
     });
+    return;
+  }
+  if (subject.type === "shortlist") {
+    if (decision.status !== "approved") return; // declining moves nobody
+    const { moveStageCore } = await import("@/lib/pipeline.server");
+    const out = new Set(decision.leaveOut ?? []);
+    const ids = subject.items.map((i) => i.applicationId);
+    const now = await db
+      .select({ id: applications.id, stage: applications.stage })
+      .from(applications)
+      .where(and(inArray(applications.id, ids), eq(applications.orgId, orgId)));
+    const stageOf = new Map(now.map((a) => [a.id, a.stage]));
+    for (const item of subject.items) {
+      const stage = stageOf.get(item.applicationId);
+      // Skip anyone who moved since the shortlist was proposed.
+      if (!stage || (item.expects && stage !== item.expects)) continue;
+      if (out.has(item.applicationId)) {
+        // Left off by the reviewer: kept for later, never rejected.
+        if (stage === "shortlisted")
+          await moveStageCore(actor, {
+            applicationId: item.applicationId,
+            toStage: "reserve",
+            reason: "Left off the final shortlist",
+          });
+        continue;
+      }
+      if (stage === "shortlisted") continue;
+      await moveStageCore(actor, {
+        applicationId: item.applicationId,
+        toStage: "shortlisted",
+        reason: item.reason,
+      });
+    }
     return;
   }
   if (subject.type === "rejection") {
@@ -1414,6 +1495,8 @@ export type TaskDecision =
       outcome?: "proceed" | "hold" | undefined;
       /** A rejection batch approved in part: these applications are kept. */
       keep?: string[] | undefined;
+      /** A shortlist approved in part: these applications are left off it. */
+      leaveOut?: string[] | undefined;
     }
   | {
       status: "rejected";
@@ -2687,6 +2770,15 @@ async function applyDecision(
     return told(
       `The person chose to keep every candidate in this batch — nobody is rejected and they stay where they are.${reason} ` +
         "This is the decision, not a question: do not ask why, and do not propose rejecting these candidates again in this run. Carry on with the rest of your work.",
+    );
+  }
+  const subjectType = (task.proposedAction as { args?: { subject?: { type?: string } } } | null)
+    ?.args?.subject?.type;
+  if (task.status === "rejected" && subjectType === "shortlist") {
+    const reason = response["reason"] ? ` Their note: ${String(response["reason"])}` : "";
+    return told(
+      `The person did not approve this shortlist — nobody was moved.${reason} ` +
+        "Do not propose it again in this run and do not ask why. Finish with your summary.",
     );
   }
   if (task.status === "rejected") {

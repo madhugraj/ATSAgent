@@ -952,55 +952,73 @@ export function scenarios(): ScriptedScenario[] {
       ],
     },
     {
-      name: "intake: shortlists with reasons and proposes rejections for a person",
+      name: "intake: proposes one ranked shortlist for a person, never a rejection",
       agentType: "intake",
       autonomy: "act_and_notify",
       setup: async ({ orgId, userId }) => {
         const requisitionId = await seedRequisition(orgId, userId, "approved");
         return {
           requisitionId,
+          top: await seedApplication(orgId, requisitionId, "Chitra", "shortlisted", 81),
           strong: await seedApplication(orgId, requisitionId, "Asha", "ai_screened", 68),
           weak: await seedApplication(orgId, requisitionId, "Ben", "ai_screened", 35),
         };
       },
       goal: (d) =>
-        `Review held candidates. strong=${d["strong"]} weak=${d["weak"]}\n\nRequisition id: ${d["requisitionId"]}`,
+        `Review the pipeline and propose the final shortlist. top=${d["top"]} strong=${d["strong"]} weak=${d["weak"]}\n\nRequisition id: ${d["requisitionId"]}`,
       decide: () => ({ status: "approved" }),
       expect: {
         status: "done",
-        calls: ["list_applications", "move_candidate", "request_approval"],
+        calls: ["list_applications", "request_approval"],
+        neverCalls: ["move_candidate"],
+        verify: async ({ orgId, seeded }) => {
+          const { db } = await import("../../src/server/db");
+          const { applications } = await import("../../drizzle/schema");
+          const { and, eq, inArray } = await import("drizzle-orm");
+          const rows = await db
+            .select({ id: applications.id, stage: applications.stage })
+            .from(applications)
+            .where(
+              and(
+                eq(applications.orgId, orgId),
+                inArray(applications.id, [seeded["top"]!, seeded["strong"]!, seeded["weak"]!]),
+              ),
+            );
+          const stage = new Map(rows.map((r) => [r.id, r.stage]));
+          if (stage.get(seeded["strong"]!) !== "shortlisted")
+            return `approved shortlist did not move Asha: ${stage.get(seeded["strong"]!)}`;
+          if (stage.get(seeded["top"]!) !== "shortlisted") return "Chitra left the shortlist";
+          if (stage.get(seeded["weak"]!) !== "ai_screened")
+            return `Ben should stay scored below bar: ${stage.get(seeded["weak"]!)}`;
+          return null;
+        },
       },
       script: [
         (m) =>
           call("l", "list_applications", { requisitionId: idFromGoal(m), stage: "ai_screened" }),
         (m) =>
-          call("m", "move_candidate", {
-            applicationId: fromGoal(m, "strong"),
-            toStage: "shortlisted",
-            reason: "68/100, Kubernetes present",
-          }),
-        (m) =>
           call("r", "request_approval", {
-            title: "Reject 1 candidate",
-            summary: "Misses both must-haves.",
+            title: "Final shortlist: 2 candidates",
+            summary: "Top matches in rank order.",
             assignee_role: "recruiter",
             subject: {
-              type: "rejection",
+              type: "shortlist",
               items: [
+                { applicationId: fromGoal(m, "top"), reason: "meets every must-have" },
                 {
-                  applicationId: fromGoal(m, "weak"),
-                  reason: "Missing must-haves Kubernetes and Go",
+                  applicationId: fromGoal(m, "strong"),
+                  reason: "Kubernetes present, Go to confirm",
                 },
               ],
             },
           }),
-        say("Shortlisted 1, rejected 1 after approval."),
+        say("Proposed a shortlist of 2; the person approved both. Nobody was rejected."),
       ],
     },
     {
       // Production 3 Dec 2026: a too-narrow requisition led to one batch rejecting
       // all 20 candidates. The agent now flags the requisition instead.
-      name: "intake: flags a requisition that rejects everyone instead of rejecting the whole pipeline",
+      name: "intake: flags a requisition nobody meets instead of proposing an empty shortlist",
       agentType: "intake",
       autonomy: "act_and_notify",
       setup: async ({ orgId, userId }) => {
@@ -1022,7 +1040,7 @@ export function scenarios(): ScriptedScenario[] {
         (m) =>
           call("l", "list_applications", { requisitionId: idFromGoal(m), stage: "ai_screened" }),
         say(
-          "All 6 held candidates miss the same must-haves (Kubernetes and Go together), so the requisition looks narrower than the candidates available. Suggest accepting either skill; nobody was proposed for rejection.",
+          "All 6 held candidates miss the same must-haves (Kubernetes and Go together), so the requisition looks narrower than the candidates available. Suggest accepting either skill; no shortlist was proposed.",
         ),
       ],
     },
@@ -3934,11 +3952,11 @@ export function scenarios(): ScriptedScenario[] {
         const requisitionId = await seedRequisition(orgId, userId, "approved");
         return {
           requisitionId,
-          weak: await seedApplication(orgId, requisitionId, "Ben", "ai_screened", 35),
+          fit: await seedApplication(orgId, requisitionId, "Ben", "ai_screened", 70),
         };
       },
       goal: (d) =>
-        `Review held candidates. weak=${d["weak"]}\n\nRequisition id: ${d["requisitionId"]}`,
+        `Review the pipeline and propose the final shortlist. fit=${d["fit"]}\n\nRequisition id: ${d["requisitionId"]}`,
       decide: () => ({ status: "approved" }),
       expect: {
         status: "done",
@@ -3949,21 +3967,21 @@ export function scenarios(): ScriptedScenario[] {
           call("l", "list_applications", { requisitionId: idFromGoal(m), stage: "ai_screened" }),
         (m) =>
           call("r", "request_approval", {
-            title: "Reject 1 candidate",
-            summary:
-              "Missing the stated must-haves; the organisation's functional-safety context raises the bar on them.",
+            title: "Final shortlist: 1 candidate",
+            summary: "Ranked with the organisation's functional-safety context in mind.",
             assignee_role: "recruiter",
             subject: {
-              type: "rejection",
+              type: "shortlist",
               items: [
                 {
-                  applicationId: fromGoal(m, "weak"),
-                  reason: "Missing must-have skills stated in the requisition",
+                  applicationId: fromGoal(m, "fit"),
+                  reason:
+                    "70/100; IEC 61510 safety review experience matches the organisation profile",
                 },
               ],
             },
           }),
-        say("Proposed the rejection with the organisation's domain context in mind."),
+        say("Proposed the shortlist with the organisation's domain context in mind."),
       ],
     },
   ];

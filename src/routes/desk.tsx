@@ -87,6 +87,7 @@ import {
 } from "@/lib/agents.functions";
 import { withStepUp } from "@/lib/step-up-client";
 import { RejectionBatch } from "@/components/agents/RejectionBatch";
+import { ShortlistBatch } from "@/components/agents/ShortlistBatch";
 import { CandidatePick, pickedArgs } from "@/components/agents/CandidatePick";
 import { extractResumeText } from "@/lib/cv-extract";
 import {
@@ -2867,6 +2868,13 @@ function RankedCard({
   );
 }
 
+/** A decided card's badge: keeping everyone in a rejection batch is not a decline. */
+function taskStatusLabel(status: string, subject: string): string {
+  if (status === "rejected" && subject === "rejection") return "Kept everyone";
+  if (status === "rejected" && subject === "shortlist") return "Not now";
+  return TASK_STATUS[status] ?? status;
+}
+
 const TASK_STATUS: Record<string, string> = {
   open: "Waiting for you",
   approved: "Approved",
@@ -2938,6 +2946,9 @@ function TaskCard({
   // A rejection batch: everyone ticked is rejected; untick to keep someone.
   const batch = status === "open" ? conv.taskCandidates?.[taskId] : undefined;
   const [kept, setKept] = useState<Set<string>>(new Set());
+  // The final shortlist: everyone ticked goes forward; untick to leave someone off.
+  const shortlist = status === "open" ? conv.taskShortlists?.[taskId] : undefined;
+  const [leftOut, setLeftOut] = useState<Set<string>>(new Set());
   // An approval naming candidates (e.g. invite past candidates): ticked are included.
   const pick = status === "open" ? conv.taskPicks?.[taskId] : undefined;
   const [left, setLeft] = useState<Set<string>>(new Set());
@@ -2976,7 +2987,7 @@ function TaskCard({
           }
           className="ml-auto"
         >
-          {TASK_STATUS[status] ?? status}
+          {taskStatusLabel(status, subjectOf(card))}
         </Badge>
       </div>
       {locked ? (
@@ -3000,7 +3011,27 @@ function TaskCard({
           ))}
         </dl>
       ) : null}
-      {batch ? (
+      {shortlist ? (
+        <>
+          <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
+            {String(card["body"] ?? "")
+              .split(/\n*Shortlist \(\d+\)/)[0]!
+              .trim()}
+          </p>
+          <ShortlistBatch
+            candidates={shortlist}
+            leftOut={leftOut}
+            onToggle={(id) =>
+              setLeftOut((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })
+            }
+          />
+        </>
+      ) : batch ? (
         <>
           <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
             {String(card["body"] ?? "")
@@ -3244,10 +3275,20 @@ function TaskCard({
                 busy ||
                 locked ||
                 (!!batch && kept.size >= batch.length) ||
+                (!!shortlist && leftOut.size >= shortlist.length) ||
                 (!!pick && left.size >= pick.rows.length)
               }
               onClick={() => {
-                if (pick) void decide({ status: "approved", args: pickedArgs(pick, left) });
+                if (shortlist) {
+                  const names = shortlist
+                    .filter((c) => leftOut.has(c.applicationId))
+                    .map((c) => c.name);
+                  void decide({
+                    status: "approved",
+                    leaveOut: [...leftOut],
+                    ...(names.length ? { comment: `Left off: ${names.join(", ")}.` } : {}),
+                  });
+                } else if (pick) void decide({ status: "approved", args: pickedArgs(pick, left) });
                 else if (batch && kept.size) {
                   const names = batch.filter((c) => kept.has(c.applicationId)).map((c) => c.name);
                   void decide({
@@ -3258,21 +3299,23 @@ function TaskCard({
                 } else void decide({ status: "approved" });
               }}
             >
-              {batch
-                ? `Reject ${batch.length - kept.size} ${batch.length - kept.size === 1 ? "candidate" : "candidates"}`
-                : pick
-                  ? `Approve for ${pick.rows.length - left.size} ${pick.rows.length - left.size === 1 ? "candidate" : "candidates"}`
-                  : panel
-                    ? "Approve this panel"
-                    : extraRound
-                      ? "Approve — add this round"
-                      : review
-                        ? "Approve — go with the panel"
-                        : screening
-                          ? proceed
-                            ? "Approve — move to interview (L1)"
-                            : "Approve — put on hold"
-                          : "Approve"}
+              {shortlist
+                ? `Shortlist ${shortlist.length - leftOut.size} ${shortlist.length - leftOut.size === 1 ? "candidate" : "candidates"}`
+                : batch
+                  ? `Reject ${batch.length - kept.size} ${batch.length - kept.size === 1 ? "candidate" : "candidates"}`
+                  : pick
+                    ? `Approve for ${pick.rows.length - left.size} ${pick.rows.length - left.size === 1 ? "candidate" : "candidates"}`
+                    : panel
+                      ? "Approve this panel"
+                      : extraRound
+                        ? "Approve — add this round"
+                        : review
+                          ? "Approve — go with the panel"
+                          : screening
+                            ? proceed
+                              ? "Approve — move to interview (L1)"
+                              : "Approve — put on hold"
+                            : "Approve"}
             </Button>
             {panel || extraRound ? (
               <Button
@@ -3314,16 +3357,20 @@ function TaskCard({
                 // Keeping everyone needs no reason: nobody is rejected.
                 batch
                   ? decide({ status: "rejected", reason: "Kept everyone." })
-                  : setDeclining(true)
+                  : shortlist
+                    ? decide({ status: "rejected", reason: "Not now." })
+                    : setDeclining(true)
               }
             >
               {batch
                 ? "Keep everyone"
-                : screening
-                  ? "Decline"
-                  : sendable
-                    ? "Decline (final)"
-                    : "Decline"}
+                : shortlist
+                  ? "Not now"
+                  : screening
+                    ? "Decline"
+                    : sendable
+                      ? "Decline (final)"
+                      : "Decline"}
             </Button>
             <Link to="/agents" className="self-center text-xs text-primary underline">
               Review or edit in Agent decisions

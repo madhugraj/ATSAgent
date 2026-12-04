@@ -62,6 +62,18 @@ export const HITL_TOOLS = {
               .max(50),
           }),
           z.object({
+            type: z.literal("shortlist"),
+            items: z
+              .array(
+                z.object({
+                  applicationId: z.string().uuid(),
+                  reason: z.string().min(3).max(300),
+                }),
+              )
+              .min(1)
+              .max(60),
+          }),
+          z.object({
             type: z.literal("org_profile"),
             versionId: z.string().uuid(),
           }),
@@ -80,7 +92,7 @@ export const HITL_TOOLS = {
         ])
         .optional()
         .describe(
-          "What the approval is for. An offer, requisition or JD version: approving or declining in the inbox performs the real approval step, and the approver role comes from where the item is in its chain. A rejection batch: the listed candidates are rejected with their reasons only if the person approves. A screening decision (one candidate whose screening is graded): approving moves them to the first interview round (proceed) or on hold (hold); declining keeps them in screening. An organisation profile version: approving performs the real approval by the HR head or an owner. Pay conventions (a proposal of the organisation's pay zones, regions, reporting currency and tolerance): approving applies them. A labour policy finding (a change found on an official source, with its quote): approving makes its rule one of the organisation's rules.",
+          "What the approval is for. An offer, requisition or JD version: approving or declining in the inbox performs the real approval step, and the approver role comes from where the item is in its chain. A rejection batch: the listed candidates are rejected with their reasons only if the person approves. A shortlist (candidates in rank order, best first, each with a one-line reason): the person ticks who goes forward — ticked candidates move to shortlisted, unticked ones already shortlisted are kept for later; nobody is rejected. A screening decision (one candidate whose screening is graded): approving moves them to the first interview round (proceed) or on hold (hold); declining keeps them in screening. An organisation profile version: approving performs the real approval by the HR head or an owner. Pay conventions (a proposal of the organisation's pay zones, regions, reporting currency and tolerance): approving applies them. A labour policy finding (a change found on an official source, with its quote): approving makes its rule one of the organisation's rules.",
         ),
     }),
   },
