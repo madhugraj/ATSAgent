@@ -25,6 +25,11 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## Talent pool paged on the server (2026-12-04, perf plan Phase 2)
+
+- [x] The Talent pool page asks the server for one page of 100 rows (`poolPage`, `src/lib/pool.functions.ts`, org-scoped). Filtering uses the same views, search and column filters as before (`src/lib/pool-table.ts`). The server also returns the counts, the filter options and the ids of every match, so select-all and bulk actions still cover the whole result. "Show more" loads the next page. CSV export asks for the whole filtered list. The page no longer downloads every candidate, application, score and verification. "Incomplete parsing" now counts work history from the stored history length; the slim list had been flagging everyone.
+- [ ] Next: home summary in SQL, and a single call per candidate page for cost and negotiation data.
+
 ## Agent grants per organisation (2026-12-04)
 
 - `org_agent_grants` (migration 0109): an organisation runs only the stock agents the platform granted, those its granted workflows use, and Aditi; the rest show **Locked** in Agent settings. Enforced in `loadPolicy`, `startRun`, each run leg and `saveAgentPolicy`; platform Organisations → **Agents** dialog grants and revokes (audited); approving a registration grants the standard hiring set. Existing organisations keep every agent they had switched on. Health rule `harness.agent_locked`. Next: an organisation-side "Request access" on a locked agent.
