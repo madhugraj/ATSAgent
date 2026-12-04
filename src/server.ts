@@ -16,7 +16,7 @@ import {
   statusClass,
 } from "./server/http-metrics";
 import { log } from "./server/log";
-import { allowRequest, AUTH_RATE_LIMIT, RATE_LIMIT } from "./server/rate-limit";
+import { allowInMemory, allowRequest, AUTH_RATE_LIMIT, RATE_LIMIT } from "./server/rate-limit";
 import { env } from "./server/env";
 import {
   contextFromHeaders,
@@ -384,6 +384,8 @@ function tooManyRequests(): Response {
  * restarted. A blocked event loop still fails it, which is what we want.
  */
 const HEALTHZ_PATH = "/healthz";
+/** Per pod per minute; kubelet probes are ~20/min, a scraper more. */
+const HEALTHZ_RATE_LIMIT = 600;
 
 function healthzResponse(): Response {
   return new Response("ok", {
@@ -432,16 +434,25 @@ export default {
       const csrf = request.method !== "OPTIONS" ? csrfGuard(request, url.pathname) : null;
       if (csrf) {
         response = csrf;
+      } else if (url.pathname === HEALTHZ_PATH) {
+        // Probes from every pod share one caller key ("unknown"), so the shared
+        // 60/min budget would start failing them during a rollout; and the
+        // shared limiter writes to Postgres, which a probe must never need.
+        // Its own in-memory, per-pod budget keeps it limited without either.
+        response = allowInMemory(
+          `${clientIp(request)}:${HEALTHZ_PATH}`,
+          Date.now(),
+          HEALTHZ_RATE_LIMIT,
+        )
+          ? healthzResponse()
+          : tooManyRequests();
       } else if (request.method !== "OPTIONS" && isAgentApiPath(url.pathname)) {
         response = (await allowRequest(`${clientIp(request)}:${url.pathname}`))
           ? await agentApiResponse(request, url)
           : tooManyRequests();
       } else if (
         request.method !== "OPTIONS" &&
-        (isPublicApiPath(url.pathname) ||
-          isServerFnPath(url.pathname) ||
-          group === "metrics" ||
-          url.pathname === HEALTHZ_PATH)
+        (isPublicApiPath(url.pathname) || isServerFnPath(url.pathname) || group === "metrics")
       ) {
         response = (await allowRequest(`${clientIp(request)}:${url.pathname}`))
           ? await handle(request, url, env, ctx)
