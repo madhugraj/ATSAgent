@@ -378,8 +378,23 @@ function tooManyRequests(): Response {
   );
 }
 
+/**
+ * Liveness/readiness probe target. Answers from the process alone — no DB, no
+ * SSR, no auth — so a slow page or a busy database never gets a healthy pod
+ * restarted. A blocked event loop still fails it, which is what we want.
+ */
+const HEALTHZ_PATH = "/healthz";
+
+function healthzResponse(): Response {
+  return new Response("ok", {
+    status: 200,
+    headers: { "content-type": "text/plain", "cache-control": "no-store" },
+  });
+}
+
 async function handle(request: Request, url: URL, env: unknown, ctx: unknown): Promise<Response> {
   try {
+    if (url.pathname === HEALTHZ_PATH) return healthzResponse();
     if (url.pathname === "/metrics") return metricsResponse(request);
 
     const handler = await getServerEntry();
@@ -423,7 +438,10 @@ export default {
           : tooManyRequests();
       } else if (
         request.method !== "OPTIONS" &&
-        (isPublicApiPath(url.pathname) || isServerFnPath(url.pathname) || group === "metrics")
+        (isPublicApiPath(url.pathname) ||
+          isServerFnPath(url.pathname) ||
+          group === "metrics" ||
+          url.pathname === HEALTHZ_PATH)
       ) {
         response = (await allowRequest(`${clientIp(request)}:${url.pathname}`))
           ? await handle(request, url, env, ctx)

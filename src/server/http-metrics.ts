@@ -36,6 +36,8 @@ export const SLI_GROUPS: readonly RouteGroup[] = ["server_fn", "page", "api_publ
 export function routeGroup(path: string): RouteGroup {
   if (path === "/_serverFn" || path.startsWith("/_serverFn/")) return "server_fn";
   if (path === "/metrics") return "metrics";
+  // Probe traffic (every few seconds per pod) is not user load.
+  if (path === "/healthz") return "static";
   if (path === "/api/public" || path.startsWith("/api/public/")) return "api_public";
   if (path === "/api/auth" || path.startsWith("/api/auth/")) return "api_auth";
   if (path === "/api" || path.startsWith("/api/")) return "api";

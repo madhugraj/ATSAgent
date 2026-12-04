@@ -47,13 +47,23 @@ spec:
             {{- range $k, $v := .Values.env.plain }}
             - { name: {{ $k }}, value: {{ $v | quote }} }
             {{- end }}
+          # /healthz answers from the process alone (src/server.ts). Probing "/"
+          # rendered the dashboard against the DB with a 1s timeout, so a busy
+          # pod failed liveness and was restarted mid-request (2026-12-04 RCA).
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
           readinessProbe:
-            httpGet: { path: /, port: http }
-            initialDelaySeconds: 5
+            httpGet: { path: /healthz, port: http }
             periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
           livenessProbe:
-            httpGet: { path: /, port: http }
-            initialDelaySeconds: 20
+            httpGet: { path: /healthz, port: http }
             periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             {{- toYaml .Values.app.resources | nindent 12 }}

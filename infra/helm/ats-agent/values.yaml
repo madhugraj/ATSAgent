@@ -92,6 +92,9 @@ app:
     minReplicas: 2
     maxReplicas: 6
     targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
 
 parser:
   replicas: 2
