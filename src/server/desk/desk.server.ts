@@ -1275,35 +1275,43 @@ export async function reuseJdIfChosen(orgId: string, requisitionId: string): Pro
   const conv = await conversationForRequisition(orgId, requisitionId);
   if (!conv?.reuseJdFrom) return false;
   const [have] = await db
-    .select({ id: jobDescriptions.id })
+    .select({ status: jobDescriptions.status })
     .from(jobDescriptions)
     .where(and(eq(jobDescriptions.requisitionId, requisitionId), eq(jobDescriptions.orgId, orgId)))
+    .orderBy(desc(jobDescriptions.version))
     .limit(1);
-  if (have) return true;
+  // A version under review or approved is handled; a draft or sent-back one goes to the JD agent.
+  if (have) return have.status === "pending_dh" || have.status === "approved";
   const src = await latestApprovedJd(orgId, conv.reuseJdFrom);
   if (!src) return false;
   const { actorFor, saveJobDescriptionCore } = await import("@/lib/requisitions.server");
   // The person chose the reuse in their thread: file it as theirs, not the agent's.
-  const { via: _via, ...actor } = await actorFor(orgId, conv.createdBy);
-  const saved = await saveJobDescriptionCore(
-    actor,
-    {
-      requisitionId,
-      jd: {
-        purpose: src.purpose ?? "",
-        responsibilities: src.responsibilities ?? "",
-        must_have: src.mustHave ?? [],
-        good_to_have: src.goodToHave ?? [],
-        qualifications: src.qualifications ?? "",
-        success_factors: src.successFactors ?? "",
-        reporting_to: src.reportingTo ?? "",
-        full_text: src.fullText ?? "",
+  let saved: { id: string };
+  try {
+    const { via: _via, ...actor } = await actorFor(orgId, conv.createdBy);
+    saved = await saveJobDescriptionCore(
+      actor,
+      {
+        requisitionId,
+        jd: {
+          purpose: src.purpose ?? "",
+          responsibilities: src.responsibilities ?? "",
+          must_have: src.mustHave ?? [],
+          good_to_have: src.goodToHave ?? [],
+          qualifications: src.qualifications ?? "",
+          success_factors: src.successFactors ?? "",
+          reporting_to: src.reportingTo ?? "",
+          full_text: src.fullText ?? "",
+        },
+        templateId: src.templateId,
+        templateName: src.templateName,
       },
-      templateId: src.templateId,
-      templateName: src.templateName,
-    },
-    { forceReview: true },
-  );
+      { forceReview: true },
+    );
+  } catch {
+    // The person left, or the older JD fails today's checks: draft a fresh one instead.
+    return false;
+  }
   const [srcReq] = await db
     .select({ code: requisitions.code })
     .from(requisitions)
@@ -1325,7 +1333,7 @@ export async function reuseJdIfChosen(orgId: string, requisitionId: string): Pro
   });
   await postMessage(conv, {
     role: "desk",
-    body: `The requisition is approved. The approved job description of ${srcReq?.code ?? "the earlier role"} is filed for this role and waits for the department head's review.`,
+    body: `The approved job description of ${srcReq?.code ?? "the earlier role"} is filed for this role and waits for the department head's review.`,
   });
   return true;
 }
