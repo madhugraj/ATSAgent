@@ -114,7 +114,7 @@ export async function parseCv(
       "employer or, failing that, of their most recent institution. Return null only when the resume names no city " +
       "anywhere. current_employer: the company of the newest employment_history entry. " +
       "Use null when a field is genuinely absent. Never invent values. URLs must be real URLs read from the resume — never fabricate one.",
-    prompt: untrusted("resume", resumeText.slice(0, 20000)),
+    prompt: untrusted("resume", resumeText.slice(0, 60000)),
     orgId,
     feature: "resume_parse",
     schema: ParsedCvSchema,
