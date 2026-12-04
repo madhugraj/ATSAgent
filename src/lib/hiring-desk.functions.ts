@@ -689,7 +689,7 @@ export const acceptDeskProposal = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
-    const conv = await accessible(context, data.id);
+    const conv = await accessible(context, data.id, { intake: true });
     await needsAiKey(context.orgId);
     await echoClick(conv, "Use these");
     const { applyProposal } = await import("../server/desk/desk.server");
@@ -747,7 +747,7 @@ export const researchDeskRole = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
-    const conv = await accessible(context, data.id);
+    const conv = await accessible(context, data.id, { intake: true });
     await needsAiKey(context.orgId);
     const words = { skills: "the skills", experience: "the experience", budget: "the budget" };
     const asked = data.fields.map((f) => words[f]);

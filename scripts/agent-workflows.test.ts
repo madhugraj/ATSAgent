@@ -276,7 +276,8 @@ describe("access", () => {
     // conversation view reads.
     // The one exception: answers to the run's intake while the thread gathers the hiring details.
     expect(src).toContain('if (!opts.read && !(opts.intake && conv.status === "gathering"))');
-    expect(src.match(/intake: true/g)?.length ?? 0).toBe(2);
+    // Replies, the hiring-manager pick, market research and accepting it.
+    expect(src.match(/intake: true/g)?.length ?? 0).toBe(4);
     const reads = src.match(/accessible\(context, id, \{ read: true \}\)/g)?.length ?? 0;
     expect(reads).toBe(2);
     expect(src.match(/accessible\([^)]*read: true/g)?.length ?? 0).toBe(reads);
