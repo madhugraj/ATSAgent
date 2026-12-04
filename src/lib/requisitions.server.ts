@@ -665,7 +665,11 @@ export async function saveJobDescriptionCore(
     templateName?: string | null;
   },
   /** Bulk JD import under the auto-approve policy only (see AutoApproveGrant). */
-  opts: { autoApprove?: AutoApproveGrant | undefined } = {},
+  opts: {
+    autoApprove?: AutoApproveGrant | undefined;
+    /** Always route to the department head (a JD reused from another role). */
+    forceReview?: boolean;
+  } = {},
 ): Promise<{ id: string; version: number; status: "approved" | "pending_dh" }> {
   const [requisition] = await db
     .select({ id: requisitions.id, status: requisitions.status })
@@ -676,6 +680,7 @@ export async function saveJobDescriptionCore(
   // One-level organisations: the requisition's approval covered the role, so a
   // JD for an approved requisition is approved as it is saved.
   const coveredByReqApproval =
+    !opts.forceReview &&
     requisition.status === "approved" &&
     (await approvalLevelsFor(actor.orgId, input.requisitionId)) === 1;
 

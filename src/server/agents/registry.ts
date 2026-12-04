@@ -169,6 +169,9 @@ const ALLOWED_PREFIX = /^(propose|request|submit)_/;
 export const SUBMISSION_TOOLS: ReadonlySet<string> = new Set([
   "submit_requisition_for_approval",
   "submit_jd_version",
+  // Files another role's approved JD as the next version, pending the department
+  // head's jd gate exactly like submit_jd_version (saveJobDescriptionCore).
+  "submit_reused_jd",
   "submit_offer_for_approval",
   "submit_profile_version",
   "propose_profile_items",

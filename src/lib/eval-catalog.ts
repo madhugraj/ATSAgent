@@ -170,6 +170,16 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
       "It asks the department head to approve that version.",
     ],
   },
+  "jd: reuses the approved JD of the same role instead of drafting a duplicate": {
+    title: "Reuses the approved job description of the same role",
+    situation:
+      "An approved requisition, and an earlier requisition for the same role already has an approved job description.",
+    checks: [
+      "It checks the organisation's approved job descriptions before writing one.",
+      "It files the earlier approved description, word for word, instead of drafting a duplicate.",
+      "It asks the department head to approve that version.",
+    ],
+  },
   "publishing: posts internally and puts the external post up for review": {
     title: "Posts the role internally; external posts wait for the HR head",
     situation: 'An approved role. The HR head declines the LinkedIn post ("Not this week").',

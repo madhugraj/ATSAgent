@@ -14,7 +14,7 @@
  */
 import { rupees } from "@/lib/money";
 import { isCurrencyCode } from "@/lib/iso";
-import { and, desc, eq, ilike, inArray, or } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, ne, or } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "../db";
@@ -481,6 +481,141 @@ export function registerPhase1Tools(): void {
         comment: "Submitted by the requisition agent.",
       });
       return { ok: true, status: "pending_dh" };
+    },
+  });
+
+  registerTool({
+    name: "find_similar_jds",
+    description:
+      "Approved job descriptions of the organisation's other requisitions with a similar title — check before drafting so the same role is not written twice. Returns each one's requisition code, title, experience band, purpose and must-haves.",
+    input: RequisitionId,
+    risk: "read",
+    capability: "pipeline.requisitions",
+    run: async (ctx, i) => {
+      const r = await loadRequisition(ctx.orgId, i.requisitionId);
+      const words = r.title
+        .split(/\s+/)
+        .map((w) => w.replace(/[^\p{L}\p{N}+#.-]/gu, ""))
+        .filter((w) => w.length >= 3)
+        .slice(0, 5);
+      if (!words.length) return [];
+      const rows = await db
+        .select({
+          requisitionId: requisitions.id,
+          code: requisitions.code,
+          title: requisitions.title,
+          experienceMin: requisitions.experienceMin,
+          experienceMax: requisitions.experienceMax,
+          location: requisitions.location,
+          jdVersion: jobDescriptions.version,
+          purpose: jobDescriptions.purpose,
+          mustHave: jobDescriptions.mustHave,
+        })
+        .from(jobDescriptions)
+        .innerJoin(
+          requisitions,
+          and(
+            eq(requisitions.id, jobDescriptions.requisitionId),
+            eq(requisitions.orgId, ctx.orgId),
+          ),
+        )
+        .where(
+          and(
+            eq(jobDescriptions.orgId, ctx.orgId),
+            eq(jobDescriptions.status, "approved"),
+            ne(jobDescriptions.requisitionId, r.id),
+            // A role the organisation rejected is no template for a new one.
+            ne(requisitions.status, "rejected"),
+            or(...words.map((w) => ilike(requisitions.title, `%${w}%`))),
+          ),
+        )
+        .orderBy(desc(jobDescriptions.createdAt))
+        .limit(20);
+      // One (the latest approved) per requisition, at most five.
+      const seen = new Set<string>();
+      return rows
+        .filter((x) => !seen.has(x.requisitionId) && seen.add(x.requisitionId))
+        .slice(0, 5)
+        .map((x) => ({ ...x, purpose: (x.purpose ?? "").slice(0, 400) }));
+    },
+  });
+
+  registerTool({
+    name: "submit_reused_jd",
+    description:
+      "File another requisition's approved job description, word for word, as this requisition's next version for Department Head review — use it instead of drafting when find_similar_jds shows the same role (same title, level and must-haves). A person still approves it.",
+    input: RequisitionId.extend({ sourceRequisitionId: z.string().uuid() }),
+    risk: "write",
+    capability: "pipeline.requisitions",
+    describe: () => "Reuse an approved job description from a similar role",
+    run: async (ctx, i) => {
+      const r = await loadRequisition(ctx.orgId, i.requisitionId);
+      if (!["approved", "pending_dh", "pending_hr", "pending_cbo"].includes(r.status)) {
+        throw new Error(
+          `The requisition is ${r.status}; JDs are filed for submitted or approved requisitions.`,
+        );
+      }
+      if (i.sourceRequisitionId === r.id) throw new Error("Pick another requisition's JD.");
+      // Reuse is for a role's first JD. A version sent back for changes is
+      // revised with submit_jd_version — reusing again would ignore the feedback.
+      const [latest] = await db
+        .select({ status: jobDescriptions.status })
+        .from(jobDescriptions)
+        .where(and(eq(jobDescriptions.requisitionId, r.id), eq(jobDescriptions.orgId, ctx.orgId)))
+        .orderBy(desc(jobDescriptions.version))
+        .limit(1);
+      if (latest)
+        throw new Error(
+          "This requisition already has a JD version — revise it with submit_jd_version (address the reviewer's feedback) instead of reusing another role's JD.",
+        );
+      const src = await loadRequisition(ctx.orgId, i.sourceRequisitionId);
+      if (src.status === "rejected")
+        throw new Error(`${src.code} was rejected; its JD is not reused.`);
+      const [jd] = await db
+        .select()
+        .from(jobDescriptions)
+        .where(
+          and(
+            eq(jobDescriptions.requisitionId, src.id),
+            eq(jobDescriptions.orgId, ctx.orgId),
+            eq(jobDescriptions.status, "approved"),
+          ),
+        )
+        .orderBy(desc(jobDescriptions.version))
+        .limit(1);
+      if (!jd) throw new Error(`${src.code} has no approved job description to reuse.`);
+      const { saveJobDescriptionCore } = await import("@/lib/requisitions.server");
+      const saved = await saveJobDescriptionCore(await actor(ctx), {
+        requisitionId: r.id,
+        jd: {
+          purpose: jd.purpose ?? "",
+          responsibilities: jd.responsibilities ?? "",
+          must_have: jd.mustHave ?? [],
+          good_to_have: jd.goodToHave ?? [],
+          qualifications: jd.qualifications ?? "",
+          success_factors: jd.successFactors ?? "",
+          reporting_to: jd.reportingTo ?? "",
+          full_text: jd.fullText ?? "",
+        },
+        templateId: jd.templateId,
+        templateName: jd.templateName,
+      },
+      // Another role's JD may carry its own band, location or reporting line:
+      // a person always checks it, even where the requisition's approval covers a draft.
+      { forceReview: true },
+      );
+      const { writeAudit } = await import("../audit");
+      await writeAudit({
+        actor: `agent:jd:${ctx.runId}`,
+        orgId: ctx.orgId,
+        action: "jd.reused",
+        entityType: "job_description",
+        entityId: saved.id,
+        detail: { requisition_id: r.id, source_requisition: src.code, source_jd_id: jd.id },
+      });
+      const { postFiledJd } = await import("../desk/desk.server");
+      await postFiledJd(ctx.orgId, ctx.runId, saved.id, false);
+      return { jdId: saved.id, version: saved.version, status: saved.status, reusedFrom: src.code };
     },
   });
 
