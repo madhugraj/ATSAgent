@@ -33,8 +33,6 @@ import {
 import { requireRouteCapability } from "@/lib/route-guard";
 import { parseResume } from "@/lib/matching.functions";
 import { verifyCandidates } from "@/lib/verification.functions";
-import { getResumeDownloadUrl } from "@/lib/resume.functions";
-import { downloadResume } from "@/lib/resume-download";
 import { createCandidate, deleteCandidates } from "@/lib/candidates.functions";
 import { sourceLabel as channelSourceLabel, UPLOAD_SOURCES } from "@/lib/job-channels";
 import { CvUpload } from "@/components/CvUpload";
@@ -282,7 +280,6 @@ function Candidates() {
   const verifs = useQuery(verificationsQuery);
   const parse = useServerFn(parseResume);
   const reverify = useServerFn(verifyCandidates);
-  const getResumeUrl = useServerFn(getResumeDownloadUrl);
   const removeCandidates = useServerFn(deleteCandidates);
   const assignOwner = useServerFn(setCandidateOwner);
   const fetchTeam = useServerFn(poolTeam);

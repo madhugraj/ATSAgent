@@ -17,10 +17,7 @@ type View =
   | { kind: "none"; payload: Payload };
 
 function bytesOf(base64: string): Uint8Array {
-  const binary = window.atob(base64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
-  return out;
+  return Uint8Array.from(window.atob(base64), (ch) => ch.charCodeAt(0));
 }
 
 const isPdf = (p: Payload) => /pdf/i.test(p.contentType) || /\.pdf$/i.test(p.filename);
