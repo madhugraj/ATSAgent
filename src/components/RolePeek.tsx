@@ -12,7 +12,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { inr, StatusBadge } from "@/components/ats";
+import { money, StatusBadge } from "@/components/ats";
 
 /**
  * The role title, clickable everywhere it appears. Opens the job description
@@ -52,7 +52,14 @@ export function RolePeek({ requisition }: { requisition: Requisition }) {
 
         <div className="grid gap-3 sm:grid-cols-3">
           <Fact label="Experience" value={`${r.experience_min}–${r.experience_max} yrs`} />
-          <Fact label="Budget" value={r.budget_ctc ? inr(Number(r.budget_ctc)) : "Not set"} />
+          <Fact
+            label="Budget"
+            value={
+              r.budget_ctc
+                ? money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)
+                : "Not set"
+            }
+          />
           <Fact label="Hiring manager" value={r.hiring_manager || "Not assigned"} />
         </div>
 

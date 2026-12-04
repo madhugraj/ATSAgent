@@ -11,7 +11,8 @@ import {
   requisitionsQuery,
 } from "@/lib/data";
 import { canonical } from "@/lib/lifecycle";
-import { StatCard, inr } from "@/components/ats";
+import { StatCard, money } from "@/components/ats";
+import { useOrg } from "@/hooks/useOrg";
 
 const OPEN_REQ = new Set(["approved", "pending_dh", "pending_hr", "pending_cbo", "draft"]);
 
@@ -27,6 +28,7 @@ function days(from: string | null, to: string | null) {
 export function LeadershipBoard({ scope }: { scope: "CHRO" | "HR head" }) {
   const reqs = useQuery(requisitionsQuery);
   const apps = useQuery(applicationsQuery);
+  const orgCurrency = useOrg().org?.currency || "INR";
   const offers = useQuery(offersQuery);
   const cands = useQuery(candidatesQuery);
   const depts = useQuery(departmentsQuery);
@@ -118,10 +120,10 @@ export function LeadershipBoard({ scope }: { scope: "CHRO" | "HR head" }) {
         />
         <StatCard
           label="Salary commitment"
-          value={inr(m.committedCtc)}
+          value={money(m.committedCtc, orgCurrency)}
           hint={
             m.budgetedCost
-              ? `Departmental budget ${inr(m.budgetedCost)}`
+              ? `Departmental budget ${money(m.budgetedCost, orgCurrency)}`
               : "No departmental budget set"
           }
           tone={m.budgetedCost && m.committedCtc > m.budgetedCost ? "destructive" : "default"}
