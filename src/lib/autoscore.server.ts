@@ -6,6 +6,7 @@
  * AI-driven stage transitions are journaled in stage_events with actor "ai"
  * so the pipeline history stays complete and auditable.
  */
+import type { EmploymentRow } from "./career";
 import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { db } from "../server/db";
@@ -187,6 +188,10 @@ export async function scoreUnscored(opts: {
                 experienceYears: Number(cand.experienceYears ?? 0),
                 education: cand.education,
                 resumeText: cand.resumeText,
+                // Parsed at intake; the scorer reuses it instead of re-extracting.
+                employmentHistory: Array.isArray(cand.employmentHistory)
+                  ? (cand.employmentHistory as EmploymentRow[])
+                  : null,
                 linkedinUrl: cand.linkedinUrl ?? links.linkedinUrl,
                 githubUrl: cand.githubUrl ?? links.githubUrl,
                 websiteUrl: cand.websiteUrl ?? links.websiteUrl,
