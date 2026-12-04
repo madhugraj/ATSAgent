@@ -29,6 +29,7 @@ import {
   verificationsQuery,
   type Application,
   type Candidate,
+  candidateQuery,
 } from "@/lib/data";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { parseResume } from "@/lib/matching.functions";
@@ -662,6 +663,12 @@ function Candidates() {
 
   /** Master-detail: the dossier follows the selected row, defaulting to the first match. */
   const activeRow = filtered.find((r) => r.candidate.id === activeId) ?? filtered[0] ?? null;
+  // The list is slim (no work history, CV preview only); the open dossier loads
+  // the selected candidate in full.
+  const activeFull = useQuery({
+    ...candidateQuery(activeRow?.candidate.id ?? ""),
+    enabled: Boolean(activeRow),
+  });
 
   /** Download the current filtered view as CSV for offline slicing. */
   function exportCsv() {
@@ -1206,7 +1213,10 @@ function Candidates() {
           <div className="flex-1 overflow-y-auto">
             {activeRow ? (
               (() => {
-                const c = activeRow.candidate;
+                const c =
+                  activeFull.data?.id === activeRow.candidate.id
+                    ? { ...activeRow.candidate, ...activeFull.data }
+                    : activeRow.candidate;
                 const v = verifMap.get(c.id);
                 const flags = (v?.red_flags ?? []).length;
                 const missing = gaps(c);

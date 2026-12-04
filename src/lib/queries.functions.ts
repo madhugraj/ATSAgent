@@ -163,7 +163,10 @@ export const listLatestJdStatuses = createServerFn({ method: "POST" })
   });
 
 /** Characters of CV text the pool list carries (keyword pre-rank and "has a CV" checks). */
-const RESUME_PREVIEW_CHARS = 1500;
+// Lists only need to know a CV exists (gap badges, "text only"); the dossier and
+// scoring load the one candidate in full. 1,500 chars × 1,500 candidates was ~2 MB
+// on every list page (2026-12-04 RCA).
+const RESUME_PREVIEW_CHARS = 200;
 
 export const listCandidates = createServerFn({ method: "POST" })
   .middleware([requireOrg])
@@ -186,6 +189,9 @@ export const listCandidates = createServerFn({ method: "POST" })
     const listColumns = {
       ...getTableColumns(candidates),
       resumeText: sql<string | null>`left(${candidates.resumeText}, ${RESUME_PREVIEW_CHARS})`,
+      // Work history (~1.2 MB per large pool) is read only by the selected
+      // candidate's dossier, which loads getCandidate.
+      employmentHistory: sql<null>`null`,
     };
     const ownRows = await db
       .select(listColumns)
@@ -382,11 +388,14 @@ export const listApplications = createServerFn({ method: "POST" })
 export const listMatchScores = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .handler(async ({ context }) => {
+    // Every consumer reads the latest score per application (latestScores);
+    // re-scores kept every historical row on the wire.
     const rows = await db
-      .select()
+      .selectDistinctOn([matchScores.applicationId])
       .from(matchScores)
       .where(eq(matchScores.orgId, context.orgId))
-      .orderBy(desc(matchScores.computedAt));
+      .orderBy(matchScores.applicationId, desc(matchScores.computedAt));
+    rows.sort((a, b) => +new Date(b.computedAt) - +new Date(a.computedAt));
     return snakeRows(rows);
   });
 
@@ -803,4 +812,63 @@ export const listCandidateAgentActivity = createServerFn({ method: "POST" })
       usageByFeature: [...usageByFeatureMap.values()].sort((x, y) => y.tokens - x.tokens),
     };
     return activity;
+  });
+
+/**
+ * One candidate's own records for the candidate page, instead of the org-wide
+ * tables filtered in the browser (2026-12-04 RCA). Every query is org-scoped.
+ */
+export const getCandidateRecords = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((data: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        kind: z.enum([
+          "applications",
+          "match_scores",
+          "social_profiles",
+          "evaluations",
+          "ai_interviews",
+        ]),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const orgId = context.orgId;
+    if (data.kind === "social_profiles") {
+      const rows = await db
+        .select()
+        .from(socialProfiles)
+        .where(and(eq(socialProfiles.orgId, orgId), eq(socialProfiles.candidateId, data.id)));
+      return snakeRows(rows);
+    }
+    const apps = await db
+      .select()
+      .from(applications)
+      .where(and(eq(applications.orgId, orgId), eq(applications.candidateId, data.id)));
+    if (data.kind === "applications") return snakeRows(apps);
+    const appIds = apps.map((a) => a.id);
+    if (!appIds.length) return [];
+    if (data.kind === "match_scores") {
+      const rows = await db
+        .select()
+        .from(matchScores)
+        .where(and(eq(matchScores.orgId, orgId), inArray(matchScores.applicationId, appIds)))
+        .orderBy(desc(matchScores.computedAt));
+      return snakeRows(rows);
+    }
+    if (data.kind === "evaluations") {
+      const rows = await db
+        .select()
+        .from(evaluations)
+        .where(and(eq(evaluations.orgId, orgId), inArray(evaluations.applicationId, appIds)))
+        .orderBy(desc(evaluations.createdAt));
+      return snakeRows(rows);
+    }
+    const rows = await db
+      .select()
+      .from(aiInterviews)
+      .where(and(eq(aiInterviews.orgId, orgId), inArray(aiInterviews.applicationId, appIds)));
+    return snakeRows(rows);
   });

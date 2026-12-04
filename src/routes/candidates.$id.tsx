@@ -14,22 +14,25 @@ import { CvFormatDialog } from "@/components/CvFormatDialog";
 import { ArrowLeft, Download, ExternalLink, ShieldCheck, Sparkles } from "lucide-react";
 
 import {
-  aiInterviewsQuery,
-  applicationsQuery,
   candidateQuery,
+  candidateRecordsQuery,
   candidateAgentActivityQuery,
   candidateVerificationsQuery,
   candidateAssessmentsQuery,
-  evaluationsQuery,
   jdQuery,
   latestScores,
-  matchScoresQuery,
   requisitionsQuery,
-  socialProfilesQuery,
   stageEventsQuery,
 } from "@/lib/data";
 import { runAiScreening } from "@/lib/matching.functions";
-import type { CandidateAgentActivityRun } from "@/lib/data";
+import type {
+  AiInterview,
+  Application,
+  CandidateAgentActivityRun,
+  Evaluation,
+  MatchScore,
+  SocialProfile,
+} from "@/lib/data";
 import { saveAiInterview } from "@/lib/interviews.functions";
 import { verifyCandidate } from "@/lib/verification.functions";
 import { createAssessment } from "@/lib/assessment.functions";
@@ -77,12 +80,13 @@ function CandidateDetail() {
   const { id } = Route.useParams();
   const qc = useQueryClient();
   const cand = useQuery(candidateQuery(id));
-  const apps = useQuery(applicationsQuery);
+  // This candidate's records only — not every org table filtered here.
+  const apps = useQuery(candidateRecordsQuery<Application>("applications", id));
   const reqs = useQuery(requisitionsQuery);
-  const scores = useQuery(matchScoresQuery);
-  const socials = useQuery(socialProfilesQuery);
-  const evals = useQuery(evaluationsQuery);
-  const aiRuns = useQuery(aiInterviewsQuery);
+  const scores = useQuery(candidateRecordsQuery<MatchScore>("match_scores", id));
+  const socials = useQuery(candidateRecordsQuery<SocialProfile>("social_profiles", id));
+  const evals = useQuery(candidateRecordsQuery<Evaluation>("evaluations", id));
+  const aiRuns = useQuery(candidateRecordsQuery<AiInterview>("ai_interviews", id));
   const screen = useServerFn(runAiScreening);
   const saveScreen = useServerFn(saveAiInterview);
   const verify = useServerFn(verifyCandidate);
