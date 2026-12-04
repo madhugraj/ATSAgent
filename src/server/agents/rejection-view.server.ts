@@ -17,6 +17,7 @@ export type RejectionCandidateView = {
 export async function rejectionRows(
   orgId: string,
   rows: { id: string; kind: string; proposedAction: unknown }[],
+  type: "rejection" | "shortlist" = "rejection",
 ): Promise<Map<string, RejectionCandidateView[]>> {
   const items = new Map<string, { applicationId: string; reason: string }[]>();
   for (const r of rows) {
@@ -25,7 +26,7 @@ export async function rejectionRows(
         args?: { subject?: { type?: string; items?: { applicationId: string; reason: string }[] } };
       } | null
     )?.args?.subject;
-    if (r.kind === "gate" && subject?.type === "rejection" && Array.isArray(subject.items))
+    if (r.kind === "gate" && subject?.type === type && Array.isArray(subject.items))
       items.set(r.id, subject.items);
   }
   const out = new Map<string, RejectionCandidateView[]>();
@@ -58,7 +59,8 @@ export async function rejectionRows(
             reason: i.reason,
           };
         })
-        .sort((x, y) => (y.score ?? -1) - (x.score ?? -1)),
+        // A shortlist keeps the agent's rank order; a rejection batch reads best first.
+        .sort((x, y) => (type === "shortlist" ? 0 : (y.score ?? -1) - (x.score ?? -1))),
     );
   }
   return out;

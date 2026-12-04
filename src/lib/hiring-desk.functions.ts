@@ -210,6 +210,10 @@ export type DeskConversationView = {
   >;
   /** An open approval naming candidates: who they are, so the person ticks people. */
   taskPicks: Record<string, import("../server/agents/rejection-view.server").CandidatePick>;
+  taskShortlists: Record<
+    string,
+    import("../server/agents/rejection-view.server").RejectionCandidateView[]
+  >;
   /** Why each ranked candidate scored as they did (live from their match score). */
   reasoning: Record<string, import("../server/desk/desk.server").CandidateReasoning>;
   /** Each ranked candidate's current stage (the list is a snapshot; this is live). */
@@ -381,6 +385,11 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
       const { rejectionRows } = await import("../server/agents/rejection-view.server");
       openTaskRows = rows;
       return Object.fromEntries(await rejectionRows(context.orgId, rows));
+    })(),
+    taskShortlists: await (async () => {
+      if (!openTaskRows.length) return {};
+      const { rejectionRows } = await import("../server/agents/rejection-view.server");
+      return Object.fromEntries(await rejectionRows(context.orgId, openTaskRows, "shortlist"));
     })(),
     taskPicks: await (async () => {
       if (!openTaskRows.length) return {};

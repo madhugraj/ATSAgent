@@ -212,6 +212,8 @@ const Decision = z.discriminatedUnion("status", [
     outcome: z.enum(["proceed", "hold"]).optional(),
     /** A rejection batch approved in part: these applications are kept, not rejected. */
     keep: z.array(z.string().uuid()).max(200).optional(),
+    /** A shortlist approved in part: these applications are left off it (kept for later). */
+    leaveOut: z.array(z.string().uuid()).max(60).optional(),
   }),
   z.object({
     status: z.literal("rejected"),
