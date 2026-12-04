@@ -61,6 +61,10 @@ export const HEALTH = {
   injectionSerious24h: 3,
   /** Sourcing runs in 7 days on one role that added and invited nobody before it counts as exhausted. */
   sourcingFruitlessRuns: 2,
+  /** CV drafts the agent prepared in 7 days whose fact check removed this many items or more… */
+  cvFormatDroppedPerDraft: 3,
+  /** …and how many such drafts flag the rule. */
+  cvFormatNoisyDrafts: 3,
   /** Interview-time offers answered with "none work" or left to expire, in 7 days… */
   slotOffersUnanswered7d: 3,
   /** …and as a share of all offers that closed. */
@@ -531,6 +535,29 @@ export const RULES: Rule[] = [
         title: `${x.n} change(s) made without an audit entry`,
         detail: { unaudited: x.n },
       }));
+    },
+  },
+  {
+    id: "cv_format.facts_dropped",
+    element: "tools",
+    severity: "warning",
+    description: `The CV drafts the Intake & matching agent prepared keep containing things the candidate's CV does not say — in 7 days, ${HEALTH.cvFormatNoisyDrafts}+ drafts had ${HEALTH.cvFormatDroppedPerDraft}+ items removed by the fact check. Nothing invented reaches a draft, but reviewers lose content: check the CV template's headings and the source CVs' quality.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ drafts: number; removed: number }>(sql`
+        select count(*)::int drafts, coalesce(sum(jsonb_array_length(dropped)), 0)::int removed
+        from candidate_formatted_cvs
+        where org_id = ${orgId} and agent_run_id is not null
+          and created_at >= now() - interval '7 days'
+          and jsonb_array_length(dropped) >= ${HEALTH.cvFormatDroppedPerDraft}`);
+      const hit = r[0];
+      if (!hit || hit.drafts < HEALTH.cvFormatNoisyDrafts) return [];
+      return [
+        {
+          agentType: "intake",
+          title: `${hit.drafts} CV drafts in 7 days had invented details removed (${hit.removed} items)`,
+          detail: { drafts: hit.drafts, removed: hit.removed },
+        },
+      ];
     },
   },
   {

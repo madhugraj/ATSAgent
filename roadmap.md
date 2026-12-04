@@ -4,6 +4,10 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 - **Tenant workflow profile (B1)**: `org_workflow_profiles` (migration 0094; absent row = full pipeline) applied by a platform super admin per organisation; the resolved capability set (`src/lib/capabilities*.ts`) gates nav, routes, server functions (`requireCapability`, B1b) and agent tools (B1a) — enforced by the strict completeness sweep; template/custom profiles fail closed if their workflow loses publication or its grant; governance-only settings (approval gate vs auto-approved bulk requisitions, duplicate lookback, pay tolerance) with step-up on `auto_approved`; switching never deletes data and every change is audited.
 - **Branded JD templates (B2)**: the `jd` template config carries accent, letterhead/footer lines, writing style and font; import from a sample file now fences the sample as untrusted data and starts the analyst prompt with the injection rules (fixing a pre-existing unfenced path — invariant called out in the PR); writing style, boilerplate and instructions render into generation prompts inside `untrusted_data` fences; save-time config validation; `writeAudit` on template save/delete/default; branded PDF and Word export of every JD from the requisition page (`docx` npm, covered by the bundle-import guard's build-time check).
+- **CV templates (M1–M3, 2026-12-02, docs/cv-template-scope.md)**: `cv` template kind (migration 0103 widens the kind check), import from a sample CV, editor with anonymise; `cv_format` AI feature through the gateway with the CV fenced and zod-validated output; no-new-facts check drops anything not in the CV and reports it; review dialog beside the original; branded PDF/Word export reusing the JD renderers; export audited and edits captured. Next: M4 shortlist bulk export and platform stock templates, M5 agent tool.
+- **CV template layout from Word samples (2026-12-02)**: profile table, label shading and header/footer notices read from the .docx (no AI) and rendered in the PDF/Word exports; `availability` / `visaStatus` added to the fact-checked CV.
+- **CV templates (M4–M5, 2026-12-02)**: platform stock CV templates; formatted-CV drafts (migration 0104, erased with the candidate) reopened in Format CV and used as the training-feedback original; shortlist zip export of branded PDFs; Intake & matching agent 1.6.0 `submit_formatted_cvs` (drafts only) with eval scenario and health rule `cv_format.facts_dropped`.
+- **Bulk JD import + semantic duplicate check (B3)**: `/jd-import` with server-side import items, `jd_requirement_profiles`, `requisitions.external_job_code` (indexed, not unique) and a per-tenant `sector_taxonomy_terms` list seeded with a platform default (migration 0097); new AI features `jd_requirements` and `jd_duplicate_check`; lightweight requisitions at the approval gate by default, auto-approved only under an audited governance policy (`policyAuditId` on the trail, `requisition.auto_created` audit); recruiter decisions recorded as `jd_duplicate_review` training feedback linked to the comparison through a new requisition subject in `latestInferenceFor`. Follow-ups: B3b (semantic check on the single-JD import), legacy-JD profile backfill.
 
 # Roadmap
 
@@ -44,6 +48,36 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
       them; merges move versions and claims and keep the stricter consent / pool-use;
       erasure removes every version file and any record merged into the person; existing
       CVs are backfilled as versions without AI calls (extraction is opt-in per candidate)
+- [x] A3: archive import (Candidates → Archive import): zip archives are unpacked in the
+      browser, files staged in batches, then processed by the `/api/public/cv-processing`
+      tick through the intake core (identity, versions, claims queue) with leases, ≤3
+      attempts, spend-cap deferral, and per-file status (new / merged / review / already
+      held / failed) plus an issues CSV; trial runs read a sample (default 250) without
+      creating candidates and report parse quality, duplicate rate and AI tokens per CV;
+      re-runs are idempotent (file hash); staged files are deleted at every terminal state
+      and the import prefix is swept when it finishes. Deferred: OCR for scanned files
+      (unreadable files are listed), per-version retention (keep everything until a tenant
+      sets a period), the scheduled file-drop pull channel
+- [x] C1: profile-based matching (`profile_match_scores`, `profile_match_runs`): approved
+      requisitions with a requirement profile (bulk JD import) are ranked automatically —
+      an evidence pass over the whole eligible pool (must/nice requirements expanded once
+      into CV terms; demonstrated > listed > CV-text hits; experience band, location,
+      sector) and a requirement-by-requirement review for the top K (tenant setting,
+      default 50) whose verdicts must cite the candidate's own claims — uncited verdicts
+      count as missing; the score is computed in code from the verdicts and tenant
+      weights; reruns re-review only candidates whose profile changed; new evidence
+      re-queues the organisation's requisitions. Merged, non-consented and portal-terms
+      people stay out of the pool. The pool-match agent's own limits are unchanged
+- [x] C2: Shortlists (`/shortlists`): every ranked role with pool / reviewed / shortlisted
+      counts; per role, candidates in score order with factor breakdown, per-requirement
+      verdicts and the CV passages behind them, knock-outs and the rationale; Shortlist /
+      Reject / Undo (recruiter-side roles, audited, recorded as training feedback when
+      consented) — shortlisting adds the person to the role like a pool match, never moves an
+      existing application; re-rank; CSV export. "Candidate identification" workflow
+      template (JD agent + Intake & matching agent): its capabilities are requisitions,
+      pool and shortlist — no interviews, offers or calls
+- [x] C3: Evaluate on the shortlist page — paste the people actually shortlisted or placed;
+      precision/recall at 5/10/20/50 and each person's rank (read-only)
 
 ## Pay terms — Phase 1 foundation (2026-11-11)
 
@@ -163,6 +197,7 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 - [x] Skill ontology and reports (2026-11-09): `/skill-ontology` replaces Skill supply with the ontology graph (capability families, co-occurrence, pressure) on the Talent Brain read model; Agent intelligence, Agent governance and Skill ontology take a period and agent filter that drives both the page and downloadable PDF + Excel reports (summary, fix list, every table, daily activity, run- and event-level detail). Fixed the ontology graph drawing every skill at one point (a CSS animation transform overrode the node position)
 - [x] Organisation ontology and role emergence (2026-11-09): domain seed packs (technology, healthcare, manufacturing, BFSI) chosen from the organisation's industry; established roles as skill bundles; emerging roles detected deterministically when requisitions keep asking for a bundle two roles explain together (`src/lib/org-ontology.ts`), named from real titles, signal → emerging → established over time; a 3D explorer (fixed layout, glowing new roles with particle streams from their parents, time-slider replay) on Skill ontology and the Talent Brain; "Suggest a name" through the gateway (`talent_brain`, untrusted titles, schema-validated) and "Confirm role" into master data role titles (audited, judgement captured as training feedback); emerging roles in the ontology report
 - [x] Conversational role lookup (2026-11-09): read-only `get_role_profile` (role from the organisation's ontology — must-haves, good-to-haves, parents, titles, demand, pool fit) and `check_talent_availability` (strong / partial / internal pool fit, best matches, without a requisition) for the copilot (1.3.0) and the requisition agent (1.6.0), with real-agent evals; a Client delivery family and Solutions / Forward deployed engineer starter roles in the technology pack; role emergence picks the best pair of parent roles; pool search also matches the parts of compound skills
+- [x] CV document language (2026-12-04): the HR copilot's `cv_document_language` answers "CVs written in German" from each CV's detected document language (English, German, French, Spanish, Italian, Portuguese, Dutch; deterministic, re-detected when the CV text changes — migration 0112), not from spoken-language skills, with how the pool splits by CV language
 - [x] 3D ontology: full-screen popup and Record video (WebM, labels composited)
 - [x] Skill ontology merged into the Talent Brain (2026-11-09): one page and one nav entry (both ways of working) for the skill and role ontology — verdict, fix list, 3D role map, skill graph with search, period changes, reports, Relearn and the super admin's all-organisations view; `/skill-ontology` redirects to `/brain`
 - [ ] Cross-organisation role emergence on the platform view (anonymised)
@@ -629,4 +664,4 @@ Study in `docs/hrms-integrations-study.md`: vendor API landscape (Keka, greytHR,
 - [ ] Run current security checks and resolve release blockers (basic scan passed; dependency scan parser blocked by URL-pinned xlsx package)
 - [ ] Publish and verify the production release (after revalidation on the clean database)
 - [x] Pre-onboarding: per-employer salary breakup captured verbatim; multi-page, scanned, merged and zipped uploads read as individual documents
-- [x] Talent-pool contact: pool matches get a one-time "your profile is being considered" email (`pool_match_intro`); invitations and introductions carry a signed opt-out link that stops matching and outreach (audited, migration 0097); one outreach email per person per 14 days across roles; people turned down after an interview round can be invited again, as the rejection email says (Sourcing agent v1.0.6)
+- [x] Talent-pool contact: pool matches get a one-time "your profile is being considered" email (`pool_match_intro`); invitations and introductions carry a signed opt-out link that stops matching and outreach (audited, migration 0113); one outreach email per person per 14 days across roles; people turned down after an interview round can be invited again, as the rejection email says (Sourcing agent v1.0.6)

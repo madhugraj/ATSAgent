@@ -3,12 +3,18 @@ import {
   BorderStyle,
   Document,
   Footer,
+  Header,
   HeadingLevel,
   ImageRun,
   PageNumber,
   Packer,
   Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
   TextRun,
+  WidthType,
 } from "docx";
 
 import { parseJdMarkdown, type JdDocument, type JdLogo } from "./jd-pdf";
@@ -74,7 +80,7 @@ export async function buildJdDocx(doc0: JdDocument, logo?: JdLogo | null) {
       ...(font ? { font } : {}),
     });
 
-  const children: Paragraph[] = [];
+  const children: (Paragraph | Table)[] = [];
 
   /* letterhead */
   const type = logo ? logoType(logo.contentType) : null;
@@ -149,6 +155,37 @@ export async function buildJdDocx(doc0: JdDocument, logo?: JdLogo | null) {
           ],
         }),
       );
+    } else if (block.type === "table") {
+      const fill = doc0.brand.tableFill?.replace(/^#/, "").toUpperCase();
+      const cellParas = (text: string, bold: boolean) =>
+        (text || " ")
+          .split("\n")
+          .map((line) => new Paragraph({ children: [run(line, { size: 19, bold })] }));
+      const margins = { top: 60, bottom: 60, left: 100, right: 100 };
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: block.rows.map(
+            ([label, value]) =>
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 36, type: WidthType.PERCENTAGE },
+                    margins,
+                    ...(fill ? { shading: { type: ShadingType.CLEAR, color: "auto", fill } } : {}),
+                    children: cellParas(label, true),
+                  }),
+                  new TableCell({
+                    width: { size: 64, type: WidthType.PERCENTAGE },
+                    margins,
+                    children: cellParas(value, false),
+                  }),
+                ],
+              }),
+          ),
+        }),
+        new Paragraph({ spacing: { after: 160 }, children: [] }),
+      );
     } else if (block.type === "bullet") {
       children.push(
         new Paragraph({
@@ -184,6 +221,22 @@ export async function buildJdDocx(doc0: JdDocument, logo?: JdLogo | null) {
     ],
   });
 
+  const note = (text: string) =>
+    text.split("\n").map(
+      (line) =>
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: line,
+              size: 14,
+              italics: true,
+              color: MUTED,
+              ...(font ? { font } : {}),
+            }),
+          ],
+        }),
+    );
+
   const doc = new Document({
     styles: {
       default: {
@@ -195,7 +248,14 @@ export async function buildJdDocx(doc0: JdDocument, logo?: JdLogo | null) {
     sections: [
       {
         properties: {},
-        footers: { default: new Footer({ children: [footer] }) },
+        ...(doc0.brand.headerNote
+          ? { headers: { default: new Header({ children: note(doc0.brand.headerNote) }) } }
+          : {}),
+        footers: {
+          default: new Footer({
+            children: [...(doc0.brand.footerNote ? note(doc0.brand.footerNote) : []), footer],
+          }),
+        },
         children,
       },
     ],
@@ -213,7 +273,7 @@ export async function downloadJdDocx(doc0: JdDocument, logo?: JdLogo | null) {
     .toLowerCase();
   const a = document.createElement("a");
   a.href = url;
-  a.download = `jd-${safe || "requisition"}-${new Date().toISOString().slice(0, 10)}.docx`;
+  a.download = `${doc0.fileName ?? `jd-${safe || "requisition"}-${new Date().toISOString().slice(0, 10)}`}.docx`;
   a.click();
   URL.revokeObjectURL(url);
 }

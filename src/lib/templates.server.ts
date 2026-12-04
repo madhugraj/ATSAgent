@@ -10,7 +10,7 @@ import { untrustedFence } from "./sanitize-untrusted";
 import { db } from "../server/db";
 import { contentTemplates } from "@db/schema";
 
-export const TEMPLATE_KINDS = ["linkedin_post", "jd", "job_card", "offer_letter"] as const;
+export const TEMPLATE_KINDS = ["linkedin_post", "jd", "job_card", "offer_letter", "cv"] as const;
 export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
 
 export const TEMPLATE_PLACEHOLDERS = [
@@ -50,6 +50,7 @@ export const TEMPLATE_EXTRACTION_HINT: Record<TemplateKind, string> = {
     "brand accent colour (as hex), layout style (top banner vs side stripe), the content blocks a job advert image should carry",
   offer_letter:
     "the brand logo placement and dominant brand accent colour (as hex), letterhead address/contact lines under the company name, page footer text (confidentiality, registered office, CIN), reference-number format, salutation style, section/paragraph structure in order, annexures, fixed legal/clause language that appears in every letter, the signature block (signatory name and designation), tone conventions",
+  cv: "the CV section headings and their exact order (summary, skills, experience, education, certifications…), the letterhead lines that sit under the company name, fixed page-footer lines, a closing note that appears on every CV (e.g. 'Submitted by …'), whether candidate contact details are hidden (anonymised client submission), and a one-sentence summary of the writing style. Never copy a candidate's own details into the template. Never guess colours from text",
 };
 
 /* ------------------------------------------------------ per-kind configs */
@@ -95,6 +96,56 @@ export const JdTemplateConfig = z.object({
   fontFamily: z.enum(["system", "serif", "mono"]).nullish(),
 });
 export type JdTemplateConfig = z.infer<typeof JdTemplateConfig>;
+
+/**
+ * CV template (platform feature, every organisation): the JD branding fields
+ * plus anonymising. Sections are headings the formatter maps onto CV content
+ * (summary, skills, experience, education…); boilerplate is a closing note
+ * rendered verbatim under the CV.
+ */
+export const CvTemplateConfig = JdTemplateConfig.extend({
+  /** Client submission: initials for the name, no e-mail, phone or profile links. */
+  anonymise: z.preprocess((v) => v === true || v === "true", z.boolean()).default(false),
+  /**
+   * Profile table at the top of the CV (label / value rows such as "Visa
+   * Status"). A value set here is fixed text (e.g. the supplier contact);
+   * null rows are filled per candidate from what the CV states.
+   */
+  profileTable: z.preprocess(
+    (v) => (Array.isArray(v) ? v.slice(0, 14) : []),
+    z
+      .array(
+        z.object({
+          label: z.string().trim().min(1).max(60),
+          value: z
+            .string()
+            .trim()
+            .max(300)
+            .nullish()
+            .transform((x) => x || null),
+        }),
+      )
+      .default([]),
+  ),
+  /** Shading of the profile table's label cells. */
+  tableFill: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .nullish()
+    .transform((x) => x ?? null),
+  /** Notices from the sample's page header / footer, printed verbatim. */
+  headerNote: z
+    .string()
+    .max(2000)
+    .nullish()
+    .transform((x) => x?.trim() || null),
+  footerNote: z
+    .string()
+    .max(2000)
+    .nullish()
+    .transform((x) => x?.trim() || null),
+});
+export type CvTemplateConfig = z.infer<typeof CvTemplateConfig>;
 
 /**
  * A text slot on the job-card artwork, in percent of the image size
@@ -204,6 +255,7 @@ const CONFIG_SCHEMA: Record<TemplateKind, z.ZodTypeAny> = {
   jd: JdTemplateConfig,
   job_card: JobCardTemplateConfig,
   offer_letter: OfferLetterTemplateConfig,
+  cv: CvTemplateConfig,
 };
 
 export type ResolvedTemplate<K extends TemplateKind = TemplateKind> = {
@@ -216,7 +268,9 @@ export type ResolvedTemplate<K extends TemplateKind = TemplateKind> = {
       ? JdTemplateConfig
       : K extends "offer_letter"
         ? OfferLetterTemplateConfig
-        : JobCardTemplateConfig;
+        : K extends "cv"
+          ? CvTemplateConfig
+          : JobCardTemplateConfig;
   instructions: string | null;
   logoPath: string | null;
   logoContentType: string | null;

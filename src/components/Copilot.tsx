@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowUp, BookOpen, ChevronRight, Compass, RotateCcw, X } from "lucide-react";
+import {
+  ArrowUp,
+  BookOpen,
+  ChevronRight,
+  Compass,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { toast } from "sonner";
 
@@ -36,6 +45,7 @@ export function Copilot() {
   const handoff = useServerFn(startCopilotHandoff);
 
   const [open, setOpen] = useState(false);
+  const [maximised, setMaximised] = useState(false);
   const router = useRouter();
   /** In-app links in an answer navigate inside the app and close the panel. */
   const followAppLink = (e: MouseEvent) => {
@@ -135,7 +145,9 @@ export function Copilot() {
   }
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex h-[34rem] w-[min(25rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-2xl border border-border/60 bg-card/80 shadow-[0_30px_80px_-30px_color-mix(in_oklab,var(--foreground)_45%,transparent)] backdrop-blur-2xl">
+    <div
+      className={`fixed z-50 flex flex-col ${maximised ? "inset-5" : "bottom-5 right-5 h-[34rem] w-[min(25rem,calc(100vw-2.5rem))]"} overflow-hidden rounded-2xl border border-border/60 bg-card/80 shadow-[0_30px_80px_-30px_color-mix(in_oklab,var(--foreground)_45%,transparent)] backdrop-blur-2xl`}
+    >
       {/* glossy top sheen */}
       <div
         aria-hidden
@@ -181,6 +193,17 @@ export function Copilot() {
             }}
           >
             <RotateCcw className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title={maximised ? "Restore size" : "Maximise"}
+            aria-label={maximised ? "Restore Aditi size" : "Maximise Aditi"}
+            className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+            onClick={() => setMaximised((m) => !m)}
+          >
+            {maximised ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
           </Button>
           <Button
             type="button"

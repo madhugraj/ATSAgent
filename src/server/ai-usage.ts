@@ -9,6 +9,7 @@ import { aiUsageEvents, type AiUsageStatus } from "@db/schema";
 export const AI_FEATURES = [
   "resume_parse",
   "cv_claims_extract",
+  "profile_match",
   "jd_parse",
   "jd_generate",
   "jd_import",
@@ -28,6 +29,11 @@ export const AI_FEATURES = [
   "market_benchmark",
   "salary_research",
   "template_import",
+  // CV templates: rewrite a candidate CV into the organisation's CV template.
+  "cv_format",
+  // Bulk JD import (docs/candidate-identification/track-b-design.md §3–4).
+  "jd_requirements",
+  "jd_duplicate_check",
   "jobcard_qa",
   "offer_letter",
   "offer_policy_check",

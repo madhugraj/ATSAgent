@@ -418,6 +418,20 @@ rate-limited per caller and per key in `src/server.ts`. A key acts as the person
 revoked, once the workflow is withdrawn or archived, or once that person is no longer an active member, and every
 query is scoped to the key's organisation and workflow. Responses carry no request text and no vendor fields.
 
+## Bulk JD import
+
+`/jd-import` (`src/lib/jd-import.functions.ts`, every function `requireOrg` + `requireCapability("pipeline.requisitions")`;
+cores in `src/lib/jd-import.server.ts` assert HR head / President-CBO / recruiter and filter every query by `orgId`).
+JD text and the tenant's sector list enter the extraction prompt only through `untrusted(...)` with
+`INJECTION_RULES`; the pairwise duplicate comparison sends two structured profiles, also fenced; both calls are
+zod-validated through `aiJson` (`jd_requirements`, `jd_duplicate_check`). Nothing is linked or created from a held
+file without the recruiter's decision, and a decision is claimed atomically (one reviewer wins). Every matched
+requisition passes `assertRequisitionInOrg` before a link or a pipeline seed. Auto-approved requisitions exist only
+when tenant governance enabled `auto_approved` (step-up, audited); the core then writes the trail entry
+server-side with `policyAuditId` pointing at that audit row and fails closed when none is found or a later change
+switched the gate back. Variant seeding never copies `role_only` (portal-terms) or merged candidates. Sector-list
+edits are HR head / President-CBO only and audited (`sector_taxonomy.updated`).
+
 ## Training data
 
 `training_inferences` and `training_feedback` hold prompts and outputs that
@@ -456,3 +470,22 @@ mandatory document type has been validated.
 - Merges keep the stricter of the two records' pool-use, consent and AI-call opt-out.
 - Erasure deletes every stored CV version file, every claim, and any record merged into
   the erased person (tombstones), so no copy of their CV survives.
+
+## Archive import (Candidate Identification A3)
+
+- Zip archives are unpacked in the recruiter's browser; the server only ever receives
+  individual PDF/DOCX/TXT/RTF files (≤15 MB each), never an archive to expand.
+- Text is extracted in the sandboxed parser service, exactly like other CV intake.
+- Staged files hold personal data with no owning candidate: each is deleted when its item
+  reaches a terminal state, and a finished or cancelled import deletes its whole staging
+  prefix. Trial runs keep only counts and hashed identity keys, never file bytes or
+  contact details.
+- Issues CSV cells are escaped against spreadsheet formula injection.
+
+## Profile matching (Candidate Identification C1)
+
+- JD requirements and candidate profiles both enter the review prompt through `untrusted()`
+  with `INJECTION_RULES`; the model's JSON is zod-validated.
+- A verdict counts only through citations that resolve to the candidate's own stored
+  claims; anything else is treated as missing evidence. The score is computed in code.
+- Matching never changes a stage, rejects or contacts anyone; it only ranks.

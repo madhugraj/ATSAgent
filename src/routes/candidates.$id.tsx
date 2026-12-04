@@ -9,6 +9,7 @@ import { requireRouteCapability } from "@/lib/route-guard";
 import { ScreeningPanel } from "@/components/ScreeningPanel";
 import { CandidateCollab } from "@/components/CandidateCollab";
 import { CompensationPanel } from "@/components/CompensationPanel";
+import { CvFormatDialog } from "@/components/CvFormatDialog";
 import { ArrowLeft, Download, ExternalLink, ShieldCheck, Sparkles } from "lucide-react";
 
 import {
@@ -200,26 +201,31 @@ function CandidateDetail() {
         description={[c.email, c.location, educationLabel(c.education)].filter(Boolean).join(" · ")}
       />
 
-      {c.resume_file_path ? (
-        <div className="-mt-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={downloading}
-            onClick={async () => {
-              setDownloading(true);
-              try {
-                const out = await getResumeUrl({ data: { candidateId: c.id } });
-                if (out.ok) downloadResume(out);
-                else toast.error(out.error);
-              } finally {
-                setDownloading(false);
-              }
-            }}
-          >
-            <Download className="mr-1.5 size-3.5" />
-            {downloading ? "Opening…" : "Download original CV"}
-          </Button>
+      {c.resume_file_path || c.resume_text ? (
+        <div className="-mt-2 flex flex-wrap gap-2">
+          {c.resume_file_path ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={downloading}
+              onClick={async () => {
+                setDownloading(true);
+                try {
+                  const out = await getResumeUrl({ data: { candidateId: c.id } });
+                  if (out.ok) downloadResume(out);
+                  else toast.error(out.error);
+                } finally {
+                  setDownloading(false);
+                }
+              }}
+            >
+              <Download className="mr-1.5 size-3.5" />
+              {downloading ? "Opening…" : "Download original CV"}
+            </Button>
+          ) : null}
+          {c.resume_text ? (
+            <CvFormatDialog candidateId={c.id} originalText={c.resume_text} />
+          ) : null}
         </div>
       ) : null}
 

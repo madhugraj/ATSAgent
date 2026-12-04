@@ -22,6 +22,11 @@ export type JdBrand = {
   headerLines: string[];
   footerLines: string[];
   fontFamily: "system" | "serif" | "mono";
+  /** CV templates: label-cell shading of a label/value table. */
+  tableFill?: string | null;
+  /** CV templates: notices from the sample's page header / footer, verbatim. */
+  headerNote?: string | null;
+  footerNote?: string | null;
 };
 
 export type JdDocument = {
@@ -31,6 +36,8 @@ export type JdDocument = {
   /** The JD's full_text markdown. */
   fullText: string;
   brand: JdBrand;
+  /** Download name without extension (default `jd-<title>-<date>`). */
+  fileName?: string;
 };
 
 /**
@@ -82,7 +89,9 @@ const FONT_STACK = { system: "helvetica", serif: "times", mono: "courier" } as c
 export type JdBlock =
   | { type: "heading"; level: 1 | 2 | 3; text: string }
   | { type: "para"; text: string }
-  | { type: "bullet"; text: string };
+  | { type: "bullet"; text: string }
+  /** Two-column label/value table; `<br>` in a cell is a line break. */
+  | { type: "table"; rows: [string, string][] };
 
 /** Strip inline markdown emphasis so the PDF draws plain text. */
 function cleanInline(s: string) {
@@ -104,8 +113,34 @@ export function parseJdMarkdown(text: string): JdBlock[] {
       para.length = 0;
     }
   };
+  let table: [string, string][] | null = null;
+  const endTable = () => {
+    if (table?.length) blocks.push({ type: "table", rows: table });
+    table = null;
+  };
   for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
     const line = raw.trim();
+    if (line.startsWith("|") && line.endsWith("|")) {
+      flush();
+      table ??= [];
+      if (/^\|[\s|:-]*\|$/.test(line)) continue; // header separator / empty header
+      const cells = line
+        .slice(1, -1)
+        .split(/(?<!\\)\|/)
+        .map((c) => c.replace(/\\\|/g, "|").trim());
+      if (cells.length >= 2)
+        table.push([
+          cleanInline(cells[0]!),
+          cells
+            .slice(1)
+            .join(" ")
+            .split(/<br\s*\/?>/i)
+            .map(cleanInline)
+            .join("\n"),
+        ]);
+      continue;
+    }
+    endTable();
     if (!line) {
       flush();
       continue;
@@ -130,6 +165,7 @@ export function parseJdMarkdown(text: string): JdBlock[] {
     para.push(cleanInline(line));
   }
   flush();
+  endTable();
   return blocks;
 }
 
@@ -187,6 +223,14 @@ export function buildJdPdf(doc0: JdDocument, logo?: JdLogo | null) {
     doc.text(lines, width / 2, y + 4, { align: "center" });
     y += lines.length * 11 + 4;
   }
+  if (doc0.brand.headerNote) {
+    doc.setFont(font, "italic");
+    doc.setFontSize(7);
+    doc.setTextColor(...MUTED);
+    const lines = doc.splitTextToSize(pdfText(doc0.brand.headerNote), textWidth);
+    doc.text(lines, margin, y + 8);
+    y += lines.length * 8.5 + 6;
+  }
   y += 8;
   doc.setDrawColor(...accent);
   doc.setLineWidth(1.2);
@@ -232,11 +276,51 @@ export function buildJdPdf(doc0: JdDocument, logo?: JdLogo | null) {
       const h = doc.splitTextToSize(pdfText(block.text), textWidth);
       doc.text(h, margin, y + size);
       y += h.length * (size * 1.35) + 6;
+    } else if (block.type === "table") {
+      const labelW = Math.round(textWidth * 0.36);
+      const pad = 5;
+      const fill = doc0.brand.tableFill ? hexRgb(doc0.brand.tableFill) : null;
+      doc.setFontSize(9.5);
+      doc.setLineWidth(0.5);
+      for (const [label, value] of block.rows) {
+        doc.setFont(font, "bold");
+        const l = doc.splitTextToSize(pdfText(label), labelW - pad * 2);
+        doc.setFont(font, "normal");
+        const v = doc.splitTextToSize(pdfText(value || " "), textWidth - labelW - pad * 2);
+        const h = Math.max(l.length, v.length) * 12.5 + pad * 2;
+        ensure(h);
+        if (fill) {
+          doc.setFillColor(...fill);
+          doc.rect(margin, y, labelW, h, "F");
+        }
+        doc.setDrawColor(190, 190, 196);
+        doc.rect(margin, y, labelW, h);
+        doc.rect(margin + labelW, y, textWidth - labelW, h);
+        doc.setTextColor(...INK);
+        doc.setFont(font, "bold");
+        doc.text(l, margin + pad, y + pad + 9);
+        doc.setFont(font, "normal");
+        doc.text(v, margin + labelW + pad, y + pad + 9);
+        y += h;
+      }
+      y += 14;
     } else if (block.type === "bullet") {
       para(block.text, { indent: 8, bullet: true });
     } else {
       para(block.text);
     }
+  }
+
+  /* footer notice — once, after the content */
+  if (doc0.brand.footerNote) {
+    doc.setFont(font, "italic");
+    doc.setFontSize(7);
+    const lines = doc.splitTextToSize(pdfText(doc0.brand.footerNote), textWidth);
+    ensure(lines.length * 8.5 + 16);
+    y += 10;
+    doc.setTextColor(...MUTED);
+    doc.text(lines, margin, y + 8);
+    y += lines.length * 8.5;
   }
 
   /* footer — the template's footer lines repeated on every page */
@@ -264,5 +348,7 @@ export function downloadJdPdf(doc0: JdDocument, logo?: JdLogo | null) {
     .replace(/[^a-z0-9]+/gi, "-")
     .replace(/^-|-$/g, "")
     .toLowerCase();
-  doc.save(`jd-${safe || "requisition"}-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(
+    `${doc0.fileName ?? `jd-${safe || "requisition"}-${new Date().toISOString().slice(0, 10)}`}.pdf`,
+  );
 }

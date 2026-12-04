@@ -22,6 +22,7 @@ import { Route as HiringCostRouteImport } from './routes/hiring-cost'
 import { Route as IjpRouteImport } from './routes/ijp'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
+import { Route as JdImportRouteImport } from './routes/jd-import'
 import { Route as MastersRouteImport } from './routes/masters'
 import { Route as MatchingRouteImport } from './routes/matching'
 import { Route as OffersRouteImport } from './routes/offers'
@@ -53,6 +54,7 @@ import { Route as AssessTokenRouteImport } from './routes/assess.$token'
 import { Route as AuthResetRouteImport } from './routes/auth.reset'
 import { Route as CandidatesIndexRouteImport } from './routes/candidates.index'
 import { Route as CandidatesIdRouteImport } from './routes/candidates.$id'
+import { Route as CandidatesImportRouteImport } from './routes/candidates.import'
 import { Route as CandidatesMergeReviewRouteImport } from './routes/candidates.merge-review'
 import { Route as ConfirmTokenRouteImport } from './routes/confirm.$token'
 import { Route as InterviewsIndexRouteImport } from './routes/interviews.index'
@@ -65,6 +67,8 @@ import { Route as RequisitionsIndexRouteImport } from './routes/requisitions.ind
 import { Route as RequisitionsIdRouteImport } from './routes/requisitions.$id'
 import { Route as ScheduleTokenRouteImport } from './routes/schedule.$token'
 import { Route as ScorecardTokenRouteImport } from './routes/scorecard.$token'
+import { Route as ShortlistsIndexRouteImport } from './routes/shortlists.index'
+import { Route as ShortlistsRequisitionIdRouteImport } from './routes/shortlists.$requisitionId'
 import { Route as WWorkflowIdRouteImport } from './routes/w.$workflowId'
 import { Route as ApiAuthChangePasswordRouteImport } from './routes/api/auth/change-password'
 import { Route as ApiAuthConfirmRouteImport } from './routes/api/auth/confirm'
@@ -156,6 +160,11 @@ const InboxRoute = InboxRouteImport.update({
 const IntegrationsRoute = IntegrationsRouteImport.update({
   id: '/integrations',
   path: '/integrations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JdImportRoute = JdImportRouteImport.update({
+  id: '/jd-import',
+  path: '/jd-import',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MastersRoute = MastersRouteImport.update({
@@ -313,6 +322,11 @@ const CandidatesIdRoute = CandidatesIdRouteImport.update({
   path: '/candidates/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CandidatesImportRoute = CandidatesImportRouteImport.update({
+  id: '/candidates/import',
+  path: '/candidates/import',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CandidatesMergeReviewRoute = CandidatesMergeReviewRouteImport.update({
   id: '/candidates/merge-review',
   path: '/candidates/merge-review',
@@ -371,6 +385,16 @@ const ScheduleTokenRoute = ScheduleTokenRouteImport.update({
 const ScorecardTokenRoute = ScorecardTokenRouteImport.update({
   id: '/scorecard/$token',
   path: '/scorecard/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShortlistsIndexRoute = ShortlistsIndexRouteImport.update({
+  id: '/shortlists/',
+  path: '/shortlists/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShortlistsRequisitionIdRoute = ShortlistsRequisitionIdRouteImport.update({
+  id: '/shortlists/$requisitionId',
+  path: '/shortlists/$requisitionId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WWorkflowIdRoute = WWorkflowIdRouteImport.update({
@@ -531,6 +555,7 @@ export interface FileRoutesByFullPath {
   '/ijp': typeof IjpRoute
   '/inbox': typeof InboxRoute
   '/integrations': typeof IntegrationsRoute
+  '/jd-import': typeof JdImportRoute
   '/masters': typeof MastersRoute
   '/matching': typeof MatchingRoute
   '/offers': typeof OffersRoute
@@ -560,6 +585,7 @@ export interface FileRoutesByFullPath {
   '/assess/$token': typeof AssessTokenRoute
   '/auth/reset': typeof AuthResetRoute
   '/candidates/$id': typeof CandidatesIdRoute
+  '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
@@ -570,11 +596,13 @@ export interface FileRoutesByFullPath {
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
   '/scorecard/$token': typeof ScorecardTokenRoute
+  '/shortlists/$requisitionId': typeof ShortlistsRequisitionIdRoute
   '/w/$workflowId': typeof WWorkflowIdRoute
   '/agents/': typeof AgentsIndexRoute
   '/candidates/': typeof CandidatesIndexRoute
   '/interviews/': typeof InterviewsIndexRoute
   '/requisitions/': typeof RequisitionsIndexRoute
+  '/shortlists/': typeof ShortlistsIndexRoute
   '/api/auth/change-password': typeof ApiAuthChangePasswordRoute
   '/api/auth/confirm': typeof ApiAuthConfirmRoute
   '/api/auth/login': typeof ApiAuthLoginRoute
@@ -616,6 +644,7 @@ export interface FileRoutesByTo {
   '/ijp': typeof IjpRoute
   '/inbox': typeof InboxRoute
   '/integrations': typeof IntegrationsRoute
+  '/jd-import': typeof JdImportRoute
   '/masters': typeof MastersRoute
   '/matching': typeof MatchingRoute
   '/offers': typeof OffersRoute
@@ -645,6 +674,7 @@ export interface FileRoutesByTo {
   '/assess/$token': typeof AssessTokenRoute
   '/auth/reset': typeof AuthResetRoute
   '/candidates/$id': typeof CandidatesIdRoute
+  '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
@@ -655,11 +685,13 @@ export interface FileRoutesByTo {
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
   '/scorecard/$token': typeof ScorecardTokenRoute
+  '/shortlists/$requisitionId': typeof ShortlistsRequisitionIdRoute
   '/w/$workflowId': typeof WWorkflowIdRoute
   '/agents': typeof AgentsIndexRoute
   '/candidates': typeof CandidatesIndexRoute
   '/interviews': typeof InterviewsIndexRoute
   '/requisitions': typeof RequisitionsIndexRoute
+  '/shortlists': typeof ShortlistsIndexRoute
   '/api/auth/change-password': typeof ApiAuthChangePasswordRoute
   '/api/auth/confirm': typeof ApiAuthConfirmRoute
   '/api/auth/login': typeof ApiAuthLoginRoute
@@ -702,6 +734,7 @@ export interface FileRoutesById {
   '/ijp': typeof IjpRoute
   '/inbox': typeof InboxRoute
   '/integrations': typeof IntegrationsRoute
+  '/jd-import': typeof JdImportRoute
   '/masters': typeof MastersRoute
   '/matching': typeof MatchingRoute
   '/offers': typeof OffersRoute
@@ -731,6 +764,7 @@ export interface FileRoutesById {
   '/assess/$token': typeof AssessTokenRoute
   '/auth/reset': typeof AuthResetRoute
   '/candidates/$id': typeof CandidatesIdRoute
+  '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
@@ -741,11 +775,13 @@ export interface FileRoutesById {
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
   '/scorecard/$token': typeof ScorecardTokenRoute
+  '/shortlists/$requisitionId': typeof ShortlistsRequisitionIdRoute
   '/w/$workflowId': typeof WWorkflowIdRoute
   '/agents/': typeof AgentsIndexRoute
   '/candidates/': typeof CandidatesIndexRoute
   '/interviews/': typeof InterviewsIndexRoute
   '/requisitions/': typeof RequisitionsIndexRoute
+  '/shortlists/': typeof ShortlistsIndexRoute
   '/api/auth/change-password': typeof ApiAuthChangePasswordRoute
   '/api/auth/confirm': typeof ApiAuthConfirmRoute
   '/api/auth/login': typeof ApiAuthLoginRoute
@@ -789,6 +825,7 @@ export interface FileRouteTypes {
     | '/ijp'
     | '/inbox'
     | '/integrations'
+    | '/jd-import'
     | '/masters'
     | '/matching'
     | '/offers'
@@ -818,6 +855,7 @@ export interface FileRouteTypes {
     | '/assess/$token'
     | '/auth/reset'
     | '/candidates/$id'
+    | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
     | '/interviews/mine'
@@ -828,11 +866,13 @@ export interface FileRouteTypes {
     | '/requisitions/$id'
     | '/schedule/$token'
     | '/scorecard/$token'
+    | '/shortlists/$requisitionId'
     | '/w/$workflowId'
     | '/agents/'
     | '/candidates/'
     | '/interviews/'
     | '/requisitions/'
+    | '/shortlists/'
     | '/api/auth/change-password'
     | '/api/auth/confirm'
     | '/api/auth/login'
@@ -874,6 +914,7 @@ export interface FileRouteTypes {
     | '/ijp'
     | '/inbox'
     | '/integrations'
+    | '/jd-import'
     | '/masters'
     | '/matching'
     | '/offers'
@@ -903,6 +944,7 @@ export interface FileRouteTypes {
     | '/assess/$token'
     | '/auth/reset'
     | '/candidates/$id'
+    | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
     | '/interviews/mine'
@@ -913,11 +955,13 @@ export interface FileRouteTypes {
     | '/requisitions/$id'
     | '/schedule/$token'
     | '/scorecard/$token'
+    | '/shortlists/$requisitionId'
     | '/w/$workflowId'
     | '/agents'
     | '/candidates'
     | '/interviews'
     | '/requisitions'
+    | '/shortlists'
     | '/api/auth/change-password'
     | '/api/auth/confirm'
     | '/api/auth/login'
@@ -959,6 +1003,7 @@ export interface FileRouteTypes {
     | '/ijp'
     | '/inbox'
     | '/integrations'
+    | '/jd-import'
     | '/masters'
     | '/matching'
     | '/offers'
@@ -988,6 +1033,7 @@ export interface FileRouteTypes {
     | '/assess/$token'
     | '/auth/reset'
     | '/candidates/$id'
+    | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
     | '/interviews/mine'
@@ -998,11 +1044,13 @@ export interface FileRouteTypes {
     | '/requisitions/$id'
     | '/schedule/$token'
     | '/scorecard/$token'
+    | '/shortlists/$requisitionId'
     | '/w/$workflowId'
     | '/agents/'
     | '/candidates/'
     | '/interviews/'
     | '/requisitions/'
+    | '/shortlists/'
     | '/api/auth/change-password'
     | '/api/auth/confirm'
     | '/api/auth/login'
@@ -1045,6 +1093,7 @@ export interface RootRouteChildren {
   IjpRoute: typeof IjpRoute
   InboxRoute: typeof InboxRoute
   IntegrationsRoute: typeof IntegrationsRoute
+  JdImportRoute: typeof JdImportRoute
   MastersRoute: typeof MastersRoute
   MatchingRoute: typeof MatchingRoute
   OffersRoute: typeof OffersRoute
@@ -1074,6 +1123,7 @@ export interface RootRouteChildren {
   AssessTokenRoute: typeof AssessTokenRoute
   AuthResetRoute: typeof AuthResetRoute
   CandidatesIdRoute: typeof CandidatesIdRoute
+  CandidatesImportRoute: typeof CandidatesImportRoute
   CandidatesMergeReviewRoute: typeof CandidatesMergeReviewRoute
   ConfirmTokenRoute: typeof ConfirmTokenRoute
   InterviewsMineRoute: typeof InterviewsMineRoute
@@ -1084,11 +1134,13 @@ export interface RootRouteChildren {
   RequisitionsIdRoute: typeof RequisitionsIdRoute
   ScheduleTokenRoute: typeof ScheduleTokenRoute
   ScorecardTokenRoute: typeof ScorecardTokenRoute
+  ShortlistsRequisitionIdRoute: typeof ShortlistsRequisitionIdRoute
   WWorkflowIdRoute: typeof WWorkflowIdRoute
   AgentsIndexRoute: typeof AgentsIndexRoute
   CandidatesIndexRoute: typeof CandidatesIndexRoute
   InterviewsIndexRoute: typeof InterviewsIndexRoute
   RequisitionsIndexRoute: typeof RequisitionsIndexRoute
+  ShortlistsIndexRoute: typeof ShortlistsIndexRoute
   ApiAuthChangePasswordRoute: typeof ApiAuthChangePasswordRoute
   ApiAuthConfirmRoute: typeof ApiAuthConfirmRoute
   ApiAuthLoginRoute: typeof ApiAuthLoginRoute
@@ -1208,6 +1260,13 @@ declare module '@tanstack/react-router' {
       path: '/integrations'
       fullPath: '/integrations'
       preLoaderRoute: typeof IntegrationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/jd-import': {
+      id: '/jd-import'
+      path: '/jd-import'
+      fullPath: '/jd-import'
+      preLoaderRoute: typeof JdImportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/masters': {
@@ -1427,6 +1486,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CandidatesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/candidates/import': {
+      id: '/candidates/import'
+      path: '/candidates/import'
+      fullPath: '/candidates/import'
+      preLoaderRoute: typeof CandidatesImportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/candidates/merge-review': {
       id: '/candidates/merge-review'
       path: '/candidates/merge-review'
@@ -1509,6 +1575,20 @@ declare module '@tanstack/react-router' {
       path: '/scorecard/$token'
       fullPath: '/scorecard/$token'
       preLoaderRoute: typeof ScorecardTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shortlists/': {
+      id: '/shortlists/'
+      path: '/shortlists'
+      fullPath: '/shortlists/'
+      preLoaderRoute: typeof ShortlistsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shortlists/$requisitionId': {
+      id: '/shortlists/$requisitionId'
+      path: '/shortlists/$requisitionId'
+      fullPath: '/shortlists/$requisitionId'
+      preLoaderRoute: typeof ShortlistsRequisitionIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/w/$workflowId': {
@@ -1717,6 +1797,7 @@ const rootRouteChildren: RootRouteChildren = {
   IjpRoute: IjpRoute,
   InboxRoute: InboxRoute,
   IntegrationsRoute: IntegrationsRoute,
+  JdImportRoute: JdImportRoute,
   MastersRoute: MastersRoute,
   MatchingRoute: MatchingRoute,
   OffersRoute: OffersRoute,
@@ -1746,6 +1827,7 @@ const rootRouteChildren: RootRouteChildren = {
   AssessTokenRoute: AssessTokenRoute,
   AuthResetRoute: AuthResetRoute,
   CandidatesIdRoute: CandidatesIdRoute,
+  CandidatesImportRoute: CandidatesImportRoute,
   CandidatesMergeReviewRoute: CandidatesMergeReviewRoute,
   ConfirmTokenRoute: ConfirmTokenRoute,
   InterviewsMineRoute: InterviewsMineRoute,
@@ -1756,11 +1838,13 @@ const rootRouteChildren: RootRouteChildren = {
   RequisitionsIdRoute: RequisitionsIdRoute,
   ScheduleTokenRoute: ScheduleTokenRoute,
   ScorecardTokenRoute: ScorecardTokenRoute,
+  ShortlistsRequisitionIdRoute: ShortlistsRequisitionIdRoute,
   WWorkflowIdRoute: WWorkflowIdRoute,
   AgentsIndexRoute: AgentsIndexRoute,
   CandidatesIndexRoute: CandidatesIndexRoute,
   InterviewsIndexRoute: InterviewsIndexRoute,
   RequisitionsIndexRoute: RequisitionsIndexRoute,
+  ShortlistsIndexRoute: ShortlistsIndexRoute,
   ApiAuthChangePasswordRoute: ApiAuthChangePasswordRoute,
   ApiAuthConfirmRoute: ApiAuthConfirmRoute,
   ApiAuthLoginRoute: ApiAuthLoginRoute,
