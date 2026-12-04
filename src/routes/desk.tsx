@@ -2247,6 +2247,7 @@ function Thread({
               {workflow.footer}
               <AgentInputs
                 requisition={d.requisition}
+                jdOpen={d.progress.stages.find((x) => x.key === "jd")?.state !== "done"}
                 busy={pending !== null}
                 onAttachJd={(f) => void attachFile(f)}
               />
@@ -2278,10 +2279,13 @@ function Thread({
  */
 function AgentInputs({
   requisition,
+  jdOpen,
   busy,
   onAttachJd,
 }: {
   requisition: { id: string; status: string } | null;
+  /** No approved JD yet — after that, a new JD is a new version on the requisition page. */
+  jdOpen: boolean;
   busy: boolean;
   onAttachJd: (file: File) => void;
 }) {
@@ -2299,9 +2303,16 @@ function AgentInputs({
           if (f) onAttachJd(f);
         }}
       />
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => jdInput.current?.click()}>
-        <Paperclip className="size-4" /> Attach your JD
-      </Button>
+      {jdOpen ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => jdInput.current?.click()}
+        >
+          <Paperclip className="size-4" /> Attach your JD
+        </Button>
+      ) : null}
       {requisition?.status === "approved" ? (
         <CvUpload
           label="Upload CVs"

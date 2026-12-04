@@ -1057,6 +1057,44 @@ describe("hiring need, waits and reports", () => {
           (r) => r.agentType === "jd",
         ).length,
       ).toBe(jdRunsBefore);
+
+      // Once the role's JD is approved, the workflow thread takes no replacement:
+      // that is a deliberate new version on the requisition page.
+      const [doneReq] = await db
+        .insert(schema.requisitions)
+        .values({
+          orgId,
+          code: `REQ-WFJD-${Date.now()}`,
+          title: "Approved JD role",
+          location: "Pune",
+          status: "approved",
+          createdBy: userId,
+        })
+        .returning({ id: schema.requisitions.id });
+      await db.insert(schema.jobDescriptions).values({
+        orgId,
+        requisitionId: doneReq!.id,
+        version: 1,
+        status: "approved",
+        mustHave: ["Java"],
+        goodToHave: [],
+      });
+      const { WORKFLOW_JD_APPROVED } = await import("../src/server/desk/desk.server");
+      const msgsBefore = (
+        await db.select().from(hiringMessages).where(eq(hiringMessages.conversationId, thread!.id))
+      ).length;
+      await expect(
+        attachOwnJd({ ...conv, requisitionId: doneReq!.id }, userId, "Late JD. ".repeat(40), null),
+      ).rejects.toThrow(WORKFLOW_JD_APPROVED);
+      expect(
+        (
+          await db
+            .select()
+            .from(hiringMessages)
+            .where(eq(hiringMessages.conversationId, thread!.id))
+        ).length,
+      ).toBe(msgsBefore);
+      await db.delete(schema.requisitions).where(eq(schema.requisitions.id, doneReq!.id));
       await db.update(agentRuns).set({ status: "cancelled" }).where(eq(agentRuns.id, run!.id));
       await db.update(workflowRuns).set({ status: "cancelled" }).where(eq(workflowRuns.id, runId));
     } finally {

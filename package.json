@@ -33,7 +33,7 @@
     "brace-expansion": "^1.1.18",
     "seroval": "^1.6.8",
     "source-map-js": "^1.2.2",
-    "dompurify": "^3.4.17"
+    "dompurify": "^3.5.1"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1159.0",

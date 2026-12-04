@@ -765,6 +765,9 @@ export async function jdGoalForRequisition(
 }
 
 /** The JD agent's goal: file the person's own JD when they shared one, else draft. */
+export const WORKFLOW_JD_APPROVED =
+  "This role's job description is already approved. To replace it, upload a new version on the requisition page — it goes to the department head for approval again.";
+
 /** The JD agent's rule for a thread with the person's own JD (desk and workflow alike). */
 export async function ownJdGoalLine(conv: { id: string; orgId: string }): Promise<string | null> {
   if (!(await threadHasOwnJd(conv))) return null;
@@ -807,6 +810,15 @@ export async function attachOwnJd(
     await handleUserMessage(conv, userId, text, card);
     return;
   }
+  // In a workflow the JD is an input to its JD step, not a later replacement:
+  // once the role's JD is approved, replacing it is a deliberate new version
+  // on the requisition page (it goes to the department head again).
+  if (
+    conv.kind === "workflow" &&
+    conv.requisitionId &&
+    (await latestJdStatus(conv.orgId, conv.requisitionId)) === "approved"
+  )
+    throw new Error(WORKFLOW_JD_APPROVED);
   await postMessage(conv, { role: "user", body: text, card });
   // A workflow run whose JD step is still ahead: that step files it as written.
   if (conv.kind === "workflow" && conv.workflowRunId) {
