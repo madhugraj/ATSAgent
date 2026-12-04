@@ -270,12 +270,16 @@ describe("access", () => {
     expect(src).not.toMatch(/requireOrg\b|requireRole\(/);
   });
 
-  test("a workflow run's thread is read-only: every desk action refuses it", () => {
+  test("a workflow run's thread is read-only except what the person hands the agents", () => {
     const src = readFileSync("src/lib/hiring-desk.functions.ts", "utf8");
     // accessible() refuses kind 'workflow' unless asked for a read; only the
     // conversation view reads.
     // The one exception: answers to the run's intake while the thread gathers the hiring details.
-    expect(src).toContain('if (!opts.read && !(opts.intake && conv.status === "gathering"))');
+    expect(src).toContain(
+      'if (!opts.read && !opts.agentInput && !(opts.intake && conv.status === "gathering"))',
+    );
+    // An agent's scope is the same in a workflow: attaching your own JD, scoring uploaded CVs.
+    expect(src.match(/agentInput: true/g)?.length ?? 0).toBe(2);
     // Replies, the hiring-manager pick, market research and accepting it.
     expect(src.match(/intake: true/g)?.length ?? 0).toBe(4);
     const reads = src.match(/accessible\(context, id, \{ read: true \}\)/g)?.length ?? 0;
@@ -1022,6 +1026,37 @@ describe("hiring need, waits and reports", () => {
         .from(hiringConversations)
         .where(eq(hiringConversations.id, thread!.id));
       expect(after!.status).toBe("active");
+
+      // The person attaches their own JD while the JD step is still ahead: the
+      // step files it word for word (same rule as the desk), nothing starts early.
+      const { workflowStepAhead } = await import("../src/server/agents/workflows.server");
+      const { attachOwnJd, ownJdGoalLine } = await import("../src/server/desk/desk.server");
+      expect(await workflowStepAhead(orgId, runId, "jd")).toBe(true);
+      expect(await workflowStepAhead(otherOrgId, runId, "jd")).toBe(false);
+      expect(await ownJdGoalLine({ id: thread!.id, orgId })).toBeNull();
+      const conv = await loadConversation(orgId, thread!.id);
+      const jdRunsBefore = (
+        await db.select().from(agentRuns).where(eq(agentRuns.orgId, orgId))
+      ).filter((r) => r.agentType === "jd").length;
+      await attachOwnJd(
+        { ...conv, requisitionId: "00000000-0000-0000-0000-000000000001" },
+        userId,
+        "Senior Java Engineer. ".repeat(20),
+        "jd.pdf",
+      );
+      expect(await ownJdGoalLine({ id: thread!.id, orgId })).toContain("import_jd_version");
+      const last = await db
+        .select()
+        .from(hiringMessages)
+        .where(eq(hiringMessages.conversationId, thread!.id));
+      expect(last.some((m) => m.body.includes("JD step will file it exactly as written"))).toBe(
+        true,
+      );
+      expect(
+        (await db.select().from(agentRuns).where(eq(agentRuns.orgId, orgId))).filter(
+          (r) => r.agentType === "jd",
+        ).length,
+      ).toBe(jdRunsBefore);
       await db.update(agentRuns).set({ status: "cancelled" }).where(eq(agentRuns.id, run!.id));
       await db.update(workflowRuns).set({ status: "cancelled" }).where(eq(workflowRuns.id, runId));
     } finally {

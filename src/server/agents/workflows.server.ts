@@ -1031,8 +1031,15 @@ export async function advanceWorkflowRun(id: string): Promise<void> {
         // A run started by hand may be the process's first agent work.
         (await import("./index")).ensureAgentsRegistered();
         const { startRun } = await import("./runtime.server");
-        const goal = stepGoal(node.data.goal ?? "", ctx);
         const conversationId = await runThread(wr, ctx);
+        let goal = stepGoal(node.data.goal ?? "", ctx);
+        // The agent's own rules hold here as in the hiring desk: a JD the
+        // person attached in the thread is filed word for word, not redrafted.
+        if (agentType === "jd" && conversationId) {
+          const { ownJdGoalLine } = await import("../desk/desk.server");
+          const line = await ownJdGoalLine({ id: conversationId, orgId: wr.orgId });
+          if (line) goal = `${line}\n\n${goal}`;
+        }
         ({ runId } = await startRun({
           conversationId,
           orgId: wr.orgId,
@@ -1064,6 +1071,29 @@ export async function advanceWorkflowRun(id: string): Promise<void> {
  * The person answered the intake's last question (the hiring desk calls this):
  * the run carries on with its step, the confirmed details in the agent's goal.
  */
+/**
+ * Whether the run still has a step for this agent ahead (not yet finished):
+ * then work the person hands that agent in the thread (their own JD, say) is
+ * picked up by that step instead of starting the agent on its own.
+ */
+export async function workflowStepAhead(
+  orgId: string,
+  workflowRunId: string,
+  agentType: string,
+): Promise<boolean> {
+  const [wr] = await db
+    .select()
+    .from(workflowRuns)
+    .where(and(eq(workflowRuns.id, workflowRunId), eq(workflowRuns.orgId, orgId)))
+    .limit(1);
+  if (!wr || (wr.status !== "running" && wr.status !== "waiting")) return false;
+  const g = await versionGraph(wr.workflowId, wr.version);
+  const done = new Set(wr.history.filter((h) => h.note === "Agent done.").map((h) => h.node));
+  return (g?.nodes ?? []).some(
+    (n) => n.kind === "agent" && n.data.agentType === agentType && !done.has(n.id),
+  );
+}
+
 export async function resumeWorkflowIntake(runId: string, brief: string): Promise<void> {
   const [wr] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
   if (!wr || wr.status !== "waiting") return;

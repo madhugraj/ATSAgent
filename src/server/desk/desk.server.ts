@@ -765,13 +765,20 @@ export async function jdGoalForRequisition(
 }
 
 /** The JD agent's goal: file the person's own JD when they shared one, else draft. */
+/** The JD agent's rule for a thread with the person's own JD (desk and workflow alike). */
+export async function ownJdGoalLine(conv: { id: string; orgId: string }): Promise<string | null> {
+  if (!(await threadHasOwnJd(conv))) return null;
+  return "The person shared their own job description in this thread. File it word for word with import_jd_version (leave jdText out) — do not draft a new one — and get it approved by the department head.";
+}
+
 async function jdAgentBrief(
   conv: { id: string; orgId: string } | null,
   req: { code: string; title: string },
 ): Promise<{ goal: string; announce: string }> {
-  if (conv && (await threadHasOwnJd(conv)))
+  const own = conv ? await ownJdGoalLine(conv) : null;
+  if (own)
     return {
-      goal: `Requisition ${req.code} "${req.title}": the person shared their own job description in this thread. File it word for word with import_jd_version (leave jdText out) — do not draft a new one — and get it approved by the department head.`,
+      goal: `Requisition ${req.code} "${req.title}". ${own}`,
       announce:
         "I've asked the JD agent to file your job description as written; it will come back here for approval.",
     };
@@ -801,6 +808,17 @@ export async function attachOwnJd(
     return;
   }
   await postMessage(conv, { role: "user", body: text, card });
+  // A workflow run whose JD step is still ahead: that step files it as written.
+  if (conv.kind === "workflow" && conv.workflowRunId) {
+    const { workflowStepAhead } = await import("../agents/workflows.server");
+    if (await workflowStepAhead(conv.orgId, conv.workflowRunId, "jd")) {
+      await postMessage(conv, {
+        role: "desk",
+        body: "Got your job description. The workflow's JD step will file it exactly as written instead of drafting one.",
+      });
+      return;
+    }
+  }
   const [req] = await db
     .select({ status: requisitions.status })
     .from(requisitions)

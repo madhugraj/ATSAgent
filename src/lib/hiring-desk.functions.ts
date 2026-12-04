@@ -52,14 +52,18 @@ const accessible = createServerOnlyFn(async function accessible(
   ctx: { orgId: string; userId: string; isOwner: boolean },
   id: string,
   /** intake: a workflow run's thread may take answers while it gathers the hiring details. */
-  opts: { read?: boolean; intake?: boolean } = {},
+  /**
+   * agentInput: something the person hands an agent (their own JD, CVs to
+   * score) — an agent's scope is the same in a workflow as in the desk.
+   */
+  opts: { read?: boolean; intake?: boolean; agentInput?: boolean } = {},
 ) {
   const { loadConversation, WORKFLOW_THREAD_MESSAGE } = await import("../server/desk/desk.server");
   const conv = await loadConversation(ctx.orgId, id);
   if (conv.kind === "workflow") {
     // A workflow run's thread is read-only: the workflow acts, never a desk
     // action (messages, JDs, roles, screening, closing, deleting).
-    if (!opts.read && !(opts.intake && conv.status === "gathering"))
+    if (!opts.read && !opts.agentInput && !(opts.intake && conv.status === "gathering"))
       throw new Error(WORKFLOW_THREAD_MESSAGE);
     // Whoever may see the workflow's runs may read it.
     if (conv.createdBy === ctx.userId || ctx.isOwner) return conv;
@@ -467,7 +471,7 @@ export const attachDeskJd = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
-    const conv = await accessible(context, data.id);
+    const conv = await accessible(context, data.id, { agentInput: true });
     await needsAiKey(context.orgId);
     await registered();
     const { attachOwnJd } = await import("../server/desk/desk.server");
@@ -655,7 +659,7 @@ export const scoreDeskCandidates = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
-    const conv = await accessible(context, data.id);
+    const conv = await accessible(context, data.id, { agentInput: true });
     await needsAiKey(context.orgId);
     const { scoreAndRank } = await import("../server/desk/desk.server");
     return { scored: await scoreAndRank(conv, context.userId) };
