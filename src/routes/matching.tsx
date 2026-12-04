@@ -1,6 +1,6 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { createFileRoute } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -33,6 +33,7 @@ import { moveStage } from "@/lib/lifecycle.functions";
 import { importCandidates } from "@/lib/integrations.functions";
 import { rankPool, type PoolRank } from "@/lib/shortlist";
 import { getShortlistFn } from "@/lib/shortlist.functions";
+import { MatchFunnelStats, MatchFunnelStatus } from "@/components/MatchFunnel";
 
 import {
   EmptyState,
@@ -311,11 +312,22 @@ function Matching() {
    * organisation does not use the ranked shortlist.
    */
   const getShortlist = useServerFn(getShortlistFn);
+  // Everyone at or above the floor, AI-checked only (no row cap) — the same
+  // people the role's funnel counts; "Everyone" also lists the unchecked.
   const evidence = useQuery({
-    queryKey: ["shortlist", activeId, "all", "pool"],
-    queryFn: () => getShortlist({ data: { requisitionId: activeId, filter: "all", limit: 150 } }),
+    queryKey: ["shortlist", activeId, "all", "pool", minFit],
+    queryFn: () =>
+      getShortlist({
+        data: {
+          requisitionId: activeId,
+          filter: "all",
+          limit: 5000,
+          ...(Number(minFit) > 0 ? { minScore: Number(minFit) } : {}),
+        },
+      }),
     enabled: Boolean(activeId),
     retry: false,
+    placeholderData: keepPreviousData,
   });
 
   /** Every unattached person in the pool, ranked against this JD. */
@@ -324,7 +336,8 @@ function Matching() {
     const attached = new Set(pipeline.map((row) => row.app.candidate_id));
     const byId = new Map((cands.data ?? []).map((c) => [c.id, c]));
     const ranked = evidence.data?.rows ?? [];
-    if (ranked.length) {
+    // Ranked role: only the ranking's people (never a keyword guess beside them).
+    if (evidence.data?.run) {
       return ranked.flatMap((row) => {
         const candidate = byId.get(row.candidateId);
         if (!candidate || attached.has(row.candidateId)) return [];
@@ -355,6 +368,12 @@ function Matching() {
     }));
   }, [cands.data, pipeline, requisition, evidence.data]);
 
+  /** Probable people (at this floor) already in the role's pipeline. */
+  const inPipeline = useMemo(() => {
+    const attached = new Set(pipeline.map((row) => row.app.candidate_id));
+    return (evidence.data?.rows ?? []).filter((r) => attached.has(r.candidateId)).length;
+  }, [pipeline, evidence.data]);
+
   /** Only the probable CVs: above the fit floor, optionally narrowed by a keyword. */
   const suggestedPool = useMemo(() => {
     const q = poolQuery.trim().toLowerCase();
@@ -366,7 +385,7 @@ function Matching() {
           ? [expMin === "" ? 0 : Number(expMin), expMax === "" ? Infinity : Number(expMax)]
           : [0, Infinity];
     return poolRanked
-      .filter((row) => row.fit >= floor)
+      .filter((row) => Boolean(evidence.data?.run) || row.fit >= floor)
       .filter((row) => {
         const years = Number(row.candidate.experience_years) || 0;
         return years >= lo && years <= hi;
@@ -819,13 +838,18 @@ function Matching() {
 
           <section className="panel p-5">
             <h2 className="font-semibold">Probable CVs from the pool</h2>
-            <p className="text-xs text-muted-foreground">
-              Ranked against this JD. Only people clearing the fit floor are listed — add the right
-              ones, then run the full AI and social score.
-            </p>
+            {evidence.data ? (
+              <div className="mt-3 space-y-2">
+                <MatchFunnelStatus
+                  funnel={evidence.data.funnel}
+                  runStatus={evidence.data.run?.status}
+                />
+                <MatchFunnelStats funnel={evidence.data.funnel} compact />
+              </div>
+            ) : null}
             {!requisition ? (
               <p className="mt-3 text-xs text-muted-foreground">Select a requisition first.</p>
-            ) : poolRanked.length === 0 ? (
+            ) : !evidence.data?.run && poolRanked.length === 0 ? (
               <p className="mt-3 text-xs text-muted-foreground">
                 Everyone in the talent pool is already attached.
               </p>
@@ -917,7 +941,8 @@ function Matching() {
                 ) : null}
                 <div className="flex items-center justify-between gap-2">
                   <span className="num text-xs text-muted-foreground">
-                    {suggestedPool.length} of {poolRanked.length} unattached
+                    {suggestedPool.length} to add
+                    {inPipeline ? ` · ${inPipeline} already in pipeline` : ""}
                   </span>
                   <Button
                     variant="outline"
@@ -949,9 +974,11 @@ function Matching() {
                             {row.candidate.full_name}
                           </div>
                           <div className="num truncate text-xs text-muted-foreground">
-                            {row.mustTotal
-                              ? `${row.mustHits.length}/${row.mustTotal} must-haves`
-                              : "evidence only"}{" "}
+                            {!row.reviewed
+                              ? "not yet checked"
+                              : row.mustTotal
+                                ? `${row.mustHits.length}/${row.mustTotal} must-haves`
+                                : "checked"}{" "}
                             · {row.candidate.experience_years} yrs
                             {row.candidate.location ? ` · ${row.candidate.location}` : ""}
                           </div>
@@ -969,9 +996,6 @@ function Matching() {
                     ))}
                   </ul>
                 )}
-                <p className="text-xs text-muted-foreground">
-                  Fit is a live skill and experience pre-rank, not the final AI score.
-                </p>
               </div>
             )}
 

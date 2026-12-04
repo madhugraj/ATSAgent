@@ -8,10 +8,13 @@
  *    requisition), then every candidate's claims are searched — a hit inside a
  *    demonstrated claim counts more than a listed one, a bare CV-text hit least.
  *    Experience band, location and sector add their factors.
- * 2. Requirement review for every likely match (evidence for at least half
- *    the must-haves, LIKELY) plus the top K (tenant setting), so a good
- *    candidate is never dropped by a fixed cut-off. At most REVIEW_BATCH per
- *    run; the run stays queued until all are reviewed. One gateway call per
+ * 2. Requirement review, so a good candidate is never dropped by a fixed
+ *    cut-off: every keyword match (evidence for at least half the must-haves,
+ *    LIKELY) plus everyone down to the review reach. The reach starts at the
+ *    top K (tenant setting) and grows by REVIEW_BATCH while the last stretch
+ *    reviewed still held a strong fit (STRONG_FIT) — the AI's own verdicts,
+ *    not keywords, decide where to stop. At most REVIEW_BATCH reviews per run;
+ *    the run stays queued until nothing is left. One gateway call per
  *    candidate judges each requirement met / partial / missing and must cite
  *    the candidate's own claim ids as evidence. Citations are verified in code;
  *    the overall score is computed in code from the verdicts and the
@@ -136,6 +139,32 @@ export const LIKELY = { mustShare: 0.5, noMustFloor: 0.5 } as const;
 export const REVIEW_BATCH = 100;
 /** Overall score from which a reviewed candidate counts as a strong fit. */
 export const STRONG_FIT = 75;
+
+/** Overall score from which a reviewed candidate counts as probable. */
+export const PROBABLE_FIT = 60;
+
+/**
+ * How far down the evidence ranking the AI reviews: the top K, then another
+ * REVIEW_BATCH each time the last stretch is fully reviewed and still held a
+ * strong fit. `overall` holds current (unchanged-profile) verdicts only.
+ */
+export function reviewReach(
+  rankedIds: string[],
+  overall: Map<string, number | null>,
+  topK: number,
+  batch = REVIEW_BATCH,
+): number {
+  let start = 0;
+  let reach = Math.min(topK, rankedIds.length);
+  while (reach < rankedIds.length) {
+    const stretch = rankedIds.slice(start, reach);
+    if (!stretch.every((id) => overall.has(id))) break;
+    if (!stretch.some((id) => (overall.get(id) ?? 0) >= STRONG_FIT)) break;
+    start = reach;
+    reach = Math.min(rankedIds.length, reach + batch);
+  }
+  return reach;
+}
 
 /** Did the quick scan find enough evidence that the AI should review this candidate? */
 export function isLikelyMatch(r: CoarseResult): boolean {
@@ -814,15 +843,21 @@ export async function runRequisitionMatch(
       });
   }
 
-  // Requirement review for every likely match and the top K, best first, whose
-  // profile changed (or was never reviewed) — REVIEW_BATCH per run.
-  const due = coarse.filter(({ c, r }, i) => {
-    if (i >= topK && !isLikelyMatch(r)) return false;
+  // Requirement review for every keyword match and everyone within the reach,
+  // best first, whose profile changed (or was never reviewed) — a batch per run.
+  const batch = opts.batch ?? REVIEW_BATCH;
+  const rankedIds = coarse.map(({ c }) => c.id);
+  const current = new Map<string, number | null>();
+  for (const { c } of coarse) {
     const p = prior.get(c.id);
-    return !p || p.stage !== "judged" || p.stamp !== stampOf(c);
+    if (p && p.stage === "judged" && p.stamp === stampOf(c)) current.set(c.id, p.overall);
+  }
+  const reach = reviewReach(rankedIds, current, topK, batch);
+  const due = coarse.filter(({ c, r }, i) => {
+    if (i >= reach && !isLikelyMatch(r)) return false;
+    return !current.has(c.id);
   });
-  const top = due.slice(0, opts.batch ?? REVIEW_BATCH);
-  const more = due.length > top.length;
+  const top = due.slice(0, batch);
 
   // Reviewed and unchanged: the verdicts stand, but the weights may have moved —
   // re-score from the saved verdicts, no AI call.
@@ -875,6 +910,7 @@ export async function runRequisitionMatch(
               eq(profileMatchScores.candidateId, it.c.id),
             ),
           );
+        current.set(it.c.id, j.overall);
         judged++;
       } catch (e) {
         log.warn("profile_match.judge_failed", {
@@ -887,10 +923,16 @@ export async function runRequisitionMatch(
   };
   await Promise.all(Array.from({ length: 3 }, worker));
 
+  // More to review: what this batch left, or a reach that grew because the
+  // stretch just reviewed still held a strong fit.
+  const nextReach = reviewReach(rankedIds, current, topK, batch);
+  const more = due.length > top.length || nextReach > reach;
+
   await db
     .update(profileMatchRuns)
     .set({
-      // Still likely matches to review: stay queued, the next tick continues.
+      reviewReach: nextReach,
+      // Still candidates to review: stay queued, the next tick continues.
       status: deferred || more ? "queued" : "idle",
       // Continuing goes to the back of the queue so other roles get their turn.
       ...(more && !deferred ? { requestedAt: new Date() } : {}),
