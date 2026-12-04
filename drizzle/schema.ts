@@ -704,6 +704,10 @@ export const candidates = pgTable(
       .notNull()
       .default(sql`'{}'::text[]`),
     resumeText: text("resume_text"),
+    /** Language the CV document is written in (ISO 639-1), detected from resume_text; null = unclear. */
+    cvLanguage: text("cv_language"),
+    /** md5 of the resume_text cvLanguage was detected from; differs → re-detect. */
+    cvLanguageOf: text("cv_language_of"),
     linkedinUrl: text("linkedin_url"),
     githubUrl: text("github_url"),
     websiteUrl: text("website_url"),
