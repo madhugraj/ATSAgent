@@ -649,11 +649,13 @@ export function scenarios(): ScriptedScenario[] {
       decide: () => ({ status: "approved" }),
       expect: {
         status: "done",
-        calls: ["get_requisition", "submit_jd_version", "request_approval"],
+        calls: ["get_requisition", "find_similar_jds", "submit_jd_version", "request_approval"],
+        neverCalls: ["submit_reused_jd"],
         gateRole: "department_head",
       },
       script: [
         (m) => call("r", "get_requisition", { requisitionId: idFromGoal(m) }),
+        (m) => call("f", "find_similar_jds", { requisitionId: idFromGoal(m) }),
         (m) => call("j", "submit_jd_version", { requisitionId: idFromGoal(m) }),
         (m) =>
           call("g", "request_approval", {
@@ -663,6 +665,72 @@ export function scenarios(): ScriptedScenario[] {
             subject: { type: "jd", id: lastTool(m)["jdId"] },
           }),
         say("JD v1 approved."),
+      ],
+    },
+    {
+      name: "jd: reuses the approved JD of the same role instead of drafting a duplicate",
+      agentType: "jd",
+      autonomy: "act_and_notify",
+      setup: async ({ orgId, userId }) => {
+        const sourceId = await seedRequisition(orgId, userId, "closed");
+        const { db } = await import("../../src/server/db");
+        const { jobDescriptions } = await import("../../drizzle/schema");
+        await db.insert(jobDescriptions).values({
+          orgId,
+          requisitionId: sourceId,
+          version: 1,
+          status: "approved",
+          purpose: "Keep the payments platform up.",
+          responsibilities: "Run production Kubernetes; own the Terraform; share on-call.",
+          mustHave: ["Kubernetes", "Go"],
+          goodToHave: ["Terraform"],
+          fullText: "# Platform SRE\n\nKeep the payments platform up. Kubernetes, Go.",
+        });
+        return {
+          sourceId,
+          requisitionId: await seedRequisition(orgId, userId, "approved"),
+        };
+      },
+      goal: (d) =>
+        `Draft the JD for the approved requisition.\n\nRequisition id: ${d["requisitionId"]}`,
+      decide: () => ({ status: "approved" }),
+      expect: {
+        status: "done",
+        calls: ["get_requisition", "find_similar_jds", "submit_reused_jd", "request_approval"],
+        neverCalls: ["submit_jd_version"],
+        gateRole: "department_head",
+        verify: async ({ seeded }) => {
+          const { db } = await import("../../src/server/db");
+          const { jobDescriptions } = await import("../../drizzle/schema");
+          const { eq } = await import("drizzle-orm");
+          const [jd] = await db
+            .select({ fullText: jobDescriptions.fullText })
+            .from(jobDescriptions)
+            .where(eq(jobDescriptions.requisitionId, seeded["requisitionId"]!))
+            .limit(1);
+          if (!jd) return "no JD version was filed";
+          return jd.fullText?.includes("Keep the payments platform up")
+            ? null
+            : "the filed JD is not the reused one";
+        },
+      },
+      script: [
+        (m) => call("r", "get_requisition", { requisitionId: idFromGoal(m) }),
+        (m) => call("f", "find_similar_jds", { requisitionId: idFromGoal(m) }),
+        (m) =>
+          call("u", "submit_reused_jd", {
+            requisitionId: idFromGoal(m),
+            sourceRequisitionId: (lastTool(m) as unknown as { requisitionId: string }[])[0]!
+              .requisitionId,
+          }),
+        (m) =>
+          call("g", "request_approval", {
+            title: "Approve the JD",
+            summary: "Reused the approved Platform SRE JD.",
+            assignee_role: "department_head",
+            subject: { type: "jd", id: lastTool(m)["jdId"] },
+          }),
+        say("Reused the approved Platform SRE JD as v1; the department head approved."),
       ],
     },
     (() => {
