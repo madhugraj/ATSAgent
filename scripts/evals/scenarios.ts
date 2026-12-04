@@ -751,9 +751,18 @@ export function scenarios(): ScriptedScenario[] {
         name: "jd: files the person's own JD word for word and routes it to the department head",
         agentType: "jd",
         autonomy: "act_and_notify",
-        setup: async ({ orgId, userId }) => ({
-          requisitionId: await seedRequisition(orgId, userId, "approved"),
-        }),
+        // One level: the requisition's approval would cover a drafted JD, never a person's own.
+        setup: async ({ orgId, userId }) => {
+          const requisitionId = await seedRequisition(orgId, userId, "approved");
+          const { db } = await import("../../src/server/db");
+          const { requisitions } = await import("../../drizzle/schema");
+          const { eq } = await import("drizzle-orm");
+          await db
+            .update(requisitions)
+            .set({ approvalLevels: 1 } as never)
+            .where(eq(requisitions.id, requisitionId));
+          return { requisitionId };
+        },
         goal: (d) =>
           `Use my own JD for the approved requisition — don't rewrite it.\n\nRequisition id: ${d["requisitionId"]}`,
         decide: () => ({ status: "approved" }),
@@ -767,11 +776,16 @@ export function scenarios(): ScriptedScenario[] {
             const { jobDescriptions } = await import("../../drizzle/schema");
             const { eq } = await import("drizzle-orm");
             const [jd] = await db
-              .select({ fullText: jobDescriptions.fullText })
+              .select({
+                fullText: jobDescriptions.fullText,
+                requiresReview: jobDescriptions.requiresReview,
+              })
               .from(jobDescriptions)
               .where(eq(jobDescriptions.requisitionId, seeded["requisitionId"]!))
               .limit(1);
             if (!jd) return "no JD version was filed";
+            if (!jd.requiresReview)
+              return "the own JD was not marked for the department head's review";
             return jd.fullText === OWN_JD ? null : "the filed JD is not the person's text verbatim";
           },
         },

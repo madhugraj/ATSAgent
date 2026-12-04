@@ -454,8 +454,9 @@ threads, and bulk JD import — first asks the model whether it is a job descrip
 verdict counts as "not a JD"), and `saveJobDescriptionCore` refuses any version without duties and
 must-have skills. A person's own JD and a JD reused from another role always go to the department
 head (`forceReview`), even in one-level organisations where the requisition's approval covers a
-drafted JD; only bulk import under the organisation's explicit, audited auto-approve policy skips
-that review.
+drafted JD. Such versions carry `requires_review`, so a later one-level requisition approval never
+sweeps them up. The approver's edited text passes the same internal-line check. Only bulk import
+under the organisation's explicit, audited auto-approve policy skips the review.
 
 ## Bulk JD import
 

@@ -659,6 +659,8 @@ export const jobDescriptions = pgTable("job_descriptions", {
   reportingTo: text("reporting_to"),
   fullText: text("full_text"),
   approverComment: text("approver_comment"),
+  /** Filed from a person's own text or another role's JD: a department head must review it; a one-level requisition approval never covers it. */
+  requiresReview: boolean("requires_review").notNull().default(false),
   /** Content template that produced this version (no FK — survives template deletion). */
   templateId: uuid("template_id"),
   templateName: text("template_name"),

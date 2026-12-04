@@ -28,6 +28,8 @@ export async function draftAndFileJd(
   input: { requisitionId: string; templateId?: string | null },
 ): Promise<{ version: number; status: "approved" | "pending_dh" }> {
   const r = await loadReq(actor.orgId, input.requisitionId);
+  if (!["approved", "pending_dh", "pending_hr", "pending_cbo"].includes(r.status))
+    throw new Error("A job description is drafted once the requisition is raised for approval.");
   const [dept] = r.departmentId
     ? await db
         .select({ name: departments.name })

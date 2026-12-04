@@ -241,7 +241,7 @@ export const importOwnJobDescription = createServerFn({ method: "POST" })
 export const approveJobDescription = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("pipeline.requisitions")])
   .validator((data: unknown) =>
-    z.object({ id: z.string().uuid(), fullText: z.string().nullish() }).parse(data),
+    z.object({ id: z.string().uuid(), fullText: z.string().max(30_000).nullish() }).parse(data),
   )
   .handler(async ({ data, context }) => {
     const { approveJobDescriptionCore } = await import("./requisitions.server");
@@ -264,39 +264,6 @@ export const requestJdChanges = createServerFn({ method: "POST" })
       { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
       { id: data.id, comment: data.comment },
     );
-    return { ok: true as const };
-  });
-
-/**
- * Keep the requisition's scoring baseline in sync with an imported JD. Only
- * the fields the caller sends are written — the blanks-fill-in-never-overwrite
- * policy is decided against the live requisition row before the call.
- */
-export const syncRequisitionFromJd = createServerFn({ method: "POST" })
-  .middleware([requireOrg, requireCapability("pipeline.requisitions")])
-  .validator((data: unknown) =>
-    z
-      .object({
-        id: z.string().uuid(),
-        mustHaveSkills: z.array(z.string()).optional(),
-        goodToHaveSkills: z.array(z.string()).optional(),
-        experienceMin: z.number().int().optional(),
-        experienceMax: z.number().int().optional(),
-      })
-      .parse(data),
-  )
-  .handler(async ({ data, context }) => {
-    const patch: Partial<typeof requisitions.$inferInsert> = {};
-    if (data.mustHaveSkills) patch.mustHaveSkills = data.mustHaveSkills;
-    if (data.goodToHaveSkills) patch.goodToHaveSkills = data.goodToHaveSkills;
-    if (data.experienceMin !== undefined) patch.experienceMin = data.experienceMin;
-    if (data.experienceMax !== undefined) patch.experienceMax = data.experienceMax;
-    if (Object.keys(patch).length === 0) return { ok: true as const };
-
-    await db
-      .update(requisitions)
-      .set(patch)
-      .where(and(eq(requisitions.id, data.id), eq(requisitions.orgId, context.orgId)));
     return { ok: true as const };
   });
 

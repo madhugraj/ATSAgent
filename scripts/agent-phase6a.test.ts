@@ -146,6 +146,8 @@ beforeAll(async () => {
     version: 1,
     status: "approved",
     purpose: "Build the product end to end",
+    responsibilities: "- Ship features across the stack",
+    mustHave: ["React", "Node.js"],
     fullText: "Full stack JD text",
   } as never);
   for (const [i, name] of ["Asha", "Bala", "Chitra"].entries()) {
@@ -470,7 +472,7 @@ describe("choosing the role", () => {
     expect((await messages(conv.id)).at(-1)!.body).toMatch(/switched off/);
   });
 
-  test("reusing an approved JD files it as approved when the new role is approved", async () => {
+  test("reusing an approved JD files it for the department head's review when the new role is approved", async () => {
     const conv = await confirming();
     const { requisitionId } = await desk.createNewRole(conv, recruiter, {
       reuseJdFrom: existingReq,
@@ -484,17 +486,18 @@ describe("choosing the role", () => {
       .select()
       .from(jobDescriptions)
       .where(eq(jobDescriptions.requisitionId, requisitionId));
-    expect(jd).toMatchObject({ status: "approved", purpose: "Build the product end to end" });
+    expect(jd).toMatchObject({ status: "pending_dh", purpose: "Build the product end to end" });
     const [audit] = await db
       .select()
       .from(auditLog)
       .where(and(eq(auditLog.orgId, orgId), eq(auditLog.action, "jd.reused")));
     expect(audit?.actorUserId).toBe(recruiter);
-    const [ev] = await db
+    // Nobody approved it yet: no jd.approved for it.
+    const evs = await db
       .select()
       .from(agentEvents)
       .where(and(eq(agentEvents.orgId, orgId), eq(agentEvents.type, "jd.approved")));
-    expect(ev?.subjectId).toBe(jd!.id);
+    expect(evs.some((e) => e.subjectId === jd!.id)).toBe(false);
     // Idempotent.
     expect(await desk.reuseJdIfChosen(orgId, requisitionId)).toBe(true);
     expect(
