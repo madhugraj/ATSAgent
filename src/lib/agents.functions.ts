@@ -122,6 +122,15 @@ export const listWorkflowRunTasks = createServerFn({ method: "GET" })
     return ids.size ? openTasks(context, [...ids]) : [];
   });
 
+/** The agent working on a workflow run's current step: its steps and its own words. */
+export const getWorkflowRunActivity = createServerFn({ method: "GET" })
+  .middleware([requireOrg])
+  .validator((d: unknown) => z.object({ workflowRunId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { workflowRunActivity } = await import("../server/desk/desk.server");
+    return workflowRunActivity(context.orgId, data.workflowRunId);
+  });
+
 async function openTasks(
   context: { userId: string; orgId: string; isOwner: boolean },
   runIds?: string[],

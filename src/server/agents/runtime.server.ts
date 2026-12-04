@@ -2676,6 +2676,19 @@ async function applyDecision(
       true,
     );
   }
+  if (
+    task.status === "rejected" &&
+    (task.proposedAction as { args?: { subject?: { type?: string } } } | null)?.args?.subject
+      ?.type === "rejection"
+  ) {
+    // "Keep everyone" on a rejection batch: nobody is rejected. Say so plainly,
+    // or the agent asks the person why they declined.
+    const reason = response["reason"] ? ` Their note: ${String(response["reason"])}` : "";
+    return told(
+      `The person chose to keep every candidate in this batch — nobody is rejected and they stay where they are.${reason} ` +
+        "This is the decision, not a question: do not ask why, and do not propose rejecting these candidates again in this run. Carry on with the rest of your work.",
+    );
+  }
   if (task.status === "rejected") {
     const reason = response["reason"] ? ` Reason: ${String(response["reason"])}` : "";
     return told(`A person declined this request.${reason}`, true);

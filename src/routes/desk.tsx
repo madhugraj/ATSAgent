@@ -59,6 +59,7 @@ import {
 } from "@/lib/org-workflows.functions";
 import type { WorkflowGraph as WfGraph } from "@db/schema";
 import { OrgProfileNotice } from "@/components/OrgProfileNotice";
+import { CvUpload } from "@/components/CvUpload";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -81,6 +82,7 @@ import { AGENT_LABEL } from "@/lib/agents.catalog";
 import {
   decideAgentTask,
   listWorkflowRunTasks,
+  getWorkflowRunActivity,
   type AgentDecisionInput,
 } from "@/lib/agents.functions";
 import { withStepUp } from "@/lib/step-up-client";
@@ -523,6 +525,13 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
     refetchInterval: 15_000,
   });
   const agentAsking = (openTasks.data?.length ?? 0) > 0;
+  const runLive = r?.status === "running" || r?.status === "waiting";
+  const activity = useQuery({
+    queryKey: ["workflow_run_activity", runId],
+    queryFn: () => getWorkflowRunActivity({ data: { workflowRunId: runId } }),
+    enabled: runLive,
+    refetchInterval: runLive ? 5_000 : false,
+  });
   if (!v) return <section className="panel p-6 text-sm text-muted-foreground">Loading…</section>;
   if (!r)
     return <section className="panel p-6 text-sm text-muted-foreground">Run not found.</section>;
@@ -673,6 +682,7 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
       run={r.waitingOn && waitWords ? { ...r, waitingOn: { ...r.waitingOn, text: waitWords } } : r}
       graph={graph}
       onReview={showAction}
+      activity={runLive ? activity.data : null}
     />
   );
   const headerEl = (
@@ -2231,14 +2241,23 @@ function Thread({
             </button>
           ) : null}
           {workflow && d.status !== "gathering" ? (
-            // A workflow run's thread takes messages only while it gathers the hiring details.
-            workflow.footer
+            // A workflow run's thread takes messages only while it gathers the
+            // hiring details — but the agents take the same inputs as in the desk.
+            <>
+              {workflow.footer}
+              <AgentInputs
+                requisition={d.requisition}
+                jdOpen={d.progress.stages.find((x) => x.key === "jd")?.state !== "done"}
+                busy={pending !== null}
+                onAttachJd={(f) => void attachFile(f)}
+              />
+            </>
           ) : (
             <Composer
               value={text}
               onChange={setText}
               onSend={send}
-              {...(workflow ? {} : { onAttach: (f: File) => void attachFile(f) })}
+              onAttach={(f: File) => void attachFile(f)}
               busy={pending !== null}
               placeholder={
                 d.status === "closed"
@@ -2254,6 +2273,57 @@ function Thread({
 }
 
 /** The person's own JD in the thread: a compact file chip; its text opens in place. */
+/**
+ * What a person can hand the agents in a workflow thread, as in the desk: their
+ * own JD for the JD agent, CVs for the Intake & matching agent (once approved).
+ */
+function AgentInputs({
+  requisition,
+  jdOpen,
+  busy,
+  onAttachJd,
+}: {
+  requisition: { id: string; status: string } | null;
+  /** No approved JD yet — after that, a new JD is a new version on the requisition page. */
+  jdOpen: boolean;
+  busy: boolean;
+  onAttachJd: (file: File) => void;
+}) {
+  const jdInput = useRef<HTMLInputElement>(null);
+  return (
+    <div className="mt-2 flex flex-wrap items-start gap-2">
+      <input
+        ref={jdInput}
+        type="file"
+        accept=".pdf,.docx,.txt,.md"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) onAttachJd(f);
+        }}
+      />
+      {jdOpen ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => jdInput.current?.click()}
+        >
+          <Paperclip className="size-4" /> Attach your JD
+        </Button>
+      ) : null}
+      {requisition?.status === "approved" ? (
+        <CvUpload
+          label="Upload CVs"
+          requisitionId={requisition.id}
+          destination="this requisition"
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function AttachedJd({ body, fileName }: { body: string; fileName: string | null }) {
   const [open, setOpen] = useState(false);
   return (
@@ -3240,7 +3310,12 @@ function TaskCard({
               size="sm"
               variant="outline"
               disabled={busy || locked}
-              onClick={() => setDeclining(true)}
+              onClick={() =>
+                // Keeping everyone needs no reason: nobody is rejected.
+                batch
+                  ? decide({ status: "rejected", reason: "Kept everyone." })
+                  : setDeclining(true)
+              }
             >
               {batch
                 ? "Keep everyone"

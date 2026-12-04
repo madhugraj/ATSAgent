@@ -234,7 +234,14 @@ export function AgentTaskCard({
                   : undefined
               }
               onClick={() =>
-                decide({ status: "rejected", ...(note.trim() ? { reason: note.trim() } : {}) })
+                decide({
+                  status: "rejected",
+                  ...(note.trim()
+                    ? { reason: note.trim() }
+                    : batch
+                      ? { reason: "Kept everyone." }
+                      : {}),
+                })
               }
             >
               <X className="size-4" />{" "}

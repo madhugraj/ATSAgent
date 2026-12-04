@@ -53,6 +53,7 @@ import {
   type ScreeningCoverage,
   screeningCalls,
   candidateAssessments,
+  workflowRuns,
 } from "@db/schema";
 
 /* ------------------------------------------------------------------ slots */
@@ -764,13 +765,23 @@ export async function jdGoalForRequisition(
 }
 
 /** The JD agent's goal: file the person's own JD when they shared one, else draft. */
+export const WORKFLOW_JD_APPROVED =
+  "This role's job description is already approved. To replace it, upload a new version on the requisition page — it goes to the department head for approval again.";
+
+/** The JD agent's rule for a thread with the person's own JD (desk and workflow alike). */
+export async function ownJdGoalLine(conv: { id: string; orgId: string }): Promise<string | null> {
+  if (!(await threadHasOwnJd(conv))) return null;
+  return "The person shared their own job description in this thread. File it word for word with import_jd_version (leave jdText out) — do not draft a new one — and get it approved by the department head.";
+}
+
 async function jdAgentBrief(
   conv: { id: string; orgId: string } | null,
   req: { code: string; title: string },
 ): Promise<{ goal: string; announce: string }> {
-  if (conv && (await threadHasOwnJd(conv)))
+  const own = conv ? await ownJdGoalLine(conv) : null;
+  if (own)
     return {
-      goal: `Requisition ${req.code} "${req.title}": the person shared their own job description in this thread. File it word for word with import_jd_version (leave jdText out) — do not draft a new one — and get it approved by the department head.`,
+      goal: `Requisition ${req.code} "${req.title}". ${own}`,
       announce:
         "I've asked the JD agent to file your job description as written; it will come back here for approval.",
     };
@@ -799,7 +810,27 @@ export async function attachOwnJd(
     await handleUserMessage(conv, userId, text, card);
     return;
   }
+  // In a workflow the JD is an input to its JD step, not a later replacement:
+  // once the role's JD is approved, replacing it is a deliberate new version
+  // on the requisition page (it goes to the department head again).
+  if (
+    conv.kind === "workflow" &&
+    conv.requisitionId &&
+    (await latestJdStatus(conv.orgId, conv.requisitionId)) === "approved"
+  )
+    throw new Error(WORKFLOW_JD_APPROVED);
   await postMessage(conv, { role: "user", body: text, card });
+  // A workflow run whose JD step is still ahead: that step files it as written.
+  if (conv.kind === "workflow" && conv.workflowRunId) {
+    const { workflowStepAhead } = await import("../agents/workflows.server");
+    if (await workflowStepAhead(conv.orgId, conv.workflowRunId, "jd")) {
+      await postMessage(conv, {
+        role: "desk",
+        body: "Got your job description. The workflow's JD step will file it exactly as written instead of drafting one.",
+      });
+      return;
+    }
+  }
   const [req] = await db
     .select({ status: requisitions.status })
     .from(requisitions)
@@ -3365,6 +3396,101 @@ export async function deskActivity(conv: Conversation): Promise<DeskActivity> {
     steps: working
       ? [...steps, { label: run.status === "queued" ? "Starting" : "Thinking", state: "working" }]
       : steps,
+  };
+}
+
+export type WorkflowActivity = {
+  agentName: string;
+  status: string;
+  /** Oldest first: the agent's own words ("thought") and its tool steps. */
+  lines: { label: string; state: "done" | "error" | "waiting" | "working"; thought?: boolean }[];
+} | null;
+
+/**
+ * What the agent on a workflow run's current step is doing: its latest tool
+ * steps and, between them, what it said it was doing (the model's turn text,
+ * stored as a redacted preview). Null when no agent is working on the run.
+ */
+export async function workflowRunActivity(
+  orgId: string,
+  workflowRunId: string,
+): Promise<WorkflowActivity> {
+  const [wr] = await db
+    .select({ context: workflowRuns.context, waitingRunId: workflowRuns.waitingRunId })
+    .from(workflowRuns)
+    .where(and(eq(workflowRuns.id, workflowRunId), eq(workflowRuns.orgId, orgId)))
+    .limit(1);
+  if (!wr) return null;
+  const ids = [
+    ...(((wr.context as { runs?: string[] } | null)?.runs ?? []) as string[]),
+    ...(wr.waitingRunId ? [wr.waitingRunId] : []),
+  ];
+  if (!ids.length) return null;
+  const [run] = await db
+    .select({
+      id: agentRuns.id,
+      agentType: agentRuns.agentType,
+      status: agentRuns.status,
+      lastError: agentRuns.lastError,
+    })
+    .from(agentRuns)
+    .where(
+      and(
+        eq(agentRuns.orgId, orgId),
+        inArray(agentRuns.id, ids),
+        inArray(agentRuns.status, ["queued", "running", "awaiting_human"]),
+      ),
+    )
+    .orderBy(desc(agentRuns.updatedAt))
+    .limit(1);
+  if (!run) return null;
+  const { agentSteps } = await import("@db/schema");
+  const rows = await db
+    .select({
+      kind: agentSteps.kind,
+      tool: agentSteps.toolName,
+      status: agentSteps.status,
+      input: agentSteps.input,
+      output: agentSteps.output,
+    })
+    .from(agentSteps)
+    .where(and(eq(agentSteps.runId, run.id), eq(agentSteps.orgId, orgId)))
+    .orderBy(desc(agentSteps.seq))
+    .limit(40);
+  type Line = NonNullable<WorkflowActivity>["lines"][number];
+  const resolved = new Set<string>();
+  const lines: Line[] = [];
+  for (const s of rows) {
+    if (s.kind === "model") {
+      const text = String((s.output as { text?: unknown } | null)?.text ?? "").trim();
+      if (s.status === "ok" && text)
+        lines.push({
+          label: text.length > 280 ? `${text.slice(0, 279)}…` : text,
+          state: "done",
+          thought: true,
+        });
+    } else if (s.kind === "decision") {
+      if (s.status !== "approved")
+        lines.push({ label: decisionLabel(s.status, s.input), state: "done" });
+    } else if (s.kind === "tool" && s.tool) {
+      // Rows are newest first: drop an "awaiting" entry once the tool has a later result.
+      if (s.status === "awaiting" && resolved.has(s.tool)) continue;
+      if (s.status !== "awaiting") resolved.add(s.tool);
+      lines.push({
+        label: stepLabel(s.tool),
+        state: s.status === "error" ? "error" : s.status === "awaiting" ? "waiting" : "done",
+      });
+    }
+  }
+  const recent = lines.slice(0, 10).reverse();
+  const paused = run.status === "queued" && run.lastError === BUDGET_PAUSED;
+  const working = !paused && (run.status === "running" || run.status === "queued");
+  if (working)
+    recent.push({ label: run.status === "queued" ? "Starting" : "Thinking", state: "working" });
+  return {
+    agentName: AGENT_TITLE[run.agentType] ?? run.agentType,
+    status: paused ? "paused" : run.status,
+    lines: recent,
   };
 }
 
