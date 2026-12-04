@@ -218,6 +218,26 @@ async function poolCtx(orgId: string, userId: string, isOwner: boolean) {
 }
 
 /**
+ * Coverage is an aggregate over the whole pool; recomputing it on every Talent
+ * pool visit cost seconds of server CPU (2026-12-04 RCA). Cached per server for
+ * a short while, keyed by what the viewer may see (whole org, or their own
+ * requisitions), so no one sees rows outside their scope.
+ */
+const COVERAGE_TTL_MS = 2 * 60_000;
+const coverageCache = new Map<string, { at: number; value: Promise<unknown> }>();
+
+function cachedCoverage<T>(key: string, compute: () => Promise<T>): Promise<T> {
+  const now = Date.now();
+  const hit = coverageCache.get(key);
+  if (hit && now - hit.at < COVERAGE_TTL_MS) return hit.value as Promise<T>;
+  if (coverageCache.size > 500) coverageCache.clear();
+  const value = compute();
+  coverageCache.set(key, { at: now, value });
+  value.catch(() => coverageCache.delete(key));
+  return value;
+}
+
+/**
  * Talent-pool coverage and the cached demand outlook for the Talent pool page.
  * Never calls the AI model: the outlook is only built on request.
  */
@@ -228,7 +248,12 @@ export const poolInsights = createServerFn({ method: "GET" })
     const { poolCoverage } = await import("../server/copilot/data.server");
     const { demandOutlooks } = await import("@db/schema");
     const [coverage, cached] = await Promise.all([
-      poolCoverage(ctx),
+      cachedCoverage(
+        ctx.scope.wholeOrg
+          ? `${context.orgId}:org`
+          : `${context.orgId}:${context.userId}:${ctx.scope.roles.join(",")}`,
+        () => poolCoverage(ctx),
+      ),
       db
         .select({ payload: demandOutlooks.payload })
         .from(demandOutlooks)

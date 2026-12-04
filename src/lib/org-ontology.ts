@@ -467,7 +467,19 @@ export type OrgOntology = {
 
 /* ------------------------------------------------------------------ helpers */
 
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+// Memoised: the ontology build normalises the same few thousand skill strings
+// hundreds of thousands of times (2026-12-04 RCA). Capped so a long-lived server
+// never grows it without bound.
+const normCache = new Map<string, string>();
+const norm = (s: string) => {
+  let n = normCache.get(s);
+  if (n === undefined) {
+    if (normCache.size > 50_000) normCache.clear();
+    n = s.toLowerCase().replace(/\s+/g, " ").trim();
+    normCache.set(s, n);
+  }
+  return n;
+};
 const hit = (skill: string, keyword: string) => norm(skill).includes(keyword);
 /** Share of a bundle's skills that a role's keywords cover. */
 function coverage(bundle: string[], role: { skills: string[] }) {
@@ -572,13 +584,24 @@ export function buildOrgOntology(input: {
   const confirmed = new Set(input.confirmedTitles.map(titleKey));
   const familyOf = (skill: string) =>
     pack.families.find((f) => f.match.test(norm(skill))) ?? GENERAL;
-  const covers = (cand: OntologyCandidate, bundle: string[]) =>
-    bundle.length > 0 &&
-    bundle.filter((s) =>
-      cand.skills.some((c) => norm(c) === norm(s) || hit(c, norm(s)) || hit(s, norm(c))),
-    ).length /
-      bundle.length >=
-      0.6;
+  // Candidate skills normalised once (the supply pass runs every candidate
+  // against every role bundle; re-normalising per pair blocked the server).
+  const candNorm = new Map<OntologyCandidate, string[]>();
+  const normsOf = (cand: OntologyCandidate) => {
+    let n = candNorm.get(cand);
+    if (!n) candNorm.set(cand, (n = cand.skills.map(norm)));
+    return n;
+  };
+  const covers = (cand: OntologyCandidate, bundle: string[]) => {
+    if (!bundle.length) return false;
+    const have = normsOf(cand);
+    const need = bundle.map(norm);
+    return (
+      need.filter((s) => have.some((c) => c === s || c.includes(s) || s.includes(c))).length /
+        bundle.length >=
+      0.6
+    );
+  };
 
   // requisitions grouped by normalised title → the skill bundle the organisation asks for under it
   type Group = {
