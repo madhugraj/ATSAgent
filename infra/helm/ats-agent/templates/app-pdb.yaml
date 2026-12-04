@@ -1,0 +1,18 @@
+{{- if .Values.app.pdb.enabled }}
+# Keep at least one app pod serving through node drains and Autopilot
+# rescheduling (2026-12-04 RCA: demo pages died while pods were replaced).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "atsagent.fullname" . }}-app
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "atsagent.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.app.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "atsagent.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: app
+{{- end }}

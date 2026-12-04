@@ -43,7 +43,7 @@ gcloud builds submit \
   --tag REGION-docker.pkg.dev/PROJECT/REGISTRY/atsiq:TAG
 ```
 
-Container: port **3000**, `HOST=0.0.0.0`. No `/health` endpoint exists — use `GET /` (HTTP 200) as readiness/liveness probe. One DB migration **Job per release** (below) must complete before rolling the Deployment.
+Container: port **3000**, `HOST=0.0.0.0`. Probe `GET /healthz` (HTTP 200, `ok`; no DB, SSR or auth) for startup, readiness and liveness. Never probe `/`: it renders the dashboard against the database and a busy pod gets restarted mid-request. Do not deploy during demos. One DB migration **Job per release** (below) must complete before rolling the Deployment.
 
 **Optional — browser for website reads** (Organisation context agent): the reader renders client-built websites when Chrome or a Playwright Chromium is present in the image (`playwright` is already a dependency; add `bunx playwright install chromium --with-deps` to the image build, or bake Chrome). Without a browser the feature still works — client-rendered sites just yield only their meta lines, and static sites read fully.
 
@@ -211,12 +211,18 @@ spec:
           ports: [{ containerPort: 3000 }]
           envFrom:
             - secretRef: { name: atsiq-env } # all vars from §4
+          startupProbe:
+            httpGet: { path: /healthz, port: 3000 }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
           readinessProbe:
-            httpGet: { path: /, port: 3000 }
-            initialDelaySeconds: 5
+            httpGet: { path: /healthz, port: 3000 }
+            timeoutSeconds: 3
           livenessProbe:
-            httpGet: { path: /, port: 3000 }
-            initialDelaySeconds: 15
+            httpGet: { path: /healthz, port: 3000 }
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             requests: { cpu: "500m", memory: "512Mi" }
 ```
