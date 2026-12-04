@@ -490,6 +490,7 @@ export function registerPhase1Tools(): void {
       "Approved job descriptions of the organisation's other requisitions with a similar title — check before drafting so the same role is not written twice. Returns each one's requisition code, title, experience band, purpose and must-haves.",
     input: RequisitionId,
     risk: "read",
+    capability: "pipeline.requisitions",
     run: async (ctx, i) => {
       const r = await loadRequisition(ctx.orgId, i.requisitionId);
       const words = r.title
