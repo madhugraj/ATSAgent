@@ -11,9 +11,12 @@ import {
   KeyRound,
   Play,
   Trash2,
+  Loader2,
+  MessageSquare,
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ats";
+import type { WorkflowActivity } from "@/server/desk/desk.server";
 import { WorkflowRunRequests } from "@/components/agents/AgentTaskCard";
 import { RunFlow } from "@/components/agents/RunFlow";
 import { StoppedStepActions } from "@/components/agents/StoppedStepActions";
@@ -560,6 +563,7 @@ export function WorkflowJourney({
   onReview,
   substeps,
   needsYou,
+  activity,
 }: {
   run: AppRun;
   graph: Graph;
@@ -569,6 +573,8 @@ export function WorkflowJourney({
   substeps?: JourneySubstep[];
   /** Something in this run waits on the viewer (highlight + Review). */
   needsYou?: boolean;
+  /** The agent on the current step: what it says it is doing and its steps. */
+  activity?: WorkflowActivity | undefined;
 }) {
   const steps = journeySteps(graph, run);
   const done = new Set(
@@ -645,6 +651,7 @@ export function WorkflowJourney({
                     ))}
                   </ul>
                 ) : null}
+                {isNow && activity?.lines.length ? <AgentFeed a={activity} /> : null}
                 {isNow && run.waitingOn ? (
                   <div
                     className={`mt-1.5 flex items-start gap-2 rounded-md border-l-[3px] p-2 text-xs ${
@@ -677,5 +684,51 @@ export function WorkflowJourney({
         })}
       </ol>
     </aside>
+  );
+}
+
+/** The current step's agent, thinking out loud: its own words and its steps. */
+function AgentFeed({ a }: { a: NonNullable<WorkflowActivity> }) {
+  const working = a.status === "running" || a.status === "queued";
+  return (
+    <div className="mt-1.5 rounded-md border border-dashed border-border bg-card p-2 text-xs">
+      <p className="mb-1 flex items-center gap-1.5 font-medium">
+        {working ? <Loader2 className="size-3.5 animate-spin text-primary" /> : null}
+        {a.agentName}
+        {working
+          ? " is working"
+          : a.status === "awaiting_human"
+            ? " is waiting for you"
+            : a.status === "paused"
+              ? " is paused at its monthly token budget"
+              : ""}
+      </p>
+      <ol className="space-y-1">
+        {a.lines.map((l, i) =>
+          l.thought ? (
+            <li key={i} className="flex gap-1.5 text-muted-foreground">
+              <MessageSquare className="mt-0.5 size-3 shrink-0" aria-label="agent's note" />
+              <span className="italic">{l.label}</span>
+            </li>
+          ) : (
+            <li key={i} className="flex items-center gap-1.5 text-muted-foreground">
+              {l.state === "done" ? (
+                <CheckCircle2 className="size-3 shrink-0 text-primary" aria-label="done" />
+              ) : l.state === "working" ? (
+                <Loader2 className="size-3 shrink-0 animate-spin" aria-label="in progress" />
+              ) : l.state === "waiting" ? (
+                <CircleDot className="size-3 shrink-0 text-primary" aria-label="waiting for you" />
+              ) : (
+                <Circle className="size-3 shrink-0 text-destructive" aria-label="failed" />
+              )}
+              <span className={l.state === "working" ? "text-foreground" : ""}>
+                {l.label}
+                {l.state === "working" ? "…" : l.state === "waiting" ? " — waiting for you" : ""}
+              </span>
+            </li>
+          ),
+        )}
+      </ol>
+    </div>
   );
 }

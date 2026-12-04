@@ -81,6 +81,7 @@ import { AGENT_LABEL } from "@/lib/agents.catalog";
 import {
   decideAgentTask,
   listWorkflowRunTasks,
+  getWorkflowRunActivity,
   type AgentDecisionInput,
 } from "@/lib/agents.functions";
 import { withStepUp } from "@/lib/step-up-client";
@@ -523,6 +524,13 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
     refetchInterval: 15_000,
   });
   const agentAsking = (openTasks.data?.length ?? 0) > 0;
+  const runLive = r?.status === "running" || r?.status === "waiting";
+  const activity = useQuery({
+    queryKey: ["workflow_run_activity", runId],
+    queryFn: () => getWorkflowRunActivity({ data: { workflowRunId: runId } }),
+    enabled: runLive,
+    refetchInterval: runLive ? 5_000 : false,
+  });
   if (!v) return <section className="panel p-6 text-sm text-muted-foreground">Loading…</section>;
   if (!r)
     return <section className="panel p-6 text-sm text-muted-foreground">Run not found.</section>;
@@ -673,6 +681,7 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
       run={r.waitingOn && waitWords ? { ...r, waitingOn: { ...r.waitingOn, text: waitWords } } : r}
       graph={graph}
       onReview={showAction}
+      activity={runLive ? activity.data : null}
     />
   );
   const headerEl = (

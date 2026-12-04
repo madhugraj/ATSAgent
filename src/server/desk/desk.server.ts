@@ -53,6 +53,7 @@ import {
   type ScreeningCoverage,
   screeningCalls,
   candidateAssessments,
+  workflowRuns,
 } from "@db/schema";
 
 /* ------------------------------------------------------------------ slots */
@@ -3365,6 +3366,101 @@ export async function deskActivity(conv: Conversation): Promise<DeskActivity> {
     steps: working
       ? [...steps, { label: run.status === "queued" ? "Starting" : "Thinking", state: "working" }]
       : steps,
+  };
+}
+
+export type WorkflowActivity = {
+  agentName: string;
+  status: string;
+  /** Oldest first: the agent's own words ("thought") and its tool steps. */
+  lines: { label: string; state: "done" | "error" | "waiting" | "working"; thought?: boolean }[];
+} | null;
+
+/**
+ * What the agent on a workflow run's current step is doing: its latest tool
+ * steps and, between them, what it said it was doing (the model's turn text,
+ * stored as a redacted preview). Null when no agent is working on the run.
+ */
+export async function workflowRunActivity(
+  orgId: string,
+  workflowRunId: string,
+): Promise<WorkflowActivity> {
+  const [wr] = await db
+    .select({ context: workflowRuns.context, waitingRunId: workflowRuns.waitingRunId })
+    .from(workflowRuns)
+    .where(and(eq(workflowRuns.id, workflowRunId), eq(workflowRuns.orgId, orgId)))
+    .limit(1);
+  if (!wr) return null;
+  const ids = [
+    ...(((wr.context as { runs?: string[] } | null)?.runs ?? []) as string[]),
+    ...(wr.waitingRunId ? [wr.waitingRunId] : []),
+  ];
+  if (!ids.length) return null;
+  const [run] = await db
+    .select({
+      id: agentRuns.id,
+      agentType: agentRuns.agentType,
+      status: agentRuns.status,
+      lastError: agentRuns.lastError,
+    })
+    .from(agentRuns)
+    .where(
+      and(
+        eq(agentRuns.orgId, orgId),
+        inArray(agentRuns.id, ids),
+        inArray(agentRuns.status, ["queued", "running", "awaiting_human"]),
+      ),
+    )
+    .orderBy(desc(agentRuns.updatedAt))
+    .limit(1);
+  if (!run) return null;
+  const { agentSteps } = await import("@db/schema");
+  const rows = await db
+    .select({
+      kind: agentSteps.kind,
+      tool: agentSteps.toolName,
+      status: agentSteps.status,
+      input: agentSteps.input,
+      output: agentSteps.output,
+    })
+    .from(agentSteps)
+    .where(and(eq(agentSteps.runId, run.id), eq(agentSteps.orgId, orgId)))
+    .orderBy(desc(agentSteps.seq))
+    .limit(40);
+  type Line = NonNullable<WorkflowActivity>["lines"][number];
+  const resolved = new Set<string>();
+  const lines: Line[] = [];
+  for (const s of rows) {
+    if (s.kind === "model") {
+      const text = String((s.output as { text?: unknown } | null)?.text ?? "").trim();
+      if (s.status === "ok" && text)
+        lines.push({
+          label: text.length > 280 ? `${text.slice(0, 279)}…` : text,
+          state: "done",
+          thought: true,
+        });
+    } else if (s.kind === "decision") {
+      if (s.status !== "approved")
+        lines.push({ label: decisionLabel(s.status, s.input), state: "done" });
+    } else if (s.kind === "tool" && s.tool) {
+      // Rows are newest first: drop an "awaiting" entry once the tool has a later result.
+      if (s.status === "awaiting" && resolved.has(s.tool)) continue;
+      if (s.status !== "awaiting") resolved.add(s.tool);
+      lines.push({
+        label: stepLabel(s.tool),
+        state: s.status === "error" ? "error" : s.status === "awaiting" ? "waiting" : "done",
+      });
+    }
+  }
+  const recent = lines.slice(0, 10).reverse();
+  const paused = run.status === "queued" && run.lastError === BUDGET_PAUSED;
+  const working = !paused && (run.status === "running" || run.status === "queued");
+  if (working)
+    recent.push({ label: run.status === "queued" ? "Starting" : "Thinking", state: "working" });
+  return {
+    agentName: AGENT_TITLE[run.agentType] ?? run.agentType,
+    status: paused ? "paused" : run.status,
+    lines: recent,
   };
 }
 
