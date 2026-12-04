@@ -15,6 +15,7 @@ import {
   recordNegotiationCall,
 } from "@/lib/negotiation.functions";
 import { lakhsToRupees } from "@/lib/money";
+import { useOrg } from "@/hooks/useOrg";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -29,8 +30,42 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-const lpa = (n: number | null) =>
-  n == null ? "—" : `₹${(n / 100_000).toLocaleString("en-IN", { maximumFractionDigits: 2 })} L`;
+/**
+ * Pay figures in the organisation's currency. Rupees are typed and shown in
+ * lakhs per annum (18.5 → ₹18.5 L); every other currency as the whole amount.
+ */
+function usePay() {
+  const c = useOrg().org?.currency || "INR";
+  const inr = c === "INR";
+  const lpa = (n: number | null | undefined) =>
+    n == null
+      ? "—"
+      : inr
+        ? `₹${(n / 100_000).toLocaleString("en-IN", { maximumFractionDigits: 2 })} L`
+        : (() => {
+            try {
+              return new Intl.NumberFormat(undefined, {
+                style: "currency",
+                currency: c,
+                maximumFractionDigits: 0,
+              }).format(n);
+            } catch {
+              return `${c} ${n.toLocaleString()}`;
+            }
+          })();
+  const parse = (v: string): number | null => {
+    if (inr) return lakhsToRupees(v);
+    const t = v.replace(/,/g, "").trim();
+    if (!t) return null;
+    const x = Number(t);
+    return Number.isFinite(x) && x >= 0 ? Math.round(x) : Number.NaN;
+  };
+  const toField = (n: number) => String(inr ? n / 100_000 : n);
+  const unit = inr ? "₹ L" : c;
+  const rule = (eg: string) =>
+    inr ? `Amounts are lakhs per annum, e.g. ${eg}.` : `Amounts are ${c} per annum, e.g. 85000.`;
+  return { lpa, parse, toField, unit, rule };
+}
 
 const SOURCE: Record<string, string> = {
   candidate_form: "the candidate's form",
@@ -74,6 +109,7 @@ export function CompensationPanel({ candidateId }: { candidateId: string }) {
 }
 
 function AppPayRow({ a, candidateId }: { a: AppPay; candidateId: string }) {
+  const { lpa, parse, toField, unit, rule } = usePay();
   const qc = useQueryClient();
   const send = useServerFn(sendCandidateCompensationForm);
   const [busy, setBusy] = useState(false);
@@ -203,6 +239,7 @@ function EntryDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { lpa, parse, toField, unit, rule } = usePay();
   const save = useServerFn(recordCandidateCompensation);
   const [f, setF] = useState({
     currentFixed: "",
@@ -220,12 +257,12 @@ function EntryDialog({
     setF((p) => ({ ...p, [k]: e.target.value }));
 
   async function submit() {
-    const fixed = lakhsToRupees(f.currentFixed);
-    const variable = lakhsToRupees(f.currentVariable);
-    const expected = lakhsToRupees(f.expectedCtc);
+    const fixed = parse(f.currentFixed);
+    const variable = parse(f.currentVariable);
+    const expected = parse(f.expectedCtc);
     const notice = f.noticePeriodDays.trim() === "" ? null : Number(f.noticePeriodDays);
     if ([fixed, variable, expected, notice].some((x) => x != null && Number.isNaN(x))) {
-      toast.error("Amounts are lakhs per annum (e.g. 18.5); notice is whole days.");
+      toast.error(`${rule("18.5")} Notice is whole days.`);
       return;
     }
     setBusy(true);
@@ -268,9 +305,9 @@ function EntryDialog({
         <div className="grid grid-cols-2 gap-3">
           {(
             [
-              ["currentFixed", "Current fixed (₹ L)"],
-              ["currentVariable", "Current variable (₹ L)"],
-              ["expectedCtc", "Expected CTC (₹ L)"],
+              ["currentFixed", `Current fixed (${unit})`],
+              ["currentVariable", `Current variable (${unit})`],
+              ["expectedCtc", `Expected CTC (${unit})`],
               ["noticePeriodDays", "Notice period (days)"],
             ] as const
           ).map(([k, label]) => (
@@ -370,6 +407,7 @@ function aiCallLine(
 
 /** The pay discussion for one application: the call brief, the answer, the outcome. */
 export function NegotiationSection({ applicationId }: { applicationId: string }) {
+  const { lpa, parse, toField, unit, rule } = usePay();
   const load = useServerFn(getNegotiation);
   const qc = useQueryClient();
   const q = useQuery({
@@ -611,6 +649,7 @@ function ArrangeCallDialog({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const { lpa, parse, toField, unit, rule } = usePay();
   const arrange = useServerFn(arrangeNegotiationCall);
   const [step, setStep] = useState("");
   const [busy, setBusy] = useState(false);
@@ -629,16 +668,16 @@ function ArrangeCallDialog({
   });
   const setF = (k: keyof typeof d) => (e: { target: { value: string } }) =>
     setD((p) => ({ ...p, [k]: e.target.value }));
-  const stepRupees = lakhsToRupees(step);
-  const fixed = lakhsToRupees(d.fixed);
-  const variable = lakhsToRupees(d.variable);
-  const esopValue = lakhsToRupees(d.esopValue);
+  const stepRupees = parse(step);
+  const fixed = parse(d.fixed);
+  const variable = parse(d.variable);
+  const esopValue = parse(d.esopValue);
   const whyYou = d.whyYou
     .split("\n")
     .map((x) => x.trim())
     .filter(Boolean);
   const detailProblem = [fixed, variable, esopValue].some((x) => x != null && Number.isNaN(x))
-    ? "Amounts are lakhs per annum, e.g. 42."
+    ? rule("42")
     : (fixed == null) !== (variable == null)
       ? "Give both the fixed and the variable part, or neither."
       : fixed != null && variable != null && Math.abs(fixed + variable - proposedCtc) > 1
@@ -698,7 +737,7 @@ function ArrangeCallDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-1">
-          <Label htmlFor="neg-step">If they say no, it may offer once (₹ L, optional)</Label>
+          <Label htmlFor="neg-step">If they say no, it may offer once ({unit}, optional)</Label>
           <Input
             id="neg-step"
             inputMode="decimal"
@@ -714,11 +753,11 @@ function ArrangeCallDialog({
         </p>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <Label htmlFor="neg-fixed">Fixed (₹ L)</Label>
+            <Label htmlFor="neg-fixed">Fixed ({unit})</Label>
             <Input id="neg-fixed" inputMode="decimal" value={d.fixed} onChange={setF("fixed")} />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="neg-variable">Variable (₹ L)</Label>
+            <Label htmlFor="neg-variable">Variable ({unit})</Label>
             <Input
               id="neg-variable"
               inputMode="decimal"
@@ -737,7 +776,7 @@ function ArrangeCallDialog({
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="neg-esop-value">ESOP value (₹ L, optional)</Label>
+            <Label htmlFor="neg-esop-value">ESOP value ({unit}, optional)</Label>
             <Input
               id="neg-esop-value"
               inputMode="decimal"
@@ -841,6 +880,7 @@ export function NegotiationOutcomeDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { lpa, parse, toField, unit, rule } = usePay();
   const save = useServerFn(recordNegotiationCall);
   const load = useServerFn(getNegotiation);
   const known = useQuery({
@@ -856,11 +896,11 @@ export function NegotiationOutcomeDialog({
     setPrefilled(true);
     setF((p) => ({
       ...p,
-      agreedCtc: p.agreedCtc || String(heard.agreedCtc! / 100_000),
+      agreedCtc: p.agreedCtc || toField(heard.agreedCtc!),
       // The extras were read out with the figure, so the yes covers them too.
       joiningBonus:
         p.joiningBonus ||
-        (known.data?.levers?.joiningBonus ? String(known.data.levers.joiningBonus / 100_000) : ""),
+        (known.data?.levers?.joiningBonus ? toField(known.data.levers.joiningBonus) : ""),
       note: p.note || `Heard on the AI pay call: "${heard.theirWords}"`.slice(0, 1000),
     }));
   }
@@ -870,10 +910,10 @@ export function NegotiationOutcomeDialog({
   async function submit() {
     setBusy(true);
     try {
-      const ctc = lakhsToRupees(f.agreedCtc);
-      const bonus = lakhsToRupees(f.joiningBonus);
+      const ctc = parse(f.agreedCtc);
+      const bonus = parse(f.joiningBonus);
       if (agreed && (ctc == null || Number.isNaN(ctc) || (bonus != null && Number.isNaN(bonus))))
-        throw new Error("Amounts are lakhs per annum, e.g. 110.");
+        throw new Error(rule("110"));
       await save({
         data: {
           negotiationId,
@@ -918,7 +958,7 @@ export function NegotiationOutcomeDialog({
         {agreed ? (
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label htmlFor="neg-ctc">Agreed CTC (₹ L)</Label>
+              <Label htmlFor="neg-ctc">Agreed CTC ({unit})</Label>
               <Input
                 id="neg-ctc"
                 inputMode="decimal"
@@ -927,7 +967,7 @@ export function NegotiationOutcomeDialog({
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="neg-bonus">Joining bonus (₹ L)</Label>
+              <Label htmlFor="neg-bonus">Joining bonus ({unit})</Label>
               <Input
                 id="neg-bonus"
                 inputMode="decimal"
