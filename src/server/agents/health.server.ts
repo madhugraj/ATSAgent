@@ -69,6 +69,8 @@ export const HEALTH = {
   sourcingFruitlessRuns: 2,
   /** CV drafts the agent prepared in 7 days whose fact check removed this many items or more… */
   cvFormatDroppedPerDraft: 3,
+  /** Reused JDs the department head sent back in 30 days before the JD agent is flagged. */
+  jdReuseSentBack: 2,
   /** …and how many such drafts flag the rule. */
   cvFormatNoisyDrafts: 3,
   /** Interview-time offers answered with "none work" or left to expire, in 7 days… */
@@ -649,6 +651,29 @@ export const RULES: Rule[] = [
           agentType: "intake",
           title: `${hit.drafts} CV drafts in 7 days had invented details removed (${hit.removed} items)`,
           detail: { drafts: hit.drafts, removed: hit.removed },
+        },
+      ];
+    },
+  },
+  {
+    id: "jd.reuse_sent_back",
+    element: "tools",
+    severity: "warning",
+    description: `The JD agent reused another role's approved job description and the department head sent it back for changes ${HEALTH.jdReuseSentBack}+ times in 30 days — it is treating different roles as the same one. Check the reused roles' titles and must-haves; the agent should draft a new JD for a related but different role.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n
+        from audit_log a join job_descriptions j on j.id = a.entity_id
+        where a.org_id = ${orgId} and a.action = 'jd.reused' and a.actor like 'agent:jd:%'
+          and a.created_at >= now() - interval '30 days'
+          and j.org_id = ${orgId} and j.status = 'changes_requested'`);
+      const n = r[0]?.n ?? 0;
+      if (n < HEALTH.jdReuseSentBack) return [];
+      return [
+        {
+          agentType: "jd",
+          title: `${n} reused job descriptions sent back for changes in 30 days`,
+          detail: { sentBack: n },
         },
       ];
     },

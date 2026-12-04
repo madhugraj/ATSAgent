@@ -281,6 +281,52 @@ describe("rules", () => {
     await db.delete(candidates).where(eq(candidates.id, c!.id));
   });
 
+  test("reused job descriptions the department head keeps sending back are flagged", async () => {
+    const { requisitions, jobDescriptions, auditLog } = await import("../drizzle/schema");
+    const [req] = await db
+      .insert(requisitions)
+      .values({
+        orgId,
+        code: `REQ-HJD-${stamp}`,
+        title: "Health JD",
+        location: "Pune",
+        status: "approved",
+        createdBy: userId,
+      })
+      .returning({ id: requisitions.id });
+    const reused = async (version: number, status: "changes_requested" | "approved") => {
+      const [jd] = await db
+        .insert(jobDescriptions)
+        .values({
+          orgId,
+          requisitionId: req!.id,
+          version,
+          status,
+          mustHave: ["Go"],
+          goodToHave: [],
+        })
+        .returning({ id: jobDescriptions.id });
+      await db.insert(auditLog).values({
+        orgId,
+        actor: "agent:jd:run",
+        action: "jd.reused",
+        entityType: "job_description",
+        entityId: jd!.id,
+        detail: {},
+      });
+    };
+    await reused(1, "changes_requested");
+    await reused(2, "approved");
+    await evaluate();
+    expect((await open()).filter((i) => i.rule === "jd.reuse_sent_back")).toHaveLength(0);
+    await reused(3, "changes_requested");
+    await evaluate();
+    expect((await open()).find((i) => i.rule === "jd.reuse_sent_back")).toMatchObject({
+      agentType: "jd",
+    });
+    await db.delete(requisitions).where(eq(requisitions.id, req!.id));
+  });
+
   test("an offer going back and forth (3+ revisions, still open) is flagged", async () => {
     const { offers, applications, candidates, requisitions } = await import("../drizzle/schema");
     const [q] = await db
