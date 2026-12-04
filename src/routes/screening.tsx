@@ -22,7 +22,7 @@ import { ScreeningPanel } from "@/components/ScreeningPanel";
 import { StageMover } from "@/components/StageMover";
 import { EmptyState, PageHeader, ScoreChip, SkillPills, StageBadge } from "@/components/ats";
 import { getResumeDownloadUrl } from "@/lib/resume.functions";
-import { downloadResume } from "@/lib/resume-download";
+import { fetchAndDownloadResume } from "@/lib/resume-download";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -510,9 +510,10 @@ function ScreeningTriagePane({
   async function downloadCv() {
     setDownloading(true);
     try {
-      const out = await getResumeUrl({ data: { candidateId } });
-      if (out.ok) downloadResume(out);
-      else toast.error(out.error);
+      await fetchAndDownloadResume(
+        () => getResumeUrl({ data: { candidateId } }),
+        (message) => toast.error(message),
+      );
     } finally {
       setDownloading(false);
     }

@@ -317,6 +317,22 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
+/** A failed load, with a way out — never an endless spinner or a false "not found". */
+export function LoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="panel flex flex-col items-center gap-3 p-10 text-center">
+      <p className="font-medium">This page couldn't load.</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+      >
+        Retry
+      </button>
+    </div>
+  );
+}
+
 /** A figure in its own currency; INR keeps the crore-aware formatting. */
 export const money = (value: number | null | undefined, currency: string | null | undefined) => {
   const c = currency && /^[A-Z]{3}$/.test(currency) ? currency : "INR";

@@ -34,13 +34,14 @@ import { saveAiInterview } from "@/lib/interviews.functions";
 import { verifyCandidate } from "@/lib/verification.functions";
 import { createAssessment } from "@/lib/assessment.functions";
 import { getResumeDownloadUrl } from "@/lib/resume.functions";
-import { downloadResume } from "@/lib/resume-download";
+import { fetchAndDownloadResume } from "@/lib/resume-download";
 import { normalizeExternalUrl } from "@/lib/external-links";
 import { nextAction, STAGE_LABEL, type Stage } from "@/lib/lifecycle";
 import { CandidateCostLine } from "@/components/HiringCost";
 import { StageMover } from "@/components/StageMover";
 import {
   EmptyState,
+  LoadError,
   educationLabel,
   PageHeader,
   ScoreBar,
@@ -107,6 +108,7 @@ function CandidateDetail() {
   const events = useQuery({ ...stageEventsQuery(appIds), enabled: appIds.length > 0 });
 
   if (cand.isLoading) return <p className="text-sm text-muted-foreground">Loading candidate…</p>;
+  if (cand.isError) return <LoadError onRetry={() => void cand.refetch()} />;
   if (!c) return <EmptyState title="Candidate not found" />;
 
   async function aiScreen(applicationId: string, requisitionId: string) {
@@ -215,9 +217,10 @@ function CandidateDetail() {
               onClick={async () => {
                 setDownloading(true);
                 try {
-                  const out = await getResumeUrl({ data: { candidateId: c.id } });
-                  if (out.ok) downloadResume(out);
-                  else toast.error(out.error);
+                  await fetchAndDownloadResume(
+                    () => getResumeUrl({ data: { candidateId: c.id } }),
+                    (message) => toast.error(message),
+                  );
                 } finally {
                   setDownloading(false);
                 }
