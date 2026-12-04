@@ -19,8 +19,8 @@ export const WAITING = ["approved", "callback", "no_answer", "failed"] as const;
 
 /** Due calls, oldest first, that have attempts left (a requested callback always does). */
 export async function dueCalls(now: Date, limit = 50) {
-  return db.execute<{ id: string; org_id: string }>(sql`
-    select c.id, c.org_id
+  return db.execute<{ id: string; org_id: string; purpose: string }>(sql`
+    select c.id, c.org_id, c.purpose
     from screening_calls c
     left join phone_screening_settings s on s.org_id = c.org_id
     join candidates cand on cand.id = c.candidate_id
@@ -130,6 +130,16 @@ export async function claimDueCalls(capacity: number, now = new Date()): Promise
       orgOk.set(row.org_id, ok);
     }
     if (!ok) continue;
+    // The call's agent must be granted to the organisation (it waits until it is).
+    const { CALL_AGENT, agentGranted } = await import("../agents/grants.server");
+    if (!(await agentGranted(row.org_id, CALL_AGENT[row.purpose] ?? "screening_call"))) {
+      log.warn("screening_call.agent_not_granted", {
+        org_id: row.org_id,
+        call_id: row.id,
+        purpose: row.purpose,
+      });
+      continue;
+    }
     if (await claimCall(row.org_id, row.id)) claimed.push({ orgId: row.org_id, callId: row.id });
   }
   return claimed;

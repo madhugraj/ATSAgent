@@ -4,8 +4,8 @@
  * An organisation may run a stock agent only when it is granted:
  *   - the platform super admin granted it (`org_agent_grants`), or
  *   - a workflow granted to the organisation uses it (derived, no row), or
- *   - it is always available (Aditi), or
- *   - it is the Voice Guard and a voice-call agent is granted (it reviews them).
+ *   - it is always available (Aditi, and the Voice Guard: a call that happened
+ *     must always be reviewed).
  * Agent studio agents keep their own grants (blueprints.server). Everything
  * else is shown to the organisation as locked and cannot be switched on or run.
  *
@@ -20,7 +20,7 @@
  * and each run leg (runtime.server), and saveAgentPolicy. Grant changes are
  * platform-admin only and audited.
  */
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 
 import { db } from "../db";
 import {
@@ -30,17 +30,20 @@ import {
   orgAgentGrants,
 } from "@db/schema";
 
-/** Available to every organisation without a grant. */
-export const ALWAYS_GRANTED: ReadonlySet<string> = new Set(["copilot"]);
+/**
+ * Available to every organisation without a grant: Aditi, and the Voice Guard —
+ * a call that happened must always be reviewed, whatever else is granted.
+ */
+export const ALWAYS_GRANTED: ReadonlySet<string> = new Set(["copilot", "voice_guard"]);
 
-/** The AI phone agents the Voice Guard reviews (kept in step with policy.VOICE_CALL_AGENTS). */
-const VOICE_AGENTS = [
-  "screening_call",
-  "scheduling_call",
-  "negotiation_call",
-  "confirmation_call",
-  "panel_check_call",
-];
+/** The agent each kind of phone call runs as (the dispatcher checks its grant before dialling). */
+export const CALL_AGENT: Record<string, string> = {
+  screening: "screening_call",
+  scheduling: "scheduling_call",
+  confirmation: "confirmation_call",
+  panel_check: "panel_check_call",
+  negotiation: "negotiation_call",
+};
 
 /**
  * Granted when the platform approves a new organisation: the core hiring
@@ -64,7 +67,7 @@ export const STANDARD_GRANTS = [
 export const NOT_GRANTED_MESSAGE =
   "This agent is not enabled for your organisation — ask your platform admin to enable it.";
 
-export type GrantSource = "always" | "platform" | "workflow" | "voice_guard";
+export type GrantSource = "always" | "platform" | "workflow";
 
 const isStudio = (t: string) => t.startsWith("studio:");
 
@@ -103,9 +106,11 @@ async function load(orgId: string) {
     .from(agentWorkflowVersions)
     .innerJoin(
       agentWorkflows,
+      // Every approved version, not just the published one: a run pinned to an
+      // older version keeps the agents it was started with.
       and(
         eq(agentWorkflows.id, agentWorkflowVersions.workflowId),
-        eq(agentWorkflows.publishedVersion, agentWorkflowVersions.version),
+        isNotNull(agentWorkflowVersions.approvedAt),
       ),
     )
     .innerJoin(
@@ -120,8 +125,6 @@ async function load(orgId: string) {
     for (const n of g.graph?.nodes ?? [])
       if (n.kind === "agent" && n.data.agentType && !out.has(n.data.agentType))
         out.set(n.data.agentType, "workflow");
-  if (!out.has("voice_guard") && VOICE_AGENTS.some((t) => out.has(t)))
-    out.set("voice_guard", "voice_guard");
   const entry = { at: Date.now(), value: out, enforced: rows.length > 0 };
   cache.set(orgId, entry);
   return entry;

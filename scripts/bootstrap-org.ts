@@ -94,6 +94,13 @@ const org =
       } as never)
       .returning()
   )[0]!;
+// A new tenant is enforced from the start and gets the standard hiring agents
+// (src/server/agents/grants.server.ts); the platform grants anything else.
+if (!existingOrg) {
+  const grants = await import("../src/server/agents/grants.server");
+  await grants.startEnforcing(org.id);
+  await grants.grantStandardSet(org.id, user.id);
+}
 // An organisation created before these were set gets them now.
 if (existingOrg && (!existingOrg.emailDomain || !existingOrg.inboxSlug))
   await db

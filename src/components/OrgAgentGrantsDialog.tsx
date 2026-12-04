@@ -23,7 +23,6 @@ import { readOrgAgentGrants, setOrgAgentGrant } from "@/lib/platform.functions";
 const SOURCE: Record<string, string> = {
   always: "Always available",
   workflow: "Used by a granted workflow",
-  voice_guard: "Reviews the phone agents",
 };
 
 export function OrgAgentGrantsDialog({

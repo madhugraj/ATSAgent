@@ -372,18 +372,26 @@ Rows are deleted with the organisation; the audit entries remain.
 ## Agent grants per organisation
 
 An organisation may run a stock agent only when the platform super admin granted it
-(`org_agent_grants`, migration 0109), a workflow granted to the organisation uses it, or it is
-Aditi (always available; the Voice Guard follows any granted phone agent). Every other agent is
-locked: shown read-only in Agent settings, refused by `saveAgentPolicy` when switched on, by
-`loadPolicy` (enabled = enabled && granted), by `startRun`, and on every run leg (a run whose grant
-was revoked stops with a health warning, `harness.agent_locked`). Grant changes are
-`requirePlatformAdmin` (`readOrgAgentGrants` / `setOrgAgentGrant`) and audited as
+(`org_agent_grants`, migration 0109), a workflow granted to the organisation uses it (any approved
+version of it), or it is always available: Aditi, and the Voice Guard (a call that happened must
+always be reviewed). Every other agent is locked: shown read-only in Agent settings, refused by
+`saveAgentPolicy` when switched on, by `loadPolicy` (enabled = enabled && granted), by `startRun`,
+and on every run leg (a run whose grant was revoked stops with a health warning,
+`harness.agent_locked`; dry-run replays are exempt, they act on nothing real). Phone calls are
+gated too: the call request checks (`checkScreeningCall`, `checkSchedulingCall`,
+`checkNegotiationCall`) refuse a call whose agent is not granted, and the dispatcher never dials a
+due call whose agent is not granted (`CALL_AGENT`) — it waits. Granting a workflow is the platform
+approving its agents for that organisation: they may then also run outside the workflow. Grant
+changes are `requirePlatformAdmin` (`readOrgAgentGrants` / `setOrgAgentGrant`) and audited as
 `platform.agent.granted|revoked`; approving a registration grants the standard hiring set
 (`STANDARD_GRANTS`) — phone calls, offers, onboarding, evaluation and labour policy stay locked.
 Enforcement applies once an organisation has any grant row: the migration gives every existing
-organisation one (and grants every agent it had switched on), and a new registration gets one at
-creation; organisations with none (agent eval sandboxes) keep the pre-grant behaviour. Grants are
-cached per process for up to 30 seconds.
+organisation one and grants every agent it uses today (switched on in Agent settings, and the call
+agent of every kind of call switched on in Phone calls); a new registration, and an organisation
+made by `scripts/bootstrap-org.ts`, gets one at creation (registration is undone if that fails);
+organisations with none (agent eval sandboxes) keep the pre-grant behaviour. Grants are cached per
+process for up to 30 seconds (invalidated at once on the instance that changed them, including
+workflow grants and profiles).
 
 ## Agent studio and hosted agent API
 

@@ -27,6 +27,24 @@ where p.enabled = true
     where g.org_id = p.org_id and g.agent_type = p.agent_type and g.revoked_at is null
   );
 
+-- Phone calls are switched on in phone_screening_settings, not agent_policies:
+-- grant the call agent for every kind of call an organisation places today.
+insert into public.org_agent_grants (org_id, agent_type)
+select s.org_id, t.agent_type
+from public.phone_screening_settings s
+cross join lateral (values
+  ('screening_call', s.enabled),
+  ('scheduling_call', s.enabled and s.scheduling_enabled),
+  ('confirmation_call', s.enabled and s.scheduling_enabled),
+  ('panel_check_call', s.enabled and s.scheduling_enabled),
+  ('negotiation_call', s.enabled and s.negotiation_enabled)
+) as t(agent_type, on_)
+where t.on_
+  and not exists (
+    select 1 from public.org_agent_grants g
+    where g.org_id = s.org_id and g.agent_type = t.agent_type and g.revoked_at is null
+  );
+
 -- Every existing organisation is enforced from now on: Aditi's grant (always
 -- available anyway) marks it. Organisations with no grant row at all keep the
 -- pre-grant behaviour (agent eval sandboxes).

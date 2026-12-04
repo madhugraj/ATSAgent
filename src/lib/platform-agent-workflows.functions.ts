@@ -472,6 +472,7 @@ export const grantWorkflow = createServerFn({ method: "POST" })
     await db
       .insert(agentWorkflowGrants)
       .values({ workflowId: w.id, orgId: data.orgId, grantedBy: context.userId });
+    (await import("../server/agents/grants.server")).invalidateAgentGrants(data.orgId);
     await audit(context.userId, "granted", w.id, { version: w.publishedVersion }, data.orgId);
     return { ok: true };
   });
@@ -491,6 +492,7 @@ export const revokeWorkflow = createServerFn({ method: "POST" })
           isNull(agentWorkflowGrants.revokedAt),
         ),
       );
+    (await import("../server/agents/grants.server")).invalidateAgentGrants(data.orgId);
     const cancelled = await (await wf()).cancelWorkflowRuns(data.id, data.orgId);
     await audit(context.userId, "revoked", data.id, { cancelled }, data.orgId);
     return { ok: true };

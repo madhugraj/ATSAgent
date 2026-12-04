@@ -1935,7 +1935,8 @@ async function driveRun(run: AgentRun): Promise<"done" | "awaiting" | "yielded" 
   }
   // A grant revoked while the run was queued or waiting: it stops here.
   const { agentGranted, NOT_GRANTED_MESSAGE } = await import("./grants.server");
-  if (!(await agentGranted(run.orgId, run.agentType))) {
+  // (A dry-run replay acts on nothing real, so it may rehearse a locked agent.)
+  if (run.mode !== "replay" && !(await agentGranted(run.orgId, run.agentType))) {
     await finish(run, "failed", null, NOT_GRANTED_MESSAGE);
     return "failed";
   }

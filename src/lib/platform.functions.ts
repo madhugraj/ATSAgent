@@ -594,8 +594,8 @@ export type OrgAgentGrantView = {
     type: string;
     label: string;
     description: string;
-    /** always: Aditi; platform: granted here; workflow: a granted workflow uses it; voice_guard: follows the phone agents. */
-    source: "always" | "platform" | "workflow" | "voice_guard" | null;
+    /** always: Aditi and the Voice Guard; platform: granted here; workflow: a granted workflow uses it. */
+    source: "always" | "platform" | "workflow" | null;
     /** Switched on in the organisation's own Agent settings. */
     switchedOn: boolean;
   }[];

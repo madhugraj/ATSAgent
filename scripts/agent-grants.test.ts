@@ -15,6 +15,7 @@ const {
   agentWorkflows,
   agentWorkflowVersions,
   auditLog,
+  orgAgentGrants,
   organizations,
   users,
 } = await import("../drizzle/schema");
@@ -77,6 +78,55 @@ describe("agent grants", () => {
     expect(await g.agentGranted(orgId, "studio:anything")).toBe(true);
   });
 
+  test("the Voice Guard is never locked: a call that happened is always reviewed", async () => {
+    expect(await g.agentGranted(orgId, "voice_guard")).toBe(true);
+  });
+
+  test("a phone call whose agent is not granted is refused before it is asked for", async () => {
+    const { checkNegotiationCall } = await import("../src/server/voice/negotiation-request.server");
+    const { checkScreeningCall } = await import("../src/server/voice/request.server");
+    const { checkSchedulingCall } = await import("../src/server/voice/scheduling-request.server");
+    const none = "00000000-0000-0000-0000-000000000000";
+    expect((await checkNegotiationCall(orgId, none)).reason).toBe(g.NOT_GRANTED_MESSAGE);
+    expect((await checkScreeningCall(orgId, none)).reason).toBe(g.NOT_GRANTED_MESSAGE);
+    expect((await checkSchedulingCall(orgId, none)).reason).toBe(g.NOT_GRANTED_MESSAGE);
+    // The dispatcher maps every kind of call to its agent.
+    expect(Object.keys(g.CALL_AGENT).sort()).toEqual([
+      "confirmation",
+      "negotiation",
+      "panel_check",
+      "scheduling",
+      "screening",
+    ]);
+  });
+
+  test("the migration grants the call agents of every kind of call switched on", async () => {
+    const { phoneScreeningSettings } = await import("../drizzle/schema");
+    const { readFileSync } = await import("node:fs");
+    const { sql } = await import("drizzle-orm");
+    await db
+      .insert(phoneScreeningSettings)
+      .values({ orgId: sandboxId, enabled: true, schedulingEnabled: true } as never);
+    const file = readFileSync("drizzle/pg-migrations/0109_org_agent_grants.sql", "utf8");
+    const block = file.slice(
+      file.indexOf("insert into public.org_agent_grants (org_id, agent_type)\nselect s.org_id"),
+      file.indexOf("-- Every existing organisation is enforced from now on"),
+    );
+    expect(block).toContain("phone_screening_settings");
+    // Run twice: idempotent.
+    await db.execute(sql.raw(block));
+    await db.execute(sql.raw(block));
+    g.invalidateAgentGrants(sandboxId);
+    const grants = await g.agentGrants(sandboxId);
+    for (const t of ["screening_call", "scheduling_call", "confirmation_call", "panel_check_call"])
+      expect(grants.get(t)).toBe("platform");
+    expect(grants.has("negotiation_call")).toBe(false);
+    const rows = await db.select().from(orgAgentGrants).where(eq(orgAgentGrants.orgId, sandboxId));
+    expect(rows.length).toBe(4);
+    await db.delete(orgAgentGrants).where(eq(orgAgentGrants.orgId, sandboxId));
+    g.invalidateAgentGrants(sandboxId);
+  });
+
   test("a locked agent never starts a run", async () => {
     const { ensureAgentsRegistered } = await import("../src/server/agents/index");
     ensureAgentsRegistered();
@@ -120,7 +170,7 @@ describe("agent grants", () => {
     ).rejects.toThrow();
   });
 
-  test("agents a granted workflow uses are granted; the Voice Guard follows the phone agents", async () => {
+  test("agents a granted workflow uses are granted; the Voice Guard is never locked", async () => {
     const graph: WorkflowGraph = {
       nodes: [
         { id: "t", kind: "trigger", position: { x: 0, y: 0 }, data: { event: "manual" } },
@@ -158,7 +208,7 @@ describe("agent grants", () => {
     g.invalidateAgentGrants(orgId);
     const grants = await g.agentGrants(orgId);
     expect(grants.get("screening_call")).toBe("workflow");
-    expect(grants.get("voice_guard")).toBe("voice_guard");
+    expect(grants.get("voice_guard")).toBe("always");
   });
 
   test("approving a registration grants the standard hiring set, not the high-stakes agents", async () => {
