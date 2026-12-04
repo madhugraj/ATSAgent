@@ -3249,7 +3249,12 @@ function TaskCard({
               size="sm"
               variant="outline"
               disabled={busy || locked}
-              onClick={() => setDeclining(true)}
+              onClick={() =>
+                // Keeping everyone needs no reason: nobody is rejected.
+                batch
+                  ? decide({ status: "rejected", reason: "Kept everyone." })
+                  : setDeclining(true)
+              }
             >
               {batch
                 ? "Keep everyone"
