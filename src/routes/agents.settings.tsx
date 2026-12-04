@@ -141,12 +141,13 @@ function AgentSettingsPage() {
 
 const anchorOf = (type: string) => `agent-${type}`;
 
-const FILTERS = ["all", "on", "off", "not_live"] as const;
+const FILTERS = ["all", "on", "off", "locked", "not_live"] as const;
 type AgentFilter = (typeof FILTERS)[number];
 const FILTER_LABEL: Record<AgentFilter, string> = {
   all: "All",
   on: "On",
   off: "Off",
+  locked: "Locked",
   not_live: "Not live",
 };
 const LEVELS = AUTONOMY_OPTIONS.map((o) => o.value);
@@ -154,7 +155,10 @@ const LEVELS = AUTONOMY_OPTIONS.map((o) => o.value);
 type Item = { info: (typeof AGENT_CATALOG)[number]; row: Row };
 
 const stateOf = (row: Row): Exclude<AgentFilter, "all"> =>
-  !row.live ? "not_live" : row.enabled ? "on" : "off";
+  !row.live ? "not_live" : !row.granted ? "locked" : row.enabled ? "on" : "off";
+
+/** Not granted to the organisation: only the platform admin can enable it. */
+const LOCKED_TITLE = "Locked — ask your platform admin to enable this agent";
 
 /**
  * Every agent as a card in a grid (status, autonomy and the Enabled switch at a
@@ -340,6 +344,12 @@ const STATE_STYLE: Record<
     bar: "bg-muted-foreground/30",
     chip: "bg-muted text-muted-foreground",
   },
+  locked: {
+    label: "Locked",
+    dot: "bg-muted-foreground/40",
+    bar: "bg-muted-foreground/20",
+    chip: "bg-muted text-muted-foreground",
+  },
   not_live: {
     label: "Not live",
     dot: "bg-sky-500",
@@ -440,8 +450,14 @@ function AgentCard({
             <Switch
               id={`en-${row.type}`}
               checked={row.enabled}
-              disabled={!canEdit || !row.live || row.switchLocked}
-              title={row.switchLocked ? "Set by the platform super user" : undefined}
+              disabled={!canEdit || !row.live || row.switchLocked || !row.granted}
+              title={
+                !row.granted
+                  ? LOCKED_TITLE
+                  : row.switchLocked
+                    ? "Set by the platform super user"
+                    : undefined
+              }
               onCheckedChange={(enabled) =>
                 onSave({
                   agentType: row.type,
@@ -454,10 +470,10 @@ function AgentCard({
             <Label htmlFor={`en-${row.type}`} className="text-xs text-muted-foreground">
               Enabled
             </Label>
-            {row.switchLocked ? (
+            {row.switchLocked || !row.granted ? (
               <Lock
                 className="size-3 text-muted-foreground"
-                aria-label="Set by the platform super user"
+                aria-label={row.granted ? "Set by the platform super user" : LOCKED_TITLE}
               />
             ) : null}
           </div>
@@ -521,10 +537,15 @@ function AgentSettingsPanel({
         <Switch
           id={`sheet-en-${row.type}`}
           checked={row.enabled}
-          disabled={!canEdit || !row.live}
+          disabled={!canEdit || !row.live || !row.granted || row.switchLocked}
           onCheckedChange={(enabled) => onSave({ ...base, enabled })}
         />
       </div>
+      {!row.granted ? (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Lock className="size-3" /> {LOCKED_TITLE}.
+        </p>
+      ) : null}
 
       {row.recommendation && row.enabled ? (
         <Recommendation row={row} canEdit={canEdit} onSave={onSave} base={base} />

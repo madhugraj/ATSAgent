@@ -23,6 +23,7 @@ import {
   type WorkflowProfileRead,
 } from "@/lib/platform.functions";
 import { usePlatform } from "@/hooks/usePlatform";
+import { OrgAgentGrantsDialog } from "@/components/OrgAgentGrantsDialog";
 import { AGREEMENT_KINDS, AGREEMENTS } from "@/lib/legal/agreements";
 import { EmptyState, PageHeader, StatCard } from "@/components/ats";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,7 @@ function Platform() {
   const [deleteOrg, setDeleteOrg] = useState<{ id: string; name: string } | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [workflowOf, setWorkflowOf] = useState<{ id: string; name: string } | null>(null);
+  const [agentsOf, setAgentsOf] = useState<{ id: string; name: string } | null>(null);
   const [wfProfile, setWfProfile] = useState<"full_pipeline" | "template" | "custom">(
     "full_pipeline",
   );
@@ -370,6 +372,13 @@ function Platform() {
                         </Button>
                         <Button
                           size="sm"
+                          variant="outline"
+                          onClick={() => setAgentsOf({ id: o.id, name: o.name })}
+                        >
+                          Agents
+                        </Button>
+                        <Button
+                          size="sm"
                           variant={o.status === "archived" ? "secondary" : "destructive"}
                           disabled={busy === `st:${o.id}`}
                           onClick={() =>
@@ -573,6 +582,8 @@ function Platform() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <OrgAgentGrantsDialog org={agentsOf} onClose={() => setAgentsOf(null)} />
 
       <Dialog
         open={Boolean(workflowOf)}

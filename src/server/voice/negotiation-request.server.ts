@@ -61,6 +61,11 @@ export async function checkNegotiationCall(
   negotiationId: string,
   opts: { byPerson?: boolean; step?: number | null; brief?: NegotiationCallBrief | null } = {},
 ): Promise<NegotiationCallCheck> {
+  {
+    const { agentGranted, NOT_GRANTED_MESSAGE } = await import("../agents/grants.server");
+    if (!(await agentGranted(orgId, "negotiation_call")))
+      return { ok: false, reason: NOT_GRANTED_MESSAGE };
+  }
   const policy = await phoneScreeningPolicyOf(orgId);
   if (!policy.negotiationEnabled)
     return {

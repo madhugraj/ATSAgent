@@ -195,6 +195,7 @@ export async function saveWorkflowProfileSettingsCore(input: {
     detail: { before, after },
   });
   invalidateCapabilities(input.orgId);
+  (await import("../server/agents/grants.server")).invalidateAgentGrants(input.orgId);
   return { ok: true as const, settings: after };
 }
 

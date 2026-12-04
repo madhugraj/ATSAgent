@@ -25,6 +25,10 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## Agent grants per organisation (2026-12-04)
+
+- `org_agent_grants` (migration 0109): an organisation runs only the stock agents the platform granted, those its granted workflows use, and Aditi; the rest show **Locked** in Agent settings. Enforced in `loadPolicy`, `startRun`, each run leg and `saveAgentPolicy`; platform Organisations → **Agents** dialog grants and revokes (audited); approving a registration grants the standard hiring set. Existing organisations keep every agent they had switched on. Health rule `harness.agent_locked`. Next: an organisation-side "Request access" on a locked agent.
+
 ## Candidate identification — row 1, candidate identity (2026-11-27)
 
 - Plan: `docs/candidate-identification-plan.md` (row 1 of the execution table);

@@ -441,6 +441,15 @@ describe("rules", () => {
     expect((await rule()).find((i) => i.agentType === "jd")).toMatchObject({ severity: "serious" });
   });
 
+  test("a run stopped because its agent is locked for the organisation is flagged", async () => {
+    const { NOT_GRANTED_MESSAGE } = await import("../src/server/agents/grants.server");
+    const rule = async () => (await open()).filter((i) => i.rule === "harness.agent_locked");
+    expect(await rule()).toHaveLength(0);
+    await run("offer", { status: "failed", lastError: NOT_GRANTED_MESSAGE, finishedAt: ago(30) });
+    await evaluate();
+    expect((await rule())[0]).toMatchObject({ agentType: "offer", severity: "warning" });
+  });
+
   test("tool error rate fires above the threshold only", async () => {
     const id = await run("screening", { status: "done" });
     const steps = (errors: number) =>

@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-141 tables across 9 domains.
+142 tables across 9 domains.
 
 ## Identity & access
 
@@ -1379,6 +1379,9 @@ erDiagram
 | `onboarding_documents` | `offer_id` | `offers` | no action |
 | `onboarding_documents` | `org_id` | `organizations` | cascade |
 | `ontology_snapshots` | `org_id` | `organizations` | cascade |
+| `org_agent_grants` | `granted_by` | `users` | no action |
+| `org_agent_grants` | `org_id` | `organizations` | cascade |
+| `org_agent_grants` | `revoked_by` | `users` | no action |
 | `org_agreements` | `accepted_by` | `users` | no action |
 | `org_agreements` | `org_id` | `organizations` | cascade |
 | `org_context_sources` | `created_by` | `users` | no action |
@@ -1626,6 +1629,7 @@ erDiagram
 | `offers` | Offers & onboarding | 24 | — |
 | `onboarding_documents` | Offers & onboarding | 23 | — |
 | `ontology_snapshots` | Intelligence | 11 | — |
+| `org_agent_grants` | — | 7 | — |
 | `org_agreements` | Organisations & masters | 10 | — |
 | `org_context_sources` | Organisations & masters | 17 | — |
 | `org_job_distribution` | — | 7 | — |

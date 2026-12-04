@@ -19,8 +19,8 @@ export const WAITING = ["approved", "callback", "no_answer", "failed"] as const;
 
 /** Due calls, oldest first, that have attempts left (a requested callback always does). */
 export async function dueCalls(now: Date, limit = 50) {
-  return db.execute<{ id: string; org_id: string }>(sql`
-    select c.id, c.org_id
+  return db.execute<{ id: string; org_id: string; purpose: string }>(sql`
+    select c.id, c.org_id, c.purpose
     from screening_calls c
     left join phone_screening_settings s on s.org_id = c.org_id
     join candidates cand on cand.id = c.candidate_id
@@ -106,6 +106,32 @@ export type Dispatch = { orgId: string; callId: string };
  * not ready (switched off, no voice credential or phone line) or outside their
  * window are skipped — their calls wait.
  */
+/**
+ * The call's agent must be granted to the organisation. A call whose agent is
+ * not is closed with the reason (never left waiting, where it would crowd the
+ * due-call window); the health rule harness.agent_locked reports it. True when dropped.
+ */
+export async function dropUngrantedCall(
+  orgId: string,
+  callId: string,
+  purpose: string,
+): Promise<boolean> {
+  const { CALL_AGENT, agentGranted, NOT_GRANTED_MESSAGE } = await import("../agents/grants.server");
+  if (await agentGranted(orgId, CALL_AGENT[purpose] ?? "screening_call")) return false;
+  await db
+    .update(screeningCalls)
+    .set({ status: "cancelled", lastError: NOT_GRANTED_MESSAGE, updatedAt: new Date() })
+    .where(
+      and(
+        eq(screeningCalls.id, callId),
+        eq(screeningCalls.orgId, orgId),
+        inArray(screeningCalls.status, [...WAITING]),
+      ),
+    );
+  log.warn("screening_call.agent_not_granted", { org_id: orgId, call_id: callId, purpose });
+  return true;
+}
+
 export async function claimDueCalls(capacity: number, now = new Date()): Promise<Dispatch[]> {
   if (capacity <= 0) return [];
   const due = await dueCalls(now);
@@ -130,6 +156,7 @@ export async function claimDueCalls(capacity: number, now = new Date()): Promise
       orgOk.set(row.org_id, ok);
     }
     if (!ok) continue;
+    if (await dropUngrantedCall(row.org_id, row.id, row.purpose)) continue;
     if (await claimCall(row.org_id, row.id)) claimed.push({ orgId: row.org_id, callId: row.id });
   }
   return claimed;

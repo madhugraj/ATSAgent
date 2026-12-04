@@ -319,6 +319,40 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "harness.agent_locked",
+    element: "harness",
+    severity: "warning",
+    description:
+      "A run stopped because its agent is not enabled for the organisation (the platform has not granted it, or revoked it). Grant the agent, or take it out of the work that starts it.",
+    evaluate: async (orgId) => {
+      const { NOT_GRANTED_MESSAGE } = await import("./grants.server");
+      const r = await rows<{ agent_type: string; n: number }>(sql`
+        select agent_type, count(*)::int n from agent_runs
+        where org_id = ${orgId} and status = 'failed' and mode = 'live'
+          and last_error = ${NOT_GRANTED_MESSAGE}
+          and finished_at >= now() - interval '7 days'
+        group by agent_type`);
+      // Phone calls the dispatcher closed because their agent is locked.
+      const calls = await rows<{ purpose: string; n: number }>(sql`
+        select purpose, count(*)::int n from screening_calls
+        where org_id = ${orgId} and status = 'cancelled' and last_error = ${NOT_GRANTED_MESSAGE}
+          and updated_at >= now() - interval '7 days'
+        group by purpose`);
+      const { CALL_AGENT } = await import("./grants.server");
+      for (const c of calls) {
+        const agentType = CALL_AGENT[c.purpose] ?? "screening_call";
+        const hit = r.find((x) => x.agent_type === agentType);
+        if (hit) hit.n += c.n;
+        else r.push({ agent_type: agentType, n: c.n });
+      }
+      return r.map((x) => ({
+        agentType: x.agent_type,
+        title: `${x.n} run(s) or call(s) stopped: the agent is locked for this organisation`,
+        detail: { stopped: x.n },
+      }));
+    },
+  },
+  {
     id: "budget.paused",
     element: "budget",
     severity: "warning",
