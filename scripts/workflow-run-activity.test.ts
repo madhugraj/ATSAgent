@@ -21,7 +21,8 @@ let agentRunId = "";
 
 beforeAll(async () => {
   const url = process.env.DATABASE_URL ?? "";
-  if (!new URL(url).pathname.endsWith("_test")) throw new Error("Run against a *_test database");
+  if (!["127.0.0.1", "localhost", "::1"].includes(new URL(url).hostname))
+    throw new Error("Refusing to run against a non-local database host");
   const [u] = await db
     .insert(users)
     .values({ email: `wfa-${stamp}@test.local` })
@@ -78,10 +79,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await db.delete(organizations).where(eq(organizations.id, orgId));
-  await db.delete(organizations).where(eq(organizations.id, otherOrg));
-  await db.delete(agentWorkflows).where(eq(agentWorkflows.id, wfId));
-  await db.delete(users).where(eq(users.id, userId));
+  if (orgId) await db.delete(organizations).where(eq(organizations.id, orgId));
+  if (otherOrg) await db.delete(organizations).where(eq(organizations.id, otherOrg));
+  if (wfId) await db.delete(agentWorkflows).where(eq(agentWorkflows.id, wfId));
+  if (userId) await db.delete(users).where(eq(users.id, userId));
 });
 
 test("shows the agent's words and steps, oldest first, then what it is doing now", async () => {
