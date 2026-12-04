@@ -57,22 +57,27 @@ export async function extractResumeText(file: File): Promise<string> {
   return plain;
 }
 
-/** Proportionally rescale weights so they total exactly 100. */
-export function balanceWeights<T extends Record<string, number>>(w: T): T {
+/** Proportionally rescale weights so they total exactly `target` (100 by default). */
+export function balanceWeights<T extends Record<string, number>>(w: T, target = 100): T {
   const keys = Object.keys(w) as (keyof T)[];
+  if (keys.length === 0) return w;
   const total = keys.reduce((s, k) => s + (w[k] as number), 0);
-  if (total === 0) return w;
-  const scaled = keys.map((k) => Math.round(((w[k] as number) * 100) / total));
-  const drift = 100 - scaled.reduce((s, n) => s + n, 0);
+  const budget = Math.max(0, Math.round(target));
+  // Largest remainder: floor every share, then hand the leftover points to the
+  // biggest fractions. Sums exactly to the budget and never goes negative.
+  const exact = keys.map((k) =>
+    total === 0 ? budget / keys.length : ((w[k] as number) * budget) / total,
+  );
+  const scaled = exact.map(Math.floor);
+  let left = budget - scaled.reduce((s, n) => s + n, 0);
+  const order = exact.map((x, i) => [x - Math.floor(x), i] as const).sort((a, b) => b[0] - a[0]);
+  for (let j = 0; left > 0; j++, left--) {
+    const i = order[j % order.length]![1];
+    scaled[i] = scaled[i]! + 1;
+  }
   const out = { ...w };
   keys.forEach((k, i) => {
     (out[k] as number) = scaled[i]!;
   });
-  // Push any rounding drift onto the largest bucket.
-  let biggest = keys[0]!;
-  keys.forEach((k) => {
-    if ((out[k] as number) > (out[biggest] as number)) biggest = k;
-  });
-  (out[biggest] as number) = (out[biggest] as number) + drift;
   return out;
 }

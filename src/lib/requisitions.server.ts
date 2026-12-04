@@ -167,6 +167,14 @@ export async function createRequisitionCore(
   // The organisation may insist on an approved organisation profile first.
   const { assertProfileAllowsRequisition } = await import("./org-profile.server");
   await assertProfileAllowsRequisition(actor.orgId);
+  // A new role is quoted in the organisation's reporting currency, not the column default.
+  const [org] = await db
+    .select({ currency: organizations.currency })
+    .from(organizations)
+    .where(eq(organizations.id, actor.orgId))
+    .limit(1);
+  const { defaultPayTerms } = await import("./pay-terms");
+  const payCurrency = defaultPayTerms(org?.currency).currency;
   // Parallel creates (three needs fanned out at once) race on the next code:
   // retry the read-then-insert on the (orgId, code) unique conflict.
   const year = new Date().getFullYear();
@@ -211,6 +219,7 @@ export async function createRequisitionCore(
           engagementType: f.engagementType,
           clientName: f.clientName,
           costCenter: f.costCenter,
+          payCurrency,
           createdBy: actor.userId,
           status: finalStatus,
           approvalTrail: trail as never,
