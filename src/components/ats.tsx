@@ -128,6 +128,8 @@ export function ScoreBar({
   weight?: number;
   weighted?: number;
 }) {
+  // A dimension weighted 0 is switched off: it does not count, so it is not shown.
+  if (weight === 0) return null;
   const tone = scoreTone(score);
   const barClass = {
     success: "bg-success",
