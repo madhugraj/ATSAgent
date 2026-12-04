@@ -100,6 +100,30 @@ describe("agent grants", () => {
     ]);
   });
 
+  test("a due call whose agent is locked is closed with the reason, not left waiting, and flagged", async () => {
+    const { candidates, screeningCalls } = await import("../drizzle/schema");
+    const { dropUngrantedCall } = await import("../src/server/voice/dispatcher.server");
+    const [c] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: "Grants call", email: `grants-call-${stamp}@test.local` })
+      .returning({ id: candidates.id });
+    const [call] = await db
+      .insert(screeningCalls)
+      .values({ orgId, candidateId: c!.id, purpose: "screening", status: "approved" } as never)
+      .returning({ id: screeningCalls.id });
+    expect(await dropUngrantedCall(orgId, call!.id, "screening")).toBe(true);
+    const [after] = await db.select().from(screeningCalls).where(eq(screeningCalls.id, call!.id));
+    expect(after!.status).toBe("cancelled");
+    expect(after!.lastError).toBe(g.NOT_GRANTED_MESSAGE);
+    // An organisation that may run the call's agent keeps its call.
+    expect(await dropUngrantedCall(sandboxId, call!.id, "screening")).toBe(false);
+    const { RULES } = await import("../src/server/agents/health.server");
+    const rule = RULES.find((r) => r.id === "harness.agent_locked")!;
+    const found = await rule.evaluate(orgId);
+    expect(found.find((f) => f.agentType === "screening_call")).toBeTruthy();
+    await db.delete(candidates).where(eq(candidates.id, c!.id));
+  });
+
   test("the migration grants the call agents of every kind of call switched on", async () => {
     const { phoneScreeningSettings } = await import("../drizzle/schema");
     const { readFileSync } = await import("node:fs");

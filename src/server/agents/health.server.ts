@@ -332,9 +332,22 @@ export const RULES: Rule[] = [
           and last_error = ${NOT_GRANTED_MESSAGE}
           and finished_at >= now() - interval '7 days'
         group by agent_type`);
+      // Phone calls the dispatcher closed because their agent is locked.
+      const calls = await rows<{ purpose: string; n: number }>(sql`
+        select purpose, count(*)::int n from screening_calls
+        where org_id = ${orgId} and status = 'cancelled' and last_error = ${NOT_GRANTED_MESSAGE}
+          and updated_at >= now() - interval '7 days'
+        group by purpose`);
+      const { CALL_AGENT } = await import("./grants.server");
+      for (const c of calls) {
+        const agentType = CALL_AGENT[c.purpose] ?? "screening_call";
+        const hit = r.find((x) => x.agent_type === agentType);
+        if (hit) hit.n += c.n;
+        else r.push({ agent_type: agentType, n: c.n });
+      }
       return r.map((x) => ({
         agentType: x.agent_type,
-        title: `${x.n} run(s) stopped: the agent is locked for this organisation`,
+        title: `${x.n} run(s) or call(s) stopped: the agent is locked for this organisation`,
         detail: { stopped: x.n },
       }));
     },
