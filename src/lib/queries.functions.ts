@@ -186,8 +186,26 @@ export const listCandidates = createServerFn({ method: "POST" })
     // The pool list carries a CV preview, not the whole text: a large pool's full CVs
     // (megabytes) made every page that lists candidates stall the server. Screens that
     // need the full CV load the one candidate (getCandidate).
+    // Columns no browser screen reads stay off the list wire (~0.5 MB per large
+    // pool); getCandidate still returns the full row.
+    const {
+      addedBy: _addedBy,
+      aiCallOptOutAt: _aiCallOptOutAt,
+      careerMetrics: _careerMetrics,
+      consentGiven: _consentGiven,
+      cvLanguage: _cvLanguage,
+      cvLanguageOf: _cvLanguageOf,
+      externalId: _externalId,
+      externalProvider: _externalProvider,
+      managerEndorsed: _managerEndorsed,
+      mergedIntoId: _mergedIntoId,
+      referralSource: _referralSource,
+      roleMatchCheckedAt: _roleMatchCheckedAt,
+      syncStatus: _syncStatus,
+      ...shownColumns
+    } = getTableColumns(candidates);
     const listColumns = {
-      ...getTableColumns(candidates),
+      ...shownColumns,
       resumeText: sql<string | null>`left(${candidates.resumeText}, ${RESUME_PREVIEW_CHARS})`,
       // Work history (~1.2 MB per large pool) is read only by the selected
       // candidate's dossier, which loads getCandidate.
