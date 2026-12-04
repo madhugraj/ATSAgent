@@ -45,6 +45,11 @@ export async function checkScreeningCall(
    */
   opts: { again?: boolean } = {},
 ): Promise<CallCheck> {
+  {
+    const { agentGranted, NOT_GRANTED_MESSAGE } = await import("../agents/grants.server");
+    if (!(await agentGranted(orgId, "screening_call")))
+      return { ok: false, reason: NOT_GRANTED_MESSAGE };
+  }
   const ready = await phoneScreeningReadiness(orgId);
   if (!ready.enabled)
     return { ok: false, reason: "Phone screening is switched off for this organisation." };

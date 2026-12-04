@@ -54,6 +54,11 @@ export async function checkSchedulingCall(
     reminder?: boolean;
   } = {},
 ): Promise<SchedulingCheck> {
+  {
+    const { agentGranted, NOT_GRANTED_MESSAGE } = await import("../agents/grants.server");
+    if (!(await agentGranted(orgId, "scheduling_call")))
+      return { ok: false, reason: NOT_GRANTED_MESSAGE };
+  }
   const policy = await phoneScreeningPolicyOf(orgId);
   if (!policy.schedulingEnabled)
     return { ok: false, reason: "Scheduling calls are switched off for this organisation." };

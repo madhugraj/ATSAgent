@@ -384,6 +384,14 @@ export const createOrganization = createServerFn({ method: "POST" })
       })
       .returning({ id: organizations.id, name: organizations.name });
     if (!org) throw new Error("The organisation could not be created.");
+    // Agents are locked until the platform grants them (approval grants the standard set).
+    // If that fails the organisation must not exist unenforced: remove it.
+    try {
+      await (await import("../server/agents/grants.server")).startEnforcing(org.id);
+    } catch (e) {
+      await db.delete(organizations).where(eq(organizations.id, org.id));
+      throw e;
+    }
 
     // The Integrations page reads this org's own provider rows — seed them
     // now so a new tenant never opens an empty page. Best-effort by design.

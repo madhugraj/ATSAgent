@@ -867,9 +867,13 @@ async function enabledOrgs(agentType: string, orgId?: string): Promise<string[]>
     );
   // Workflows-only organisations get no standing agent work (platform setting);
   // the follow-up agent still chases their open requests, workflow ones included.
-  if (agentType === "followup") return rows.map((r) => r.orgId);
+  // Locked agents (not granted to the organisation) get no standing work at all.
+  const { agentGranted } = await import("./grants.server");
   const out: string[] = [];
-  for (const r of rows) if (!(await isWorkflowsOnly(r.orgId))) out.push(r.orgId);
+  for (const r of rows) {
+    if (!(await agentGranted(r.orgId, agentType))) continue;
+    if (agentType === "followup" || !(await isWorkflowsOnly(r.orgId))) out.push(r.orgId);
+  }
   return out;
 }
 
