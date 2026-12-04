@@ -571,7 +571,13 @@ export const parseResume = createServerFn({ method: "POST" })
       system:
         "Extract structured candidate data from a resume. Return ONLY JSON with keys: full_name, email, phone, " +
         "location, experience_years (number), education, skills (string array), linkedin_url, github_url, website_url. " +
-        "Use null when a field is genuinely absent. Never invent values.",
+        "education: every degree or diploma the resume states, each with degree, field, institution and year where " +
+        "given, joined into one string with '; '. Read the whole resume before answering — an EDUCATION section is " +
+        "usually near the end. Use null for education ONLY when the resume states no degree, diploma or certification " +
+        "at all. location: the city (with state or country) the candidate is based in, kept short — never a full " +
+        "street address. Prefer an explicit address or contact-city line; otherwise use the city of the newest " +
+        "employer or, failing that, of their most recent institution. Return null only when the resume names no city " +
+        "anywhere. Use null when a field is genuinely absent. Never invent values.",
       prompt: data.resumeText.slice(0, 20000),
     });
     if (!result.ok) throw new Error(result.message);
