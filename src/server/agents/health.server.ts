@@ -69,10 +69,10 @@ export const HEALTH = {
   sourcingFruitlessRuns: 2,
   /** CV drafts the agent prepared in 7 days whose fact check removed this many items or more… */
   cvFormatDroppedPerDraft: 3,
-  /** Reused JDs the department head sent back in 30 days before the JD agent is flagged. */
-  jdReuseSentBack: 2,
   /** …and how many such drafts flag the rule. */
   cvFormatNoisyDrafts: 3,
+  /** Reused JDs the department head sent back in 30 days before the JD agent is flagged. */
+  jdReuseSentBack: 2,
   /** Interview-time offers answered with "none work" or left to expire, in 7 days… */
   slotOffersUnanswered7d: 3,
   /** …and as a share of all offers that closed. */

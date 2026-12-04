@@ -523,6 +523,8 @@ export function registerPhase1Tools(): void {
             eq(jobDescriptions.orgId, ctx.orgId),
             eq(jobDescriptions.status, "approved"),
             ne(jobDescriptions.requisitionId, r.id),
+            // A role the organisation rejected is no template for a new one.
+            ne(requisitions.status, "rejected"),
             or(...words.map((w) => ilike(requisitions.title, `%${w}%`))),
           ),
         )
@@ -553,7 +555,21 @@ export function registerPhase1Tools(): void {
         );
       }
       if (i.sourceRequisitionId === r.id) throw new Error("Pick another requisition's JD.");
+      // Reuse is for a role's first JD. A version sent back for changes is
+      // revised with submit_jd_version — reusing again would ignore the feedback.
+      const [latest] = await db
+        .select({ status: jobDescriptions.status })
+        .from(jobDescriptions)
+        .where(and(eq(jobDescriptions.requisitionId, r.id), eq(jobDescriptions.orgId, ctx.orgId)))
+        .orderBy(desc(jobDescriptions.version))
+        .limit(1);
+      if (latest)
+        throw new Error(
+          "This requisition already has a JD version — revise it with submit_jd_version (address the reviewer's feedback) instead of reusing another role's JD.",
+        );
       const src = await loadRequisition(ctx.orgId, i.sourceRequisitionId);
+      if (src.status === "rejected")
+        throw new Error(`${src.code} was rejected; its JD is not reused.`);
       const [jd] = await db
         .select()
         .from(jobDescriptions)
@@ -582,7 +598,11 @@ export function registerPhase1Tools(): void {
         },
         templateId: jd.templateId,
         templateName: jd.templateName,
-      });
+      },
+      // Another role's JD may carry its own band, location or reporting line:
+      // a person always checks it, even where the requisition's approval covers a draft.
+      { forceReview: true },
+      );
       const { writeAudit } = await import("../audit");
       await writeAudit({
         actor: `agent:jd:${ctx.runId}`,
