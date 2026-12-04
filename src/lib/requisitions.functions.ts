@@ -39,11 +39,12 @@ export const advanceRequisition = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { advanceRequisitionCore } = await import("./requisitions.server");
-    await advanceRequisitionCore(
+    const moved = await advanceRequisitionCore(
       { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
       { id: data.id, status: data.status, comment: data.comment ?? null },
     );
-    return { ok: true as const };
+    // The server decides the hop (one-level approval): report where it landed.
+    return { ok: true as const, to: moved.to };
   });
 
 /**

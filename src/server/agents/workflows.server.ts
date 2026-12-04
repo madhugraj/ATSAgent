@@ -467,6 +467,45 @@ async function subjectFromRuns(runIds: string[]): Promise<{ type: string; id: st
   return null;
 }
 
+/**
+ * Agent mode: a flow whose trigger sets the requisition approval levels stamps
+ * them on the role it raised, before anyone approves it (only while the role is
+ * still a draft or waiting for the department head). The published version is
+ * the super admin's; the stamp is audited.
+ */
+export async function stampApprovalLevels(
+  wr: { orgId: string; workflowId: string; version: number },
+  requisitionId: string,
+): Promise<boolean> {
+  const graph = await versionGraph(wr.workflowId, wr.version);
+  const levels = triggerOf(graph ?? { nodes: [], edges: [] })?.data.approvalLevels;
+  if (levels !== 1 && levels !== 3) return false;
+  const stamped = await db
+    .update(requisitions)
+    .set({ approvalLevels: levels })
+    .where(
+      and(
+        eq(requisitions.id, requisitionId),
+        eq(requisitions.orgId, wr.orgId),
+        inArray(requisitions.status, ["draft", "pending_dh"]),
+        isNull(requisitions.approvalLevels),
+      ),
+    )
+    .returning({ id: requisitions.id });
+  if (!stamped.length) return false;
+  const { writeAudit } = await import("../audit");
+  await writeAudit({
+    actor: "system:agent-workflow",
+    actorUserId: null,
+    orgId: wr.orgId,
+    action: "requisition.approval_levels_set",
+    entityType: "requisition",
+    entityId: requisitionId,
+    detail: { levels, workflowId: wr.workflowId, version: wr.version },
+  });
+  return true;
+}
+
 /** A flow learns its role from the first event one of its own agents caused. */
 async function linkSubject(e: EventRow): Promise<void> {
   if (!e.sourceRunId) return;
@@ -482,6 +521,7 @@ async function linkSubject(e: EventRow): Promise<void> {
     const ctx = wr.context as WorkflowContext;
     if (ctx.subject || !(ctx.runs ?? []).includes(e.sourceRunId)) continue;
     ctx.subject = { type: "requisition", id: requisitionId };
+    await stampApprovalLevels(wr, requisitionId);
     await db
       .update(workflowRuns)
       .set({
@@ -545,7 +585,10 @@ async function resumeWaiting(e: EventRow): Promise<void> {
       };
       if (!conditionHolds(step, probe)) continue;
     }
-    if (!ctx.subject && requisitionId) ctx.subject = { type: "requisition", id: requisitionId };
+    if (!ctx.subject && requisitionId) {
+      ctx.subject = { type: "requisition", id: requisitionId };
+      await stampApprovalLevels(wr, requisitionId);
+    }
     ctx.wait = { status: "happened", event: e.type, at: new Date().toISOString() };
     ctx.payload = { ...ctx.payload, ...((e.payload ?? {}) as Record<string, unknown>) };
     await moveOn(wr, ctx, `${e.type} happened.`);

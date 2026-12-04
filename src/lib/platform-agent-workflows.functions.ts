@@ -242,6 +242,7 @@ const Node = z.object({
     label: z.string().max(80).optional(),
     event: z.string().max(60).optional(),
     timeoutHours: z.number().int().min(1).max(720).optional(),
+    approvalLevels: z.union([z.literal(1), z.literal(3)]).optional(),
     agentType: z.string().max(80).optional(),
     goal: z.string().max(2000).optional(),
     field: z.string().max(120).optional(),

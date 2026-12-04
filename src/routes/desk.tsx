@@ -703,11 +703,11 @@ function RequisitionApprovalCard({
     void qc.invalidateQueries({ queryKey: ["requisition", requisition.id] });
     onDone();
   };
-  async function run(fn: () => Promise<unknown>, ok: string) {
+  async function run<T>(fn: () => Promise<T>, ok: string | ((result: T) => string)) {
     setBusy(true);
     try {
-      await withStepUp(fn);
-      toast.success(ok);
+      const result = await withStepUp(fn);
+      toast.success(typeof ok === "function" ? ok(result) : ok);
       setComment("");
       setMode("view");
       refresh();
@@ -936,7 +936,9 @@ function RequisitionApprovalCard({
                         comment: comment.trim() || null,
                       },
                     }),
-                  `Approved as ${step.who} — next: ${step.next === "approved" ? "done" : (REQ_NEXT[step.next]?.who ?? "")}`,
+                  // The server decides the hop (one-level approval): say where it landed.
+                  (r) =>
+                    `Approved as ${step.who} — next: ${r.to === "approved" ? "done" : (REQ_NEXT[r.to]?.who ?? "")}`,
                 )
               }
             >

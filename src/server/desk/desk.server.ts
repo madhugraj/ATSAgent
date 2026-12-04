@@ -1463,11 +1463,14 @@ const CHAIN_STEP: Record<string, Record<string, [number, number]>> = {
 };
 
 /** "Approval 2 of 3 · HR head" for a chain step, "Decision · Hiring manager" otherwise. */
-export function taskStep(task: {
-  kind: string;
-  assigneeRole?: string | null;
-  proposedAction?: unknown;
-}): string | null {
+export function taskStep(
+  task: {
+    kind: string;
+    assigneeRole?: string | null;
+    proposedAction?: unknown;
+  },
+  opts: { reqApprovalLevels?: 1 | 3 } = {},
+): string | null {
   if (task.kind !== "gate") return null;
   const subject = (
     task.proposedAction as { args?: { subject?: { type?: string; expects?: string } } } | null
@@ -1475,6 +1478,9 @@ export function taskStep(task: {
   const who = task.assigneeRole ? (ROLE_NAME[task.assigneeRole] ?? task.assigneeRole) : null;
   const step =
     subject?.type && subject.expects ? CHAIN_STEP[subject.type]?.[subject.expects] : undefined;
+  // One-level requisition approval: the department head's decision is the only one.
+  if (step && subject?.type === "requisition" && opts.reqApprovalLevels === 1)
+    return `Approval${who ? ` · ${who}` : ""}`;
   if (step) return `Approval ${step[0]} of ${step[1]}${who ? ` · ${who}` : ""}`;
   return who ? `Decision · ${who}` : null;
 }
@@ -1493,7 +1499,15 @@ export async function onTaskOpened(
   if (!run.conversationId) return;
   const conv = await loadConversation(run.orgId, run.conversationId).catch(() => null);
   if (!conv) return;
-  const step = taskStep(task);
+  const { approvalLevelsFor, reqApprovalLevels } = await import("@/lib/requisitions.server");
+  const subjectId = (
+    task.proposedAction as { args?: { subject?: { type?: string; id?: string } } } | null
+  )?.args?.subject;
+  const levels =
+    subjectId?.type === "requisition" && subjectId.id
+      ? await approvalLevelsFor(run.orgId, subjectId.id)
+      : await reqApprovalLevels(run.orgId);
+  const step = taskStep(task, { reqApprovalLevels: levels });
   const tz = await orgTimeZone(conv.orgId);
   // The same brief again for the next approver: show it collapsed, not twice.
   const [prev] = await db

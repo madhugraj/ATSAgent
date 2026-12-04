@@ -191,6 +191,8 @@ export const organizations = pgTable(
     payFarAbovePct: integer("pay_far_above_pct").notNull().default(20),
     /** End-to-end hiring SLA: days from application to offer (migration 0088). */
     hiringSlaDays: smallint("hiring_sla_days").notNull().default(5),
+    /** Requisition approval levels: 3 = DH → HR → CBO, 1 = DH is final (migration 0106). */
+    reqApprovalLevels: smallint("req_approval_levels").notNull().default(3),
     fiscalYearStartMonth: smallint("fiscal_year_start_month").notNull().default(4),
     careersEmail: text("careers_email"),
     onboardingStep: text("onboarding_step").notNull().default("profile"),
@@ -515,6 +517,8 @@ export const requisitions = pgTable(
     approvalTrail: jsonb("approval_trail")
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /** Approval levels set by the agent workflow that raised it (1 or 3); null = the organisation's setting (migration 0106). */
+    approvalLevels: smallint("approval_levels"),
     /** Member who raised it; agents act for this person (docs/agentic-plan.md §6.1). */
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
@@ -3178,6 +3182,8 @@ export type WorkflowNode = {
     label?: string;
     /** trigger: the domain event that starts the flow, or "manual" (a hiring need). wait: the event awaited. */
     event?: string;
+    /** trigger: requisition approval for roles this flow raises — 1 = department head only, 3 = DH → HR → CBO; unset = the organisation's setting. */
+    approvalLevels?: 1 | 3;
     /** wait: hours before it gives up (default 72). */
     timeoutHours?: number;
     /** agent: stock agent type or `studio:<slug>`, and its goal (may use {{fields}}). */

@@ -98,6 +98,15 @@ export function voiceGuardPolicy(
 }
 
 /** The org-wide switch ('*') and the agent's own row (opt-in), merged over the defaults. */
+/**
+ * Agents that are on unless switched off (no policy row = on). Aditi (the
+ * copilot) is the organisation's entry point, so it starts on; only a
+ * platform super user may switch it (see LOCKED_SWITCH).
+ */
+export const ON_BY_DEFAULT: ReadonlySet<string> = new Set(["copilot"]);
+/** Agents whose on/off switch only a platform super user may change. */
+export const LOCKED_SWITCH: ReadonlySet<string> = new Set(["copilot"]);
+
 export async function loadPolicy(orgId: string, agentType: AgentType): Promise<EffectivePolicy> {
   const guard = agentType === "voice_guard";
   const rows = await db
@@ -126,7 +135,10 @@ export async function loadPolicy(orgId: string, agentType: AgentType): Promise<E
       )
     : null;
   return {
-    enabled: mandatory?.enabled ?? (orgWide?.enabled !== false && own?.enabled === true),
+    enabled:
+      mandatory?.enabled ??
+      (orgWide?.enabled !== false &&
+        (ON_BY_DEFAULT.has(agentType) ? own?.enabled !== false : own?.enabled === true)),
     autonomy: mandatory?.autonomy ?? own?.autonomy ?? DEFAULT_POLICY.autonomy,
     whitelistedTemplates: own?.whitelistedTemplates ?? [],
     monthlyTokenBudget: own?.monthlyTokenBudget ?? null,
