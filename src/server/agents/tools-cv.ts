@@ -14,6 +14,8 @@ import { registerTool } from "./registry";
 
 /** At most this many CVs are formatted per call (each is one AI call). */
 export const CV_DRAFTS_PER_CALL = 10;
+/** CV drafts formatted at once within one call. */
+const CV_FORMAT_CONCURRENCY = 4;
 
 export function registerCvTools(): void {
   registerTool({
@@ -64,25 +66,35 @@ export function registerCvTools(): void {
       let reused = 0;
       let factsRemoved = 0;
       const failed: string[] = [];
-      for (const r of rows) {
-        if (prepared >= CV_DRAFTS_PER_CALL) break;
-        const out = await draftOrFormat({
-          orgId: ctx.orgId,
-          candidateId: r.candidateId,
-          templateKey,
-          userId: ctx.principalUserId,
-          agentRunId: ctx.runId,
-        });
-        if (!out.ok) {
-          failed.push(out.error);
-          continue;
+      // Up to CV_FORMAT_CONCURRENCY drafts at once: one at a time, 8 CVs kept
+      // a run waiting about two minutes (2026-12-04 RCA). `inFlight` keeps the
+      // per-call draft cap strict while several are running.
+      let next = 0;
+      let inFlight = 0;
+      const worker = async () => {
+        while (next < rows.length && prepared + inFlight < CV_DRAFTS_PER_CALL) {
+          const r = rows[next++]!;
+          inFlight += 1;
+          try {
+            const out = await draftOrFormat({
+              orgId: ctx.orgId,
+              candidateId: r.candidateId,
+              templateKey,
+              userId: ctx.principalUserId,
+              agentRunId: ctx.runId,
+            });
+            if (!out.ok) failed.push(out.error);
+            else if (out.reused) reused += 1;
+            else {
+              prepared += 1;
+              factsRemoved += out.draft.dropped.length;
+            }
+          } finally {
+            inFlight -= 1;
+          }
         }
-        if (out.reused) reused += 1;
-        else {
-          prepared += 1;
-          factsRemoved += out.draft.dropped.length;
-        }
-      }
+      };
+      await Promise.all(Array.from({ length: CV_FORMAT_CONCURRENCY }, worker));
       return {
         shortlisted: rows.length,
         prepared,
