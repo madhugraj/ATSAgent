@@ -24,11 +24,86 @@ import { db } from "../server/db";
 import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 import { evaluateRanking, type EvaluationResult } from "./shortlist-eval";
-import { STRONG_FIT } from "../server/candidates/profile-match.server";
+import { PROBABLE_FIT, STRONG_FIT } from "../server/candidates/profile-match.server";
 
 export type { EvaluationResult };
 
 const RECRUITER_SIDE: AppRole[] = ["recruiter", "hr_head", "president_cbo"];
+
+/**
+ * One role's matching funnel — the single source for every page that shows
+ * these numbers (Shortlists, a role's shortlist, the matching page's pool), so
+ * the same record never shows two different counts.
+ */
+export type MatchFunnel = {
+  /** CVs scanned on the last ranking run. */
+  scanned: number;
+  /** The quick scan found evidence for at least half the must-haves. */
+  keyword: number;
+  /** Reviewed by the AI against every requirement. */
+  checked: number;
+  /** Still to be reviewed: keyword matches and everyone within the review reach. */
+  waiting: number;
+  /** Reviewed, overall STRONG_FIT or more. */
+  strong: number;
+  /** Reviewed, overall PROBABLE_FIT or more (includes strong). */
+  probable: number;
+  /** Probable people already in the role's pipeline. */
+  probableInPipeline: number;
+  shortlisted: number;
+  /** Best reviewed overall score. */
+  best: number | null;
+};
+
+export const EMPTY_FUNNEL: MatchFunnel = {
+  scanned: 0,
+  keyword: 0,
+  checked: 0,
+  waiting: 0,
+  strong: 0,
+  probable: 0,
+  probableInPipeline: 0,
+  shortlisted: 0,
+  best: null,
+};
+
+export async function matchFunnels(
+  orgId: string,
+  requisitionIds: string[],
+): Promise<Map<string, MatchFunnel>> {
+  if (!requisitionIds.length) return new Map();
+  const judged = sql`${profileMatchScores.reviewStage} = 'judged'`;
+  const rows = await db
+    .select({
+      requisitionId: profileMatchScores.requisitionId,
+      scanned: sql<number>`max(${profileMatchRuns.poolSize})::int`,
+      keyword: sql<number>`count(*) filter (where ${profileMatchScores.likelyMatch})::int`,
+      checked: sql<number>`count(*) filter (where ${judged})::int`,
+      waiting: sql<number>`count(*) filter (where not ${judged} and (${profileMatchScores.likelyMatch} or ${profileMatchScores.coarseRank} <= ${profileMatchRuns.reviewReach}))::int`,
+      strong: sql<number>`count(*) filter (where ${judged} and ${profileMatchScores.overallScore} >= ${STRONG_FIT})::int`,
+      probable: sql<number>`count(*) filter (where ${judged} and ${profileMatchScores.overallScore} >= ${PROBABLE_FIT})::int`,
+      probableInPipeline: sql<number>`count(*) filter (where ${judged} and ${profileMatchScores.overallScore} >= ${PROBABLE_FIT} and exists (
+        select 1 from applications a where a.org_id = ${orgId}
+          and a.requisition_id = ${profileMatchScores.requisitionId}
+          and a.candidate_id = ${profileMatchScores.candidateId}))::int`,
+      shortlisted: sql<number>`count(*) filter (where ${profileMatchScores.decision} = 'shortlisted')::int`,
+      best: sql<number | null>`max(${profileMatchScores.overallScore}) filter (where ${judged})`,
+    })
+    .from(profileMatchScores)
+    .innerJoin(
+      profileMatchRuns,
+      eq(profileMatchRuns.requisitionId, profileMatchScores.requisitionId),
+    )
+    .where(
+      and(
+        eq(profileMatchScores.orgId, orgId),
+        eq(profileMatchRuns.orgId, orgId),
+        inArray(profileMatchScores.requisitionId, requisitionIds),
+      ),
+    )
+    .groupBy(profileMatchScores.requisitionId);
+  return new Map(rows.map(({ requisitionId, ...f }) => [requisitionId, f]));
+}
 
 export type RankedRequisition = {
   id: string;
@@ -37,17 +112,7 @@ export type RankedRequisition = {
   status: string;
   runStatus: string | null;
   lastRunAt: string | null;
-  pool: number;
-  /** The quick scan found evidence for at least half the must-haves. */
-  likely: number;
-  /** Likely matches (or top-K) the AI has reviewed. */
-  reviewed: number;
-  /** Likely matches still waiting for the AI review. */
-  waiting: number;
-  /** Reviewed with an overall score of STRONG_FIT or more. */
-  strong: number;
-  shortlisted: number;
-  topScore: number | null;
+  funnel: MatchFunnel;
 };
 
 export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
@@ -68,28 +133,10 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
       .where(and(eq(profileMatchRuns.orgId, context.orgId), eq(requisitions.orgId, context.orgId)))
       .orderBy(desc(requisitions.createdAt));
     if (!rows.length) return [];
-    const stats = await db
-      .select({
-        requisitionId: profileMatchScores.requisitionId,
-        reviewed: sql<number>`count(*) filter (where ${profileMatchScores.reviewStage} = 'judged')::int`,
-        likely: sql<number>`count(*) filter (where ${profileMatchScores.likelyMatch})::int`,
-        waiting: sql<number>`count(*) filter (where ${profileMatchScores.likelyMatch} and ${profileMatchScores.reviewStage} <> 'judged')::int`,
-        strong: sql<number>`count(*) filter (where ${profileMatchScores.reviewStage} = 'judged' and ${profileMatchScores.overallScore} >= ${STRONG_FIT})::int`,
-        shortlisted: sql<number>`count(*) filter (where ${profileMatchScores.decision} = 'shortlisted')::int`,
-        top: sql<number | null>`max(${profileMatchScores.overallScore})`,
-      })
-      .from(profileMatchScores)
-      .where(
-        and(
-          eq(profileMatchScores.orgId, context.orgId),
-          inArray(
-            profileMatchScores.requisitionId,
-            rows.map((r) => r.id),
-          ),
-        ),
-      )
-      .groupBy(profileMatchScores.requisitionId);
-    const by = new Map(stats.map((s) => [s.requisitionId, s]));
+    const funnels = await matchFunnels(
+      context.orgId,
+      rows.map((r) => r.id),
+    );
     return rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -97,13 +144,7 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
       status: r.status,
       runStatus: r.runStatus,
       lastRunAt: r.lastRunAt?.toISOString() ?? null,
-      pool: r.pool,
-      likely: by.get(r.id)?.likely ?? 0,
-      reviewed: by.get(r.id)?.reviewed ?? 0,
-      waiting: by.get(r.id)?.waiting ?? 0,
-      strong: by.get(r.id)?.strong ?? 0,
-      shortlisted: by.get(r.id)?.shortlisted ?? 0,
-      topScore: by.get(r.id)?.top ?? null,
+      funnel: funnels.get(r.id) ?? { ...EMPTY_FUNNEL, scanned: r.pool },
     }));
   });
 
@@ -134,6 +175,8 @@ export async function loadShortlist(
   requisitionId: string,
   filter: "all" | "shortlisted" | "rejected" | "open" = "all",
   limit = 100,
+  /** Only AI-reviewed people scoring at least this (the matching page's pool). */
+  minScore?: number,
 ) {
   const [req] = await db
     .select({ id: requisitions.id, title: requisitions.title, code: requisitions.code })
@@ -152,6 +195,10 @@ export async function loadShortlist(
   if (filter === "shortlisted") where.push(eq(profileMatchScores.decision, "shortlisted"));
   if (filter === "rejected") where.push(eq(profileMatchScores.decision, "rejected"));
   if (filter === "open") where.push(sql`${profileMatchScores.decision} is null`);
+  if (minScore != null)
+    where.push(
+      sql`${profileMatchScores.reviewStage} = 'judged' and ${profileMatchScores.overallScore} >= ${minScore}`,
+    );
   const rows = await db
     .select({
       s: profileMatchScores,
@@ -209,6 +256,9 @@ export async function loadShortlist(
       : null,
     versionNames: Object.fromEntries(versions.map((v) => [v.id, v.fileName ?? "CV"])),
     rows: out,
+    funnel:
+      (await matchFunnels(orgId, [requisitionId])).get(requisitionId) ??
+      ({ ...EMPTY_FUNNEL, scanned: run?.poolSize ?? 0 } satisfies MatchFunnel),
   };
 }
 
@@ -219,14 +269,15 @@ export const getShortlistFn = createServerFn({ method: "POST" })
       .object({
         requisitionId: z.string().uuid(),
         filter: z.enum(["all", "shortlisted", "rejected", "open"]).default("all"),
-        limit: z.number().int().min(10).max(500).default(100),
+        limit: z.number().int().min(10).max(5000).default(100),
+        minScore: z.number().int().min(0).max(100).optional(),
       })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
     const { assertRequisitionInOrg } = await import("../server/guards");
     await assertRequisitionInOrg(data.requisitionId, context.orgId);
-    return loadShortlist(context.orgId, data.requisitionId, data.filter, data.limit);
+    return loadShortlist(context.orgId, data.requisitionId, data.filter, data.limit, data.minScore);
   });
 
 export const decideShortlistFn = createServerFn({ method: "POST" })

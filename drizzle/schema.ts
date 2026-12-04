@@ -5596,6 +5596,11 @@ export const profileMatchRuns = pgTable(
     expansionsStamp: text("expansions_stamp").notNull().default(""),
     poolSize: integer("pool_size").notNull().default(0),
     judged: integer("judged").notNull().default(0),
+    /**
+     * How far down the evidence ranking the AI reviews (0115): the top K, grown
+     * by a batch while the last stretch reviewed still held a strong fit.
+     */
+    reviewReach: integer("review_reach").notNull().default(0),
     status: text("status")
       .$type<"idle" | "queued" | "running" | "failed">()
       .notNull()

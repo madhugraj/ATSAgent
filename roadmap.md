@@ -115,16 +115,19 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
       bulk JD import, capture) start from it; **Apply to open roles** goes through each
       role's own weight rules (in-approval roles skipped). Shortlist CSV: one verdict and
       one evidence column per requirement and dimension, factor scores, knock-outs;
-      shortlist page has a score floor (default ≥ 40)
-- [x] C2: Shortlists (`/shortlists`): every ranked role with pool / reviewed / shortlisted
-      counts; per role, candidates in score order with factor breakdown, per-requirement
+      shortlist page has a score floor (default ≥ 60, AI-checked only)
       people stay out of the pool. The pool-match agent's own limits are unchanged.
-      No good candidate dropped by the cut-off: every likely match (evidence for at least
-      half the must-haves) is AI-reviewed as well as the top K, 100 per run, the run staying
-      queued until all are done; spend cap still applies (migration 0114)
-- [x] C2: Shortlists (`/shortlists`): every ranked role as a funnel — scanned, likely
-      match, AI-checked, strong fit (75+), shortlisted, best score — with a badge for likely
-      matches still waiting; per role, candidates in score order with factor breakdown, per-requirement
+      No good candidate dropped by the cut-off: every keyword match (evidence for at least
+      half the must-haves) is AI-reviewed, and the review reaches down the ranking past the
+      top K, 100 more at a time, for as long as the last 100 reviewed held a strong fit (75+)
+      — the AI's verdicts, not keywords, decide where to stop; 100 reviews per run, the run
+      staying queued until done; spend cap still applies (migrations 0114, 0115)
+- [x] C2: Shortlists (`/shortlists`): one funnel per role — scanned, keyword match,
+      AI-checked, probable (60+), strong (75+), shortlisted, best — computed once server-side
+      (`matchFunnels`) and drawn identically on Shortlists, the role's shortlist and the
+      matching page's pool panel, with "checking N more" / "N not checked"; score floors
+      list only AI-checked people (exactly the funnel's counts, no row cap), unchecked people
+      are labelled "not yet checked" and appear only under "Everyone"; per role, candidates in score order with factor breakdown, per-requirement
       verdicts and the CV passages behind them, knock-outs and the rationale; Shortlist /
       Reject / Undo (recruiter-side roles, audited, recorded as training feedback when
       consented) — shortlisting adds the person to the role like a pool match, never moves an

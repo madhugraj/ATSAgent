@@ -26,6 +26,7 @@ import {
 } from "@/lib/shortlist.functions";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { ShortlistCvExport } from "@/components/ShortlistCvExport";
+import { MatchFunnelStats, MatchFunnelStatus } from "@/components/MatchFunnel";
 
 export const Route = createFileRoute("/shortlists/$requisitionId")({
   beforeLoad: requireRouteCapability,
@@ -61,7 +62,7 @@ function ShortlistPage() {
   const { requisitionId } = Route.useParams();
   const qc = useQueryClient();
   const [filter, setFilter] = useState<Filter>("all");
-  const [floor, setFloor] = useState(40);
+  const [floor, setFloor] = useState(60);
   const get = useServerFn(getShortlistFn);
   const decide = useServerFn(decideShortlistFn);
   const rerank = useServerFn(rerankFn);
@@ -86,9 +87,18 @@ function ShortlistPage() {
   });
   // Tabs switch instantly: every tab is fetched once up front and kept for a
   // minute; the current list stays on screen while a tab refreshes.
-  const tab = (f: Filter) => ({
-    queryKey: ["shortlist", requisitionId, f],
-    queryFn: () => get({ data: { requisitionId, filter: f, limit: 150 } }),
+  // A score floor lists only AI-checked people at or above it — the same people
+  // the funnel counts as Probable / Strong; "Everyone" also shows the unchecked.
+  const tab = (f: Filter, min: number = floor) => ({
+    queryKey: ["shortlist", requisitionId, f, min],
+    queryFn: () =>
+      get({
+        data: {
+          requisitionId,
+          filter: f,
+          ...(min > 0 ? { minScore: min, limit: 5000 } : { limit: 150 }),
+        },
+      }),
     staleTime: 60_000,
   });
   const q = useQuery({
@@ -121,13 +131,13 @@ function ShortlistPage() {
     URL.revokeObjectURL(url);
   }
 
-  const shortlistedQ = useQuery(tab("shortlisted"));
+  const shortlistedQ = useQuery(tab("shortlisted", 0));
   const loaded = q.isSuccess;
   useEffect(() => {
     if (!loaded) return;
     for (const [f] of FILTERS) void qc.prefetchQuery(tab(f));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per role, after the first list
-  }, [loaded, requisitionId]);
+  }, [loaded, requisitionId, floor]);
   const shortlisted = (shortlistedQ.data?.rows ?? []).map((r) => ({
     candidateId: r.candidateId,
     name: r.name,
@@ -165,10 +175,13 @@ function ShortlistPage() {
         </Link>
         <span className="text-muted-foreground">/</span>
         <span className="num">{q.data?.requisition.code}</span>
-        {q.data?.run ? (
-          <span className="num ml-auto text-xs text-muted-foreground">Pool {q.data.run.pool}</span>
-        ) : null}
       </div>
+      {q.data ? (
+        <div className="panel flex flex-wrap items-center justify-end gap-3 p-4">
+          <MatchFunnelStatus funnel={q.data.funnel} runStatus={q.data.run?.status} />
+          <MatchFunnelStats funnel={q.data.funnel} />
+        </div>
+      ) : null}
       {evalOpen ? (
         <section className="panel space-y-3 p-4">
           <Textarea
@@ -230,24 +243,18 @@ function ShortlistPage() {
           <option value={40}>Possible ≥ 40</option>
           <option value={0}>Everyone</option>
         </select>
-        <span className="num text-xs text-muted-foreground">
-          {q.data?.rows.filter((r) => r.decision || r.score >= floor).length ?? 0} of{" "}
-          {q.data?.rows.length ?? 0}
-        </span>
       </div>
       {q.data?.rows.length ? (
         <ol className={`space-y-3 transition-opacity ${q.isPlaceholderData ? "opacity-60" : ""}`}>
-          {q.data.rows
-            .filter((r) => r.decision || r.score >= floor)
-            .map((r) => (
-              <CandidateRow
-                key={r.candidateId}
-                row={r}
-                versionNames={q.data!.versionNames}
-                busy={decideM.isPending}
-                onDecide={(decision) => decideM.mutate({ candidateId: r.candidateId, decision })}
-              />
-            ))}
+          {q.data.rows.map((r) => (
+            <CandidateRow
+              key={r.candidateId}
+              row={r}
+              versionNames={q.data!.versionNames}
+              busy={decideM.isPending}
+              onDecide={(decision) => decideM.mutate({ candidateId: r.candidateId, decision })}
+            />
+          ))}
         </ol>
       ) : q.isLoading ? null : (
         <EmptyState title={busy ? "Ranking…" : "No candidates"} />
@@ -287,7 +294,7 @@ function CandidateRow({
             {row.score}
           </div>
           {row.reviewed ? null : (
-            <div className="text-[10px] text-muted-foreground">evidence only</div>
+            <div className="text-[10px] text-muted-foreground">not yet checked</div>
           )}
         </div>
         <div className="min-w-0 flex-1 space-y-1.5">

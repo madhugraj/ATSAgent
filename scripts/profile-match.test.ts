@@ -171,6 +171,23 @@ afterAll(async () => {
   }
 });
 
+describe("review reach", () => {
+  const ids = Array.from({ length: 10 }, (_, i) => `c${i}`);
+  test("starts at the top K and grows while the last stretch held a strong fit", () => {
+    const m = new Map<string, number | null>();
+    expect(pm.reviewReach(ids, m, 3, 3)).toBe(3); // nothing reviewed yet
+    for (const id of ids.slice(0, 3)) m.set(id, 50);
+    expect(pm.reviewReach(ids, m, 3, 3)).toBe(3); // no strong fit in the top 3: stop
+    m.set("c2", pm.STRONG_FIT);
+    expect(pm.reviewReach(ids, m, 3, 3)).toBe(6); // a strong fit: look further
+    for (const id of ids.slice(3, 6)) m.set(id, 40);
+    expect(pm.reviewReach(ids, m, 3, 3)).toBe(6); // next stretch had none: stop there
+    m.set("c5", 90);
+    m.set("c6", 80);
+    expect(pm.reviewReach(ids, m, 3, 3)).toBe(9); // the stretch must be fully reviewed to go on
+  });
+});
+
 describe("evidence pass", () => {
   test("fallback terms pull matchable phrases out of a requirement sentence", () => {
     const t = pm.fallbackTerms(
@@ -420,6 +437,57 @@ describe("a ranking run", () => {
       expect(row.reviewStage).toBe("judged");
     }
     expect(rows.find((x) => x.candidateId === stray.id)!.likelyMatch).toBe(false);
+  });
+
+  test("the funnel and the 60+ list count the same people", async () => {
+    const { matchFunnels, loadShortlist } = await import("../src/lib/shortlist.functions");
+    const f = (await matchFunnels(orgA, [reqId])).get(reqId)!;
+    const scores = await db
+      .select()
+      .from(S.profileMatchScores)
+      .where(eq(S.profileMatchScores.requisitionId, reqId));
+    const judged = scores.filter((x) => x.reviewStage === "judged");
+    expect(f.checked).toBe(judged.length);
+    expect(f.probable).toBe(judged.filter((x) => (x.overallScore ?? 0) >= pm.PROBABLE_FIT).length);
+    expect(f.strong).toBe(judged.filter((x) => (x.overallScore ?? 0) >= pm.STRONG_FIT).length);
+    const list = await loadShortlist(orgA, reqId, "all", 5000, pm.PROBABLE_FIT);
+    expect(list.rows.length).toBe(f.probable);
+    expect(list.rows.every((r) => r.reviewed)).toBe(true);
+    expect(list.funnel).toEqual(f);
+  });
+
+  test("the review reach is saved and grows past the top K while strong fits turn up", async () => {
+    const [r] = await db
+      .insert(S.requisitions)
+      .values({
+        orgId: orgA,
+        title: "Seller Reach",
+        code: `PMR-${stamp}`,
+        status: "approved",
+      } as never)
+      .returning();
+    await db
+      .insert(S.jdRequirementProfiles)
+      .values({ orgId: orgA, requisitionId: r!.id, profile: REQ as never });
+    await pm.runRequisitionMatch(orgA, r!.id, { topK: 1, batch: 1 });
+    const runs = async () =>
+      (
+        await db
+          .select()
+          .from(S.profileMatchRuns)
+          .where(eq(S.profileMatchRuns.requisitionId, r!.id))
+      )[0]!;
+    const first = await runs();
+    expect(first.reviewReach).toBeGreaterThanOrEqual(1);
+    // Keep running until it settles: the reach never shrinks and the run ends idle.
+    let last = first.reviewReach;
+    for (let i = 0; i < 40 && (await runs()).status === "queued"; i++) {
+      await pm.runRequisitionMatch(orgA, r!.id, { topK: 1, batch: 1 });
+      const now = (await runs()).reviewReach;
+      expect(now).toBeGreaterThanOrEqual(last);
+      last = now;
+    }
+    expect((await runs()).status).toBe("idle");
   });
 
   test("an unapproved requisition is not ranked", async () => {
