@@ -2230,14 +2230,15 @@ function Thread({
               show
             </button>
           ) : null}
-          {workflow ? (
+          {workflow && d.status !== "gathering" ? (
+            // A workflow run's thread takes messages only while it gathers the hiring details.
             workflow.footer
           ) : (
             <Composer
               value={text}
               onChange={setText}
               onSend={send}
-              onAttach={(f) => void attachFile(f)}
+              {...(workflow ? {} : { onAttach: (f: File) => void attachFile(f) })}
               busy={pending !== null}
               placeholder={
                 d.status === "closed"

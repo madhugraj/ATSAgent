@@ -1789,18 +1789,21 @@ export async function handleUserMessage(
   );
 }
 
-async function handleUserMessageInner(
+/**
+ * One desk turn read into the thread's details: the model's reading of the
+ * latest message merged into the slots (the hiring manager resolved to a
+ * registered member) and saved. Null after telling the person it failed.
+ * Shared by the desk and by a workflow run's intake.
+ */
+async function readTurnIntoSlots(
   conv: Conversation,
-  userId: string,
-  text: string,
-  card?: DeskCard,
-): Promise<void> {
-  await postMessage(conv, { role: "user", body: text, ...(card ? { card } : {}) });
-  const history = await db
-    .select({ role: hiringMessages.role, body: hiringMessages.body })
-    .from(hiringMessages)
-    .where(eq(hiringMessages.conversationId, conv.id))
-    .orderBy(asc(hiringMessages.createdAt));
+  history: { role: string; body: string }[],
+): Promise<{
+  conv: Conversation;
+  turn: DeskTurn;
+  understood: { label: string; value: string }[];
+  changed: { label: string; value: string }[];
+} | null> {
   const res = await runTurn(conv.orgId, conv, history);
   if (!res.ok) {
     log.warn("desk.turn_failed", { org_id: conv.orgId, error: res.message });
@@ -1810,7 +1813,7 @@ async function handleUserMessageInner(
         ? "I can't reach the AI model — add your organisation's AI key on the Integrations page."
         : "I couldn't process that just now. Please try again in a moment.",
     });
-    return;
+    return null;
   }
   const { turn } = res;
   const before = conv.slots as DeskSlots;
@@ -1849,6 +1852,31 @@ async function handleUserMessageInner(
     : turn.understood.trim()
       ? [{ label: "Read", value: turn.understood.trim() }]
       : [];
+  return { conv, turn, understood, changed };
+}
+
+async function handleUserMessageInner(
+  conv: Conversation,
+  userId: string,
+  text: string,
+  card?: DeskCard,
+): Promise<void> {
+  await postMessage(conv, { role: "user", body: text, ...(card ? { card } : {}) });
+  const history = await db
+    .select({ role: hiringMessages.role, body: hiringMessages.body })
+    .from(hiringMessages)
+    .where(eq(hiringMessages.conversationId, conv.id))
+    .orderBy(asc(hiringMessages.createdAt));
+  const read = await readTurnIntoSlots(conv, history);
+  if (!read) return;
+  const { turn, understood, changed } = read;
+  conv = read.conv;
+  // A workflow run's intake: only the hiring details are gathered here — the
+  // workflow, not the desk, decides what happens once they are complete.
+  if (conv.kind === "workflow") {
+    await advanceGathering(conv, turn.reply, understood);
+    return;
+  }
   // The person edited the proposed details themselves: the open proposal is superseded,
   // so a later "ok" cannot overwrite their edits with it.
   if (
@@ -4095,6 +4123,10 @@ export async function advanceGathering(
       body: reply.trim() || FALLBACK_QUESTION[missing[0]!],
       card: thinking(understood, slots, nextStepText(missing[0]!)),
     });
+    return;
+  }
+  if (conv.kind === "workflow") {
+    await finishWorkflowIntake(conv);
     return;
   }
   // One question for a deeper JD, asked once; any answer (or "research it") moves on.
@@ -6476,4 +6508,87 @@ export async function deskSiblings(
     needsYou: r.needs_you,
     self: false,
   }));
+}
+
+/* ----------------------------------------------------- workflow intake */
+
+/** The gathered details as plain lines for the requisition agent's goal. */
+export function intakeBrief(s: DeskSlots): string {
+  const exp =
+    s.experienceMin === undefined
+      ? ""
+      : s.experienceMax !== undefined && s.experienceMax !== s.experienceMin
+        ? `${s.experienceMin}–${s.experienceMax} years`
+        : `${s.experienceMin}+ years`;
+  return [
+    s.roleTitle ? `Role: ${s.roleTitle}` : "",
+    `Openings: ${s.openings ?? 1}`,
+    s.location ? `Location: ${s.location}` : "",
+    s.workMode ? `Work mode: ${s.workMode}` : "",
+    exp ? `Experience: ${exp}` : "",
+    s.mustHaveSkills?.length ? `Must-have skills: ${s.mustHaveSkills.join(", ")}` : "",
+    s.goodToHaveSkills?.length ? `Good-to-have skills: ${s.goodToHaveSkills.join(", ")}` : "",
+    s.hiringManager ? `Hiring manager: ${s.hiringManager}` : "",
+    s.employmentType ? `Kind of work: ${s.employmentType.replace("_", " ")}` : "",
+    s.urgency ? `Urgency: ${s.urgency.replace(/_/g, " ")}` : "",
+    s.budgetLpaMax !== undefined ? `Budget: up to ${s.budgetLpaMax} LPA` : "",
+    s.bandLpaMin !== undefined && s.bandLpaMax !== undefined
+      ? `Pay band: ${s.bandLpaMin}–${s.bandLpaMax} LPA`
+      : "",
+    s.maxNoticeDays !== undefined ? `Notice: up to ${s.maxNoticeDays} days` : "",
+    jdBrief(s) ?? "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * A workflow run is about to draft a new role from a need typed by hand: read
+ * the need into the desk's details. Complete → the brief for the agent's goal.
+ * Otherwise the first missing detail is asked in the run's thread, as on the
+ * desk, and null is returned (the run waits for the answers).
+ */
+export async function openWorkflowIntake(
+  orgId: string,
+  conversationId: string,
+): Promise<string | null> {
+  let conv = await loadConversation(orgId, conversationId);
+  const slots = conv.slots as DeskSlots;
+  if (!missingSlots(slots).length) return completeAtOnce(conv);
+  const history = await db
+    .select({ role: hiringMessages.role, body: hiringMessages.body })
+    .from(hiringMessages)
+    .where(eq(hiringMessages.conversationId, conv.id))
+    .orderBy(asc(hiringMessages.createdAt));
+  const read = await readTurnIntoSlots(conv, history);
+  if (!read) return null;
+  conv = read.conv;
+  if (!missingSlots(conv.slots as DeskSlots).length) return completeAtOnce(conv);
+  await advanceGathering(conv, read.turn.reply, read.understood);
+  return null;
+}
+
+/** The need already gave every detail: the thread stops gathering and the run carries on. */
+async function completeAtOnce(conv: Conversation): Promise<string> {
+  await db
+    .update(hiringConversations)
+    .set({ status: "active", updatedAt: new Date() })
+    .where(and(eq(hiringConversations.id, conv.id), eq(hiringConversations.orgId, conv.orgId)));
+  return intakeBrief(conv.slots as DeskSlots);
+}
+
+/** The last required detail came in: the workflow run carries on with the brief. */
+async function finishWorkflowIntake(conv: Conversation): Promise<void> {
+  const slots = conv.slots as DeskSlots;
+  await db
+    .update(hiringConversations)
+    .set({ status: "active", updatedAt: new Date() })
+    .where(and(eq(hiringConversations.id, conv.id), eq(hiringConversations.orgId, conv.orgId)));
+  await postMessage(conv, {
+    role: "desk",
+    body: `Got it: ${describeNeed(slots)}. The requisition agent is drafting the role now.`,
+  });
+  if (!conv.workflowRunId) return;
+  const { resumeWorkflowIntake } = await import("../agents/workflows.server");
+  await resumeWorkflowIntake(conv.workflowRunId, intakeBrief(slots));
 }

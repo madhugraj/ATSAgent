@@ -74,6 +74,13 @@ export type WorkflowContext = {
    * the flow pauses on that step until a person presses Retry or Skip.
    */
   stoppedRun?: string | null;
+  /**
+   * A run started by hand with a hiring need: before the requisition agent
+   * starts, the hiring desk's intake asks the person for the details the need
+   * does not give (the same required details as the desk). "asking" pauses the
+   * run on that step; "done" carries the confirmed details into the goal.
+   */
+  intake?: { status: "asking" | "done"; brief?: string } | null;
 };
 
 /* -------------------------------------------------------------- the graph */
@@ -252,6 +259,11 @@ export function stepGoal(goal: string, ctx: WorkflowContext): string {
   const prev = ctx.last?.result?.trim() ?? "";
   const parts = [own];
   if (need && !own.includes(need)) parts.push(`Hiring need: ${need.slice(0, 2000)}`);
+  const brief = ctx.intake?.brief?.trim();
+  if (brief && !own.includes(brief))
+    parts.push(
+      `Hiring details the person confirmed (use them as given; do not replace them with assumptions):\n${brief.slice(0, 3000)}`,
+    );
   if (prev && !own.includes(prev.slice(0, 200)))
     parts.push(`What the previous step produced:\n${prev.slice(0, 3000)}`);
   return parts.join("\n\n");
@@ -960,6 +972,29 @@ export async function advanceWorkflowRun(id: string): Promise<void> {
         note(node.id, "Nobody to act for.");
         return void (await end("failed", "No person to act for."));
       }
+      // The hiring desk's intake, before a new role is drafted from a need typed
+      // by hand: the person is asked for every required detail the need leaves out,
+      // exactly as on the desk, instead of the agent assuming them.
+      if (
+        agentType === "requisition" &&
+        !ctx.subject &&
+        ctx.event.type === MANUAL_TRIGGER &&
+        ctx.intake?.status !== "done"
+      ) {
+        const thread = await runThread(wr, ctx);
+        if (thread) {
+          const { openWorkflowIntake } = await import("../desk/desk.server");
+          const brief = await openWorkflowIntake(wr.orgId, thread);
+          if (brief === null) {
+            ctx.intake = { status: "asking" };
+            note(node.id, "Asking for the hiring details the need leaves out.");
+            await save({ status: "waiting", currentNode: node.id });
+            return;
+          }
+          ctx.intake = { status: "done", brief };
+          note(node.id, "The hiring details are complete.");
+        }
+      }
       const subject = ctx.subject ?? null;
       const [existing] = subject
         ? await db
@@ -1023,6 +1058,36 @@ export async function advanceWorkflowRun(id: string): Promise<void> {
     }
   }
   await end("failed", "The flow took too many steps.");
+}
+
+/**
+ * The person answered the intake's last question (the hiring desk calls this):
+ * the run carries on with its step, the confirmed details in the agent's goal.
+ */
+export async function resumeWorkflowIntake(runId: string, brief: string): Promise<void> {
+  const [wr] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
+  if (!wr || wr.status !== "waiting") return;
+  const ctx = wr.context as WorkflowContext;
+  if (ctx.intake?.status !== "asking") return;
+  ctx.intake = { status: "done", brief };
+  const moved = await db
+    .update(workflowRuns)
+    .set({
+      status: "running",
+      context: ctx,
+      history: [
+        ...wr.history,
+        {
+          node: wr.currentNode ?? "",
+          at: new Date().toISOString(),
+          note: "The hiring details are complete.",
+        },
+      ],
+      updatedAt: new Date(),
+    })
+    .where(and(eq(workflowRuns.id, runId), eq(workflowRuns.status, "waiting")))
+    .returning({ id: workflowRuns.id });
+  if (moved.length) await advanceWorkflowRun(runId);
 }
 
 const LIMIT_STOPS = new Set([LEG_LIMIT_MESSAGE, CEILING_MESSAGE]);
@@ -1523,6 +1588,15 @@ export async function waitingOnFor(
         .orderBy(agentTasks.createdAt)
     : [];
   for (const r of waiting) {
+    if ((r.context as WorkflowContext | null)?.intake?.status === "asking") {
+      out.set(r.id, {
+        kind: "person",
+        text: "Waiting for you — the hiring details",
+        requests: 1,
+        first: null,
+      });
+      continue;
+    }
     const stoppedId = (r.context as WorkflowContext | null)?.stoppedRun;
     if (stoppedId) {
       const [st] = await db

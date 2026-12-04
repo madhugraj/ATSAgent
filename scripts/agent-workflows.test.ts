@@ -18,8 +18,42 @@ const script: AgentStepResult[] = [];
 const usage = { promptTokens: 10, completionTokens: 5, totalTokens: 15 };
 let aiAgentStepCalls = 0;
 const realGateway = await import("../src/lib/ai-gateway.server");
+/**
+ * The hiring desk's turn for a workflow run's intake: by default the need
+ * gives every required detail (so a flow goes straight to its agent); a test
+ * sets `deskSlots` to leave details out and `deskReply` for the question.
+ */
+let hmEmail = "";
+let deskSlots: Record<string, unknown> | null = null;
+let deskReply = "";
+const completeSlots = () => ({
+  roleTitle: "AI Engineer",
+  location: "Chennai",
+  workMode: "hybrid",
+  experienceMin: 3,
+  experienceMax: 6,
+  openings: 2,
+  mustHaveSkills: ["Python"],
+  hiringManager: hmEmail,
+});
 mock.module("../src/lib/ai-gateway.server", () => ({
   ...realGateway,
+  aiJson: async (opts: { feature: string }) =>
+    opts.feature === "hiring_desk"
+      ? {
+          ok: true,
+          data: {
+            slots: deskSlots ?? completeSlots(),
+            command: { type: "none" },
+            reply: deskReply,
+            understood: "",
+            needs: [],
+          },
+          model: "m",
+          provider: "openai",
+          usage: null,
+        }
+      : realGateway.aiJson(opts as never),
   aiAgentStep: async () => {
     aiAgentStepCalls += 1;
     return script.shift() ?? { ok: true, text: "Done.", toolCalls: [], stopReason: "end", usage };
@@ -240,7 +274,9 @@ describe("access", () => {
     const src = readFileSync("src/lib/hiring-desk.functions.ts", "utf8");
     // accessible() refuses kind 'workflow' unless asked for a read; only the
     // conversation view reads.
-    expect(src).toContain("if (!opts.read) throw new Error(WORKFLOW_THREAD_MESSAGE);");
+    // The one exception: answers to the run's intake while the thread gathers the hiring details.
+    expect(src).toContain('if (!opts.read && !(opts.intake && conv.status === "gathering"))');
+    expect(src.match(/intake: true/g)?.length ?? 0).toBe(2);
     const reads = src.match(/accessible\(context, id, \{ read: true \}\)/g)?.length ?? 0;
     expect(reads).toBe(2);
     expect(src.match(/accessible\([^)]*read: true/g)?.length ?? 0).toBe(reads);
@@ -728,6 +764,11 @@ describe("hiring need, waits and reports", () => {
       .returning({ id: organizations.id });
     orgId = orgs[0]!.id;
     otherOrgId = orgs[1]!.id;
+    // The hiring manager the intake resolves (a registered member).
+    hmEmail = `wfn-hm-${stamp}@test.local`;
+    await db
+      .insert(orgMembers)
+      .values({ orgId, email: hmEmail, fullName: "Hema Lead", status: "active" } as never);
     registry.registerTool({
       name: "wfn_probe",
       description: "Probe",
@@ -917,6 +958,75 @@ describe("hiring need, waits and reports", () => {
     expect(report!.agents[1]!.result).toContain("JD v1");
     expect(report!.steps.length).toBeGreaterThan(5);
     expect(await workflowRunReport(wrId, otherOrgId)).toBeNull();
+  });
+
+  test("a need that leaves details out asks for them first, as the desk does, then starts the agent with them", async () => {
+    const { startWorkflowManually, waitingOnFor } =
+      await import("../src/server/agents/workflows.server");
+    const { hiringConversations, hiringMessages } = await import("../drizzle/schema");
+    const { handleUserMessage, loadConversation } = await import("../src/server/desk/desk.server");
+    deskSlots = { roleTitle: "Software Engineer", experienceMin: 7 };
+    deskReply = "Which location is this role based in?";
+    try {
+      const { runId } = await startWorkflowManually({
+        workflowId,
+        orgId,
+        userId,
+        need: "software engineer with 7 years",
+      });
+      let [wr] = (await wfr()).filter((r) => r.id === runId);
+      // Paused on the requisition step: no agent started, nothing assumed.
+      expect(wr!.status).toBe("waiting");
+      expect(wr!.currentNode).toBe("req");
+      expect(wr!.waitingRunId).toBeNull();
+      expect((wr!.context as { intake?: { status: string } }).intake?.status).toBe("asking");
+      expect((await waitingOnFor([wr!])).get(runId)?.kind).toBe("person");
+      const [thread] = await db
+        .select()
+        .from(hiringConversations)
+        .where(eq(hiringConversations.workflowRunId, runId));
+      expect(thread!.status).toBe("gathering");
+      const msgs = await db
+        .select()
+        .from(hiringMessages)
+        .where(eq(hiringMessages.conversationId, thread!.id));
+      expect(msgs.map((m) => m.role)).toEqual(["user", "desk"]);
+      expect(msgs[1]!.body).toBe("Which location is this role based in?");
+
+      // The person answers in the thread; once every detail is in, the agent starts with them.
+      deskSlots = {
+        location: "Pune",
+        workMode: "onsite",
+        openings: 1,
+        mustHaveSkills: ["Java", "Spring"],
+        hiringManager: hmEmail,
+      };
+      deskReply = "";
+      await handleUserMessage(
+        await loadConversation(orgId, thread!.id),
+        userId,
+        "Pune, onsite, one, Java and Spring, Hema",
+      );
+      [wr] = (await wfr()).filter((r) => r.id === runId);
+      expect(wr!.status).toBe("waiting");
+      expect(wr!.waitingRunId).not.toBeNull();
+      const [run] = await db.select().from(agentRuns).where(eq(agentRuns.id, wr!.waitingRunId!));
+      expect(run!.goal).toContain("Hiring details the person confirmed");
+      expect(run!.goal).toContain("Location: Pune");
+      expect(run!.goal).toContain("Work mode: onsite");
+      expect(run!.goal).toContain("Must-have skills: Java, Spring");
+      expect(run!.conversationId).toBe(thread!.id);
+      const [after] = await db
+        .select()
+        .from(hiringConversations)
+        .where(eq(hiringConversations.id, thread!.id));
+      expect(after!.status).toBe("active");
+      await db.update(agentRuns).set({ status: "cancelled" }).where(eq(agentRuns.id, run!.id));
+      await db.update(workflowRuns).set({ status: "cancelled" }).where(eq(workflowRuns.id, runId));
+    } finally {
+      deskSlots = null;
+      deskReply = "";
+    }
   });
 
   test("a wait that times out takes the other path to the report", async () => {

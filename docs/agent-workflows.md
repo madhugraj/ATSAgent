@@ -112,6 +112,13 @@ questions and approvals in the app (`appPath`). Rate-limited per caller and per 
 
 - **Hiring need (manual) trigger** — the flow starts by hand with the need's text (`{{payload.need}}`): super
   admin with **Run now** (Runs tab) in an organisation they own. Its agents act for whoever starts it.
+- **Hiring details first (desk intake)** — before a hand-started flow's Requisition agent drafts a new role,
+  the run uses the hiring desk's own intake on its thread: the need is read into the desk's required details
+  (role, location, work mode, experience, openings, must-have skills, hiring manager) and the first missing
+  one is asked, one question at a time, exactly as on the desk. The run waits ("Waiting for you — the hiring
+  details"; the thread takes replies only while it gathers) and starts the agent once every detail is in, with
+  them in its goal as "Hiring details the person confirmed" — the agent never assumes them. A need that already
+  gives every detail starts the agent at once (`openWorkflowIntake` / `resumeWorkflowIntake`).
 - **Wait for** — pauses until an event happens **on the flow's own role**, then continues; gives up after the
   timeout (hours, default 72, max 720). **Only when** (optional) keeps waiting until the event's payload matches,
   e.g. `requisition.status_changed` only when `payload.to` equals `approved`. Afterwards `wait.status` is

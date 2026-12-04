@@ -51,14 +51,16 @@ const WORKFLOW_VIEW_ROLES = [
 const accessible = createServerOnlyFn(async function accessible(
   ctx: { orgId: string; userId: string; isOwner: boolean },
   id: string,
-  opts: { read?: boolean } = {},
+  /** intake: a workflow run's thread may take answers while it gathers the hiring details. */
+  opts: { read?: boolean; intake?: boolean } = {},
 ) {
   const { loadConversation, WORKFLOW_THREAD_MESSAGE } = await import("../server/desk/desk.server");
   const conv = await loadConversation(ctx.orgId, id);
   if (conv.kind === "workflow") {
     // A workflow run's thread is read-only: the workflow acts, never a desk
     // action (messages, JDs, roles, screening, closing, deleting).
-    if (!opts.read) throw new Error(WORKFLOW_THREAD_MESSAGE);
+    if (!opts.read && !(opts.intake && conv.status === "gathering"))
+      throw new Error(WORKFLOW_THREAD_MESSAGE);
     // Whoever may see the workflow's runs may read it.
     if (conv.createdBy === ctx.userId || ctx.isOwner) return conv;
     const { assertRole } = await import("./auth.middleware");
@@ -442,8 +444,9 @@ export const sendDeskMessage = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((d: unknown) => z.object({ id: z.string().uuid(), message: Text }).parse(d))
   .handler(async ({ data, context }) => {
-    await refuseWhenWorkflowsOnly(context.orgId);
-    const conv = await accessible(context, data.id);
+    // A workflow run's intake answers come here too (also in workflows-only organisations).
+    const conv = await accessible(context, data.id, { intake: true });
+    if (conv.kind !== "workflow") await refuseWhenWorkflowsOnly(context.orgId);
     await needsAiKey(context.orgId);
     await registered();
     const { handleUserMessage } = await import("../server/desk/desk.server");
@@ -525,7 +528,7 @@ export const chooseHiringManagerOption = createServerFn({ method: "POST" })
     z.object({ id: z.string().uuid(), memberId: z.string().uuid() }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const conv = await accessible(context, data.id);
+    const conv = await accessible(context, data.id, { intake: true });
     if (conv.status !== "gathering")
       throw new Error("The hiring manager is already settled for this role.");
     const [member] = await db
