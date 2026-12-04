@@ -4,10 +4,10 @@
  * knock-outs and the rationale. Shortlist / Reject are recorded decisions only.
  */
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { AlertTriangle, Check, ChevronDown, Download, RefreshCw, Target, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/ats";
@@ -84,10 +84,16 @@ function ShortlistPage() {
     onSuccess: setEvalResult,
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
   });
-  const key = ["shortlist", requisitionId, filter];
+  // Tabs switch instantly: every tab is fetched once up front and kept for a
+  // minute; the current list stays on screen while a tab refreshes.
+  const tab = (f: Filter) => ({
+    queryKey: ["shortlist", requisitionId, f],
+    queryFn: () => get({ data: { requisitionId, filter: f, limit: 150 } }),
+    staleTime: 60_000,
+  });
   const q = useQuery({
-    queryKey: key,
-    queryFn: () => get({ data: { requisitionId, filter, limit: 150 } }),
+    ...tab(filter),
+    placeholderData: keepPreviousData,
     refetchInterval: (s) =>
       s.state.data?.run?.status === "queued" || s.state.data?.run?.status === "running"
         ? 10_000
@@ -115,10 +121,13 @@ function ShortlistPage() {
     URL.revokeObjectURL(url);
   }
 
-  const shortlistedQ = useQuery({
-    queryKey: ["shortlist", requisitionId, "shortlisted"],
-    queryFn: () => get({ data: { requisitionId, filter: "shortlisted", limit: 150 } }),
-  });
+  const shortlistedQ = useQuery(tab("shortlisted"));
+  const loaded = q.isSuccess;
+  useEffect(() => {
+    if (!loaded) return;
+    for (const [f] of FILTERS) void qc.prefetchQuery(tab(f));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per role, after the first list
+  }, [loaded, requisitionId]);
   const shortlisted = (shortlistedQ.data?.rows ?? []).map((r) => ({
     candidateId: r.candidateId,
     name: r.name,
@@ -205,6 +214,7 @@ function ShortlistPage() {
             size="sm"
             variant={filter === k ? "default" : "ghost"}
             onClick={() => setFilter(k)}
+            onMouseEnter={() => void qc.prefetchQuery(tab(k))}
           >
             {label}
           </Button>
@@ -226,7 +236,7 @@ function ShortlistPage() {
         </span>
       </div>
       {q.data?.rows.length ? (
-        <ol className="space-y-3">
+        <ol className={`space-y-3 transition-opacity ${q.isPlaceholderData ? "opacity-60" : ""}`}>
           {q.data.rows
             .filter((r) => r.decision || r.score >= floor)
             .map((r) => (

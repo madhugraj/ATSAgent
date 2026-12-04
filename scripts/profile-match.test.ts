@@ -376,6 +376,52 @@ describe("a ranking run", () => {
     expect(after!.overallScore).not.toBe(before);
   });
 
+  test("every likely match is reviewed beyond the top K, a batch per run", async () => {
+    const [r] = await db
+      .insert(S.requisitions)
+      .values({
+        orgId: orgA,
+        title: "Seller Growth",
+        code: `PML-${stamp}`,
+        status: "approved",
+      } as never)
+      .returning();
+    await db
+      .insert(S.jdRequirementProfiles)
+      .values({ orgId: orgA, requisitionId: r!.id, profile: REQ as never });
+    const fits = [];
+    for (const n of ["Fit A", "Fit B", "Fit C"])
+      fits.push(
+        await person(n, { location: "London, UK" }, [
+          ["E-commerce", "listed", "Direct e-commerce experience across seller programmes"],
+        ]),
+      );
+    const stray = await person("Stray", { location: "Paris" }, [["Retail", "listed", "Retail"]]);
+
+    judgeCalls = 0;
+    // Top K of 1 used to mean one review; now every likely match is reviewed, two per run here.
+    const first = await pm.runRequisitionMatch(orgA, r!.id, { topK: 1, batch: 2 });
+    expect(first.status).toBe("continuing");
+    const [run] = await db
+      .select()
+      .from(S.profileMatchRuns)
+      .where(eq(S.profileMatchRuns.requisitionId, r!.id));
+    expect(run!.status).toBe("queued");
+    const second = await pm.runRequisitionMatch(orgA, r!.id, { topK: 1, batch: 2 });
+    expect(second.status).toBe("done");
+
+    const rows = await db
+      .select()
+      .from(S.profileMatchScores)
+      .where(eq(S.profileMatchScores.requisitionId, r!.id));
+    for (const f of fits) {
+      const row = rows.find((x) => x.candidateId === f.id)!;
+      expect(row.likelyMatch).toBe(true);
+      expect(row.reviewStage).toBe("judged");
+    }
+    expect(rows.find((x) => x.candidateId === stray.id)!.likelyMatch).toBe(false);
+  });
+
   test("an unapproved requisition is not ranked", async () => {
     const [r] = await db
       .insert(S.requisitions)
