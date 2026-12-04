@@ -2853,7 +2853,9 @@ export async function candidateReasoning(
     })
     .from(matchScores)
     .innerJoin(applications, eq(applications.id, matchScores.applicationId))
-    .where(and(eq(applications.orgId, orgId), inArray(matchScores.applicationId, applicationIds)));
+    .where(and(eq(applications.orgId, orgId), inArray(matchScores.applicationId, applicationIds)))
+    // Re-scoring adds a row; oldest first so the latest score is the one kept below.
+    .orderBy(asc(matchScores.computedAt));
   const out: Record<string, CandidateReasoning> = {};
   for (const r of rows) {
     const w = (r.weights ?? {}) as Record<string, number>;
