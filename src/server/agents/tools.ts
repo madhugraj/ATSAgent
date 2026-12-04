@@ -702,7 +702,7 @@ export function registerPhase1Tools(): void {
   registerTool({
     name: "import_jd_version",
     description:
-      "File the person's OWN job description for the requisition, word for word, as the next version for Department Head review — use this instead of submit_jd_version whenever they gave you a JD. Leave jdText out to take the JD they attached or pasted into this hiring thread; pass jdText only when the run has no thread. Blank must-have / good-to-have skills and experience on the requisition are filled from it; nothing already set is overwritten. Refuses (files nothing) when the document is not a job description — a proposal, tender, brochure or CV — or has no duties and must-have skills.",
+      "File the person's OWN job description for the requisition, word for word, as the next version for Department Head review — use this instead of submit_jd_version whenever they gave you a JD. Leave jdText out to take the JD they attached or pasted into this hiring thread; pass jdText only when the run has no thread. Blank must-have / good-to-have skills and experience on the requisition are filled from it; nothing already set is overwritten. It always goes to the department head for review. Refuses (files nothing) when the document is not a job description — a proposal, tender, brochure or CV — or has no duties and must-have skills.",
     input: RequisitionId.extend({
       jdText: z.string().min(200).max(30000).optional(),
     }),
@@ -754,11 +754,16 @@ export function registerPhase1Tools(): void {
       const { importJdCore } = await import("@/lib/matching.functions");
       const parsed = await importJdCore(ctx.orgId, { jdText, title: r.title });
       const { saveJobDescriptionCore } = await import("@/lib/requisitions.server");
-      const saved = await saveJobDescriptionCore(await actor(ctx), {
-        requisitionId: r.id,
-        // The person's own text is the JD; the model only structures the fields around it.
-        jd: { ...parsed, full_text: jdText },
-      });
+      const saved = await saveJobDescriptionCore(
+        await actor(ctx),
+        {
+          requisitionId: r.id,
+          // The person's own text is the JD; the model only structures the fields around it.
+          jd: { ...parsed, full_text: jdText },
+        },
+        // A person's own document is always checked by the department head.
+        { forceReview: true },
+      );
 
       const { postFiledJd } = await import("../desk/desk.server");
       await postFiledJd(ctx.orgId, ctx.runId, saved.id, true);

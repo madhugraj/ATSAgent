@@ -23,18 +23,16 @@ import {
   advanceRequisition,
   approveJobDescription,
   requestJdChanges,
-  saveJobDescription,
+  draftJobDescription,
+  importOwnJobDescription,
   saveRequisitionWeights,
   setRequisitionIjp,
   setRequisitionIjpNotes,
   saveJobCardOverrides,
-  syncRequisitionFromJd,
   updateRequisitionCompensation,
 } from "@/lib/requisitions.functions";
 import {
   draftLinkedinPost,
-  generateJd,
-  importJd,
   parseResume,
   suggestWeights,
   type SocialJobPost,
@@ -122,8 +120,6 @@ function RequisitionDetail() {
   const apps = useQuery(applicationsQuery);
   const cands = useQuery(candidatesQuery);
   const scores = useQuery(matchScoresQuery);
-  const draftJd = useServerFn(generateJd);
-  const runImportJd = useServerFn(importJd);
   const { roles, canApprove, requiredRoleFor, isAdmin } = useRoles();
 
   const [busy, setBusy] = useState(false);
@@ -427,30 +423,14 @@ function RequisitionDetail() {
         allTemplates.find((t) => t.id === jdTemplateId) ??
         allTemplates.find((t) => t.kind === "jd" && t.is_default) ??
         null;
-      const jd = await draftJd({
-        data: {
-          title: r!.title,
-          department: dept?.name ?? null,
-          location: r!.location,
-          experienceMin: r!.experience_min,
-          experienceMax: r!.experience_max,
-          mustHave: r!.must_have_skills,
-          goodToHave: r!.good_to_have_skills,
-          responsibilities: r!.responsibilities,
-          education: r!.education_requirement,
-          reportingTo: r!.hiring_manager,
-          templateId: jdTemplateId || null,
-        },
+      const saved = await draftJobDescription({
+        data: { requisitionId: r!.id, templateId: jdTemplate?.id ?? null },
       });
-      await saveJobDescription({
-        data: {
-          requisitionId: r!.id,
-          jd,
-          templateId: jdTemplate?.id ?? null,
-          templateName: jdTemplate?.name ?? null,
-        },
-      });
-      toast.success("JD drafted and sent for Department Head review");
+      toast.success(
+        saved.status === "approved"
+          ? "JD drafted and approved with the requisition"
+          : "JD drafted and sent for Department Head review",
+      );
       qc.invalidateQueries({ queryKey: ["jd", id] });
       qc.invalidateQueries({ queryKey: ["jd_statuses"] });
     } catch (e) {
@@ -463,32 +443,15 @@ function RequisitionDetail() {
   /** Take a recruiter's own JD (pasted text or PDF/DOCX/TXT file) and file it as a JD version. */
   async function importExistingJd(raw: string) {
     const text = raw.trim();
-    if (text.length < 30) {
+    if (text.length < 200) {
       toast.error("Paste or upload the full JD text first");
       return;
     }
     setBusy(true);
     try {
-      const jd = await runImportJd({ data: { jdText: text, title: r!.title } });
-      // The recruiter's text is the JD, word for word; the AI only reads skills and experience from it.
-      await saveJobDescription({ data: { requisitionId: r!.id, jd: { ...jd, full_text: text } } });
-
-      // Keep the requisition's scoring baseline in sync with the uploaded JD.
-      if (jd.must_have?.length && !r!.must_have_skills.length) {
-        await syncRequisitionFromJd({ data: { id: r!.id, mustHaveSkills: jd.must_have } });
-      }
-      if (jd.good_to_have?.length && !r!.good_to_have_skills.length) {
-        await syncRequisitionFromJd({ data: { id: r!.id, goodToHaveSkills: jd.good_to_have } });
-      }
-      if ((jd.experience_min || jd.experience_max) && !r!.experience_min && !r!.experience_max) {
-        await syncRequisitionFromJd({
-          data: {
-            id: r!.id,
-            experienceMin: jd.experience_min,
-            experienceMax: Math.max(jd.experience_max, jd.experience_min),
-          },
-        });
-      }
+      // Checked server-side ("is this a job description?"), filed word for word,
+      // and always reviewed by the department head; blank skills are filled from it.
+      await importOwnJobDescription({ data: { requisitionId: r!.id, jdText: text } });
 
       setJdPaste("");
       setShowImport(false);

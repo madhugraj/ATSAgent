@@ -99,7 +99,11 @@ export async function extractRequirementProfile(
   const r = await aiJson<RequirementProfile>({
     system:
       INJECTION_RULES +
-      "\nExtract a job description's requirements. Return ONLY JSON with keys: title, role_family " +
+      "\nFirst decide whether the document is a job description for one role (a role to hire for, with " +
+      "duties and requirements). Proposals, tenders, RFP responses, brochures, CVs, contracts and reports are " +
+      "NOT: set is_job_description false and give a one-sentence not_job_description_reason naming what it is. " +
+      "\nExtract a job description's requirements. Return ONLY JSON with keys: is_job_description, " +
+      "not_job_description_reason, title, role_family " +
       "(a short lowercase family such as 'business development', 'software engineering', 'data science'), " +
       "seniority (entry|ic|senior|staff|lead|manager|director|executive|unknown), sector (exactly one term " +
       "from the sector list, or 'unknown'), employment_type (permanent|fixed_term|contract|part_time|intern|unknown), " +
@@ -615,6 +619,11 @@ export async function importJdFileCore(
 
   const profile = await extractRequirementProfile(actor.orgId, input.text);
   if (!profile) return fail("The job description could not be read. Try again.");
+  // Same gate as every other JD path: a document that is not a JD files nothing.
+  if (!profile.isJobDescription)
+    return fail(
+      `This is not a job description${profile.notJobDescriptionReason ? ` — ${profile.notJobDescriptionReason}` : ""}. Upload the role's JD.`,
+    );
 
   const [prof] = await db
     .insert(jdRequirementProfiles)

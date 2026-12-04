@@ -199,47 +199,42 @@ export const updateRequisitionCompensation = createServerFn({ method: "POST" })
 
 /* ------------------------------------------------------------ JD versions */
 
-const JdVersion = z.object({
-  purpose: z.string(),
-  responsibilities: z.string(),
-  must_have: z.array(z.string()),
-  good_to_have: z.array(z.string()),
-  qualifications: z.string(),
-  success_factors: z.string(),
-  reporting_to: z.string(),
-  full_text: z.string(),
-});
-
 /**
- * File a drafted or imported JD as the next version for Department Head
- * review. The version number is computed server-side so concurrent drafts
- * never collide on the same number.
+ * Draft the requisition's JD from its own fields and file it as the next
+ * version — generated and saved server-side; the client sends no JD content.
  */
-export const saveJobDescription = createServerFn({ method: "POST" })
+export const draftJobDescription = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("pipeline.requisitions")])
   .validator((data: unknown) =>
     z
-      .object({
-        requisitionId: z.string().uuid(),
-        jd: JdVersion,
-        /** Content template the draft followed — lineage only, no FK. */
-        templateId: z.string().uuid().nullish(),
-        templateName: z.string().max(80).nullish(),
-      })
+      .object({ requisitionId: z.string().uuid(), templateId: z.string().uuid().nullish() })
       .parse(data),
   )
   .handler(async ({ data, context }) => {
-    const { saveJobDescriptionCore } = await import("./requisitions.server");
-    await saveJobDescriptionCore(
+    const { draftAndFileJd } = await import("./jd-file.server");
+    return draftAndFileJd(
       { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
-      {
-        requisitionId: data.requisitionId,
-        jd: data.jd,
-        templateId: data.templateId ?? null,
-        templateName: data.templateName ?? null,
-      },
+      { requisitionId: data.requisitionId, templateId: data.templateId ?? null },
     );
-    return { ok: true as const };
+  });
+
+/**
+ * The person's own JD (pasted, or a file's text): checked server-side to be a
+ * job description, filed word for word, and always sent to the department head.
+ */
+export const importOwnJobDescription = createServerFn({ method: "POST" })
+  .middleware([requireOrg, requireCapability("pipeline.requisitions")])
+  .validator((data: unknown) =>
+    z
+      .object({ requisitionId: z.string().uuid(), jdText: z.string().trim().min(1).max(30_000) })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const { importAndFileOwnJd } = await import("./jd-file.server");
+    return importAndFileOwnJd(
+      { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
+      data,
+    );
   });
 
 /** Approve a JD version — a department-head-and-above decision. */

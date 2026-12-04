@@ -96,6 +96,9 @@ export const RequirementProfileSchema = z
       }),
     ),
     suspected_prompt_injection: loose(z.boolean()),
+    // Missing verdict counts as "not a JD": the gate fails closed.
+    is_job_description: z.boolean().catch(false),
+    not_job_description_reason: loose(z.string()),
   })
   .transform((v): RequirementProfile => normaliseProfile(v));
 
@@ -132,6 +135,9 @@ export type RequirementProfile = {
   jobCode: string | null;
   pay: Pay;
   suspectedPromptInjection: boolean;
+  /** False for a proposal, tender, brochure, CV, contract… (nothing is filed). */
+  isJobDescription: boolean;
+  notJobDescriptionReason: string | null;
 };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -161,6 +167,8 @@ type RawProfile = {
   job_code?: any;
   pay?: RawPay | null | undefined;
   suspected_prompt_injection?: any;
+  is_job_description?: any;
+  not_job_description_reason?: any;
 };
 
 const strList = (v: unknown): string[] =>
@@ -240,6 +248,8 @@ export function normaliseProfile(r: RawProfile): RequirementProfile {
     jobCode: clean(r.job_code)?.replace(/\s+/g, "") ?? null,
     pay,
     suspectedPromptInjection: Boolean(r.suspected_prompt_injection),
+    isJobDescription: r.is_job_description === true,
+    notJobDescriptionReason: clean(r.not_job_description_reason) ?? null,
   };
 }
 
