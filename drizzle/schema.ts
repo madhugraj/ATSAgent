@@ -5430,6 +5430,11 @@ export const profileMatchScores = pgTable(
       .references(() => candidates.id, { onDelete: "cascade" }),
     coarseScore: numeric("coarse_score", { precision: 6, scale: 3 }).notNull().default("0"),
     coarseRank: integer("coarse_rank"),
+    /**
+     * The quick scan found evidence for at least half the must-haves (0114).
+     * Every likely match gets the AI requirement review, not only the top K.
+     */
+    likelyMatch: boolean("likely_match").notNull().default(false),
     overallScore: integer("overall_score"),
     reviewStage: text("review_stage").$type<"coarse" | "judged">().notNull().default("coarse"),
     factors: jsonb("factors")
