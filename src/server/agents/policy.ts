@@ -134,11 +134,15 @@ export async function loadPolicy(orgId: string, agentType: AgentType): Promise<E
         },
       )
     : null;
+  // Only an agent the platform granted the organisation can be on (grants.server).
+  const { agentGranted } = await import("./grants.server");
+  const granted = await agentGranted(orgId, agentType);
   return {
     enabled:
-      mandatory?.enabled ??
-      (orgWide?.enabled !== false &&
-        (ON_BY_DEFAULT.has(agentType) ? own?.enabled !== false : own?.enabled === true)),
+      granted &&
+      (mandatory?.enabled ??
+        (orgWide?.enabled !== false &&
+          (ON_BY_DEFAULT.has(agentType) ? own?.enabled !== false : own?.enabled === true))),
     autonomy: mandatory?.autonomy ?? own?.autonomy ?? DEFAULT_POLICY.autonomy,
     whitelistedTemplates: own?.whitelistedTemplates ?? [],
     monthlyTokenBudget: own?.monthlyTokenBudget ?? null,

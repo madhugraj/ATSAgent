@@ -319,6 +319,27 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "harness.agent_locked",
+    element: "harness",
+    severity: "warning",
+    description:
+      "A run stopped because its agent is not enabled for the organisation (the platform has not granted it, or revoked it). Grant the agent, or take it out of the work that starts it.",
+    evaluate: async (orgId) => {
+      const { NOT_GRANTED_MESSAGE } = await import("./grants.server");
+      const r = await rows<{ agent_type: string; n: number }>(sql`
+        select agent_type, count(*)::int n from agent_runs
+        where org_id = ${orgId} and status = 'failed' and mode = 'live'
+          and last_error = ${NOT_GRANTED_MESSAGE}
+          and finished_at >= now() - interval '7 days'
+        group by agent_type`);
+      return r.map((x) => ({
+        agentType: x.agent_type,
+        title: `${x.n} run(s) stopped: the agent is locked for this organisation`,
+        detail: { stopped: x.n },
+      }));
+    },
+  },
+  {
     id: "budget.paused",
     element: "budget",
     severity: "warning",

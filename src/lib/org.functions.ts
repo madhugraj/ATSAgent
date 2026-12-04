@@ -384,6 +384,8 @@ export const createOrganization = createServerFn({ method: "POST" })
       })
       .returning({ id: organizations.id, name: organizations.name });
     if (!org) throw new Error("The organisation could not be created.");
+    // Agents are locked until the platform grants them (approval grants the standard set).
+    await (await import("../server/agents/grants.server")).startEnforcing(org.id);
 
     // The Integrations page reads this org's own provider rows — seed them
     // now so a new tenant never opens an empty page. Best-effort by design.

@@ -3306,6 +3306,32 @@ export const agentWorkflowVersions = pgTable(
   (t) => [uniqueIndex("agent_workflow_versions_key").on(t.workflowId, t.version)],
 );
 
+/**
+ * Stock agents the platform granted an organisation (migration 0109). An agent
+ * runs only when granted here, used by a workflow granted to the organisation,
+ * or always available (Aditi); see src/server/agents/grants.server.ts.
+ */
+export const orgAgentGrants = pgTable(
+  "org_agent_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    agentType: text("agent_type").notNull(),
+    grantedBy: uuid("granted_by").references(() => users.id, { onDelete: "set null" }),
+    grantedAt: timestamp("granted_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    uniqueIndex("org_agent_grants_live_key")
+      .on(t.orgId, t.agentType)
+      .where(sql`${t.revokedAt} is null`),
+    index("org_agent_grants_org_idx").on(t.orgId),
+  ],
+);
+
 export const agentWorkflowGrants = pgTable(
   "agent_workflow_grants",
   {

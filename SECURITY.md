@@ -369,6 +369,22 @@ audited as `org.agreement.accepted`. The request IP is kept only as an HMAC-SHA2
 blocking step (owner) or a waiting screen (members). The cross-tenant view is `requirePlatformAdmin`.
 Rows are deleted with the organisation; the audit entries remain.
 
+## Agent grants per organisation
+
+An organisation may run a stock agent only when the platform super admin granted it
+(`org_agent_grants`, migration 0109), a workflow granted to the organisation uses it, or it is
+Aditi (always available; the Voice Guard follows any granted phone agent). Every other agent is
+locked: shown read-only in Agent settings, refused by `saveAgentPolicy` when switched on, by
+`loadPolicy` (enabled = enabled && granted), by `startRun`, and on every run leg (a run whose grant
+was revoked stops with a health warning, `harness.agent_locked`). Grant changes are
+`requirePlatformAdmin` (`readOrgAgentGrants` / `setOrgAgentGrant`) and audited as
+`platform.agent.granted|revoked`; approving a registration grants the standard hiring set
+(`STANDARD_GRANTS`) — phone calls, offers, onboarding, evaluation and labour policy stay locked.
+Enforcement applies once an organisation has any grant row: the migration gives every existing
+organisation one (and grants every agent it had switched on), and a new registration gets one at
+creation; organisations with none (agent eval sandboxes) keep the pre-grant behaviour. Grants are
+cached per process for up to 30 seconds.
+
 ## Agent studio and hosted agent API
 
 Agent studio is a platform console page (`/platform-agent-studio`); every server function in

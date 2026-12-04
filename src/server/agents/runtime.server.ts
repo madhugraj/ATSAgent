@@ -1238,6 +1238,9 @@ export async function startRun(input: {
   if (!isStudioType(input.agentType)) {
     const caps = await capabilitiesOf(input.orgId);
     if (agentGatedOff(caps, input.agentType)) throw new Error(AGENT_CAPABILITY_MESSAGE);
+    // Locked agents (not granted to the organisation by the platform) never start.
+    const { assertAgentGranted } = await import("./grants.server");
+    await assertAgentGranted(input.orgId, input.agentType);
   }
   const definition = await ensureDefinition(def);
   let conversationId = input.conversationId ?? null;
@@ -1928,6 +1931,12 @@ async function driveRun(run: AgentRun): Promise<"done" | "awaiting" | "yielded" 
   const def = (await runDefinition(run.orgId, run.agentType, run.blueprintVersion))?.def;
   if (!def) {
     await finish(run, "failed", null, `Unknown agent: ${run.agentType}`);
+    return "failed";
+  }
+  // A grant revoked while the run was queued or waiting: it stops here.
+  const { agentGranted, NOT_GRANTED_MESSAGE } = await import("./grants.server");
+  if (!(await agentGranted(run.orgId, run.agentType))) {
+    await finish(run, "failed", null, NOT_GRANTED_MESSAGE);
     return "failed";
   }
   // Blueprints rename tools: the model sees the alias, the runtime runs the

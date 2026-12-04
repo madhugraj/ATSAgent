@@ -575,8 +575,95 @@ export const reviewOrganization = createServerFn({ method: "POST" })
     }
 
     await db.update(organizations).set(patch).where(eq(organizations.id, data.orgId));
+    // An approved organisation starts with the standard hiring agents; every other
+    // agent stays locked until the platform grants it (audited per agent).
+    if (data.decision === "approve") {
+      const { grantStandardSet } = await import("../server/agents/grants.server");
+      await grantStandardSet(data.orgId, context.userId);
+    }
 
     return { ok: true, emailed, emailError, notifiedAt: emailed ? now.toISOString() : null };
+  });
+
+/* ---------------------------------------------------- agent grants per tenant */
+
+export type OrgAgentGrantView = {
+  orgId: string;
+  orgName: string;
+  agents: {
+    type: string;
+    label: string;
+    description: string;
+    /** always: Aditi; platform: granted here; workflow: a granted workflow uses it; voice_guard: follows the phone agents. */
+    source: "always" | "platform" | "workflow" | "voice_guard" | null;
+    /** Switched on in the organisation's own Agent settings. */
+    switchedOn: boolean;
+  }[];
+  standard: string[];
+};
+
+/** The platform's view of which stock agents one organisation may run. */
+export const readOrgAgentGrants = createServerFn({ method: "POST" })
+  .middleware([requirePlatformAdmin])
+  .validator((data: unknown) => z.object({ orgId: z.string().uuid() }).parse(data))
+  .handler(async ({ data }): Promise<OrgAgentGrantView> => {
+    const { AGENT_CATALOG } = await import("./agents.catalog");
+    const { agentGrants, STANDARD_GRANTS } = await import("../server/agents/grants.server");
+    const { agentPolicies } = await import("@db/schema");
+    const [org] = await db
+      .select({ name: organizations.name })
+      .from(organizations)
+      .where(eq(organizations.id, data.orgId))
+      .limit(1);
+    if (!org) throw new Error("Organisation not found.");
+    const grants = await agentGrants(data.orgId);
+    const on = await db
+      .select({ t: agentPolicies.agentType })
+      .from(agentPolicies)
+      .where(and(eq(agentPolicies.orgId, data.orgId), eq(agentPolicies.enabled, true)));
+    const onSet = new Set(on.map((r) => r.t as string));
+    return {
+      orgId: data.orgId,
+      orgName: org.name,
+      agents: AGENT_CATALOG.map((a) => ({
+        type: a.type,
+        label: a.label,
+        description: a.description,
+        source: grants.get(a.type) ?? null,
+        switchedOn: onSet.has(a.type) || a.type === "copilot",
+      })),
+      standard: [...STANDARD_GRANTS],
+    };
+  });
+
+/** Grant or revoke one stock agent for an organisation (audited). */
+export const setOrgAgentGrant = createServerFn({ method: "POST" })
+  .middleware([requirePlatformAdmin])
+  .validator((data: unknown) =>
+    z
+      .object({
+        orgId: z.string().uuid(),
+        agentType: z.string().regex(/^[a-z_]{2,40}$/),
+        granted: z.boolean(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const { AGENT_CATALOG } = await import("./agents.catalog");
+    if (!AGENT_CATALOG.some((a) => a.type === data.agentType)) throw new Error("Unknown agent.");
+    const [org] = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.id, data.orgId))
+      .limit(1);
+    if (!org) throw new Error("Organisation not found.");
+    const { setAgentGrant } = await import("../server/agents/grants.server");
+    return setAgentGrant({
+      orgId: data.orgId,
+      agentType: data.agentType,
+      granted: data.granted,
+      actorUserId: context.userId,
+    });
   });
 
 const ApplyWorkflowProfileInput = z.object({
