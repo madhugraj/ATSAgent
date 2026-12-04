@@ -76,8 +76,8 @@
     "hash": "66cd3c2f368389590d34718198fb72a9e6fdb7f658b7f77cc8f93dd1981047e2"
   },
   "requisition": {
-    "version": "1.12.0",
-    "hash": "377eca8c925a7b8cdef8aa2643941ca4ecfcb54409109f7aeec6e24440c0ec26"
+    "version": "1.13.0",
+    "hash": "4589d571b7bd39757e8cdbd28e71de28d14966b2754db022b4f185b2c52233e0"
   },
   "scheduling_call": {
     "version": "1.10.0",

@@ -230,12 +230,26 @@ export function registerPhase1Tools(): void {
   registerTool({
     name: "suggest_weights",
     description:
-      "Suggest how the 100 candidate-scoring points should be split for this requisition — skills, experience, career, impact, education, social and up to two proposed organisation-specific dimensions (for example location fit or regulatory compliance) — from the role, the organisation profile, the role's demand and pool supply, and its location and work mode. Returns the knowledge it was based on.",
+      "Suggest how the 100 candidate-scoring points should be split for this requisition — skills, experience, career, impact, education, social and any organisation-specific dimensions. When the organisation has set a scoring template, returns exactly that (orgTemplate: true) — save it unchanged. Otherwise suggests a split from the role, the organisation profile, the role's demand and pool supply, and its location and work mode, with up to two proposed dimensions (for example location fit or regulatory compliance). Returns the knowledge it was based on.",
     input: RequisitionId,
     risk: "read",
     skills: ["weight_suggest"],
     run: async (ctx, i) => {
       const r = await loadRequisition(ctx.orgId, i.requisitionId);
+      // The organisation's own scoring template wins over an AI suggestion.
+      const { getScoringTemplate } = await import("@/lib/scoring-template.server");
+      const { template, isDefault } = await getScoringTemplate(ctx.orgId);
+      if (!isDefault) {
+        const { custom, ...six } = template;
+        return {
+          ...six,
+          customDimensions: custom,
+          orgTemplate: true,
+          rationale: "The organisation's scoring template.",
+          notes: [],
+          basis: ["Organisation scoring template (Organisation settings)"],
+        };
+      }
       const { suggestWeightsCore } = await import("@/lib/matching.functions");
       return suggestWeightsCore(ctx.orgId, {
         requisitionId: r.id,
