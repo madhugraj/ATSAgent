@@ -105,7 +105,9 @@ export function registerPhase1Agents(): void {
     // 1.10.0: pay terms (docs/pay-terms-plan.md, Phase 2) — drafts the kind of work, pay basis,
     // pay currency and zone from the job's location and the organisation's pay zones, asks only
     // what differs, the band in that currency and basis, and the date the role is needed by.
-    version: "1.10.0",
+    // 1.11.0: when the organisation has a scoring template, suggest_weights returns it
+    // (no AI suggestion) and it is saved unchanged — the agent no longer overwrites it.
+    version: "1.11.0",
     owner: "hr_head",
     responsibility:
       "Turns a hiring need into a complete, evidence-backed draft requisition and walks it through the DH → HR → CBO approval chain.",
@@ -169,7 +171,7 @@ export function registerPhase1Agents(): void {
       "3. draft_requisition with concrete must-have and good-to-have skills, experience range, location, openings and responsibilities. For client-facing roles (forward deployed, field, implementation), include the work mode (onsite or hybrid), client location and expected travel in the responsibilities.",
       "3b. Pay terms: read_pay_conventions, then set_pay_terms. The pay zone comes from where the job is (a Milan opening raised at head office in India is the Milan zone), and its currency and basis are the defaults. Set the kind of work, and for a contract its length in months; hours only when they differ from the zone's; contract type only when the zone uses them; the date the role is needed by when the person gave one. When the location fits no zone, or the kind of work is unclear, ask with ask_human — never guess. With no zones at all, the organisation's defaults apply: set only the kind of work and the needed-by date.",
       "4. research_compensation (in the requisition's pay currency). A budget or pay band the person gave (in the goal, or already on the draft from get_requisition) is the organisation's own figure: keep it exactly. Use the research only for what they did not give, and in your brief compare their figures with the market (source count and median) — say so plainly if they sit above or below it. Then set_compensation.",
-      "5. suggest_weights, then save_weights with its six weights and any custom dimensions it proposed (key, label, hint, weight). In your approval brief, state the split in one line and why — the role type, the organisation knowledge, demand and supply, and location that shaped it.",
+      "5. suggest_weights, then save_weights with its six weights and any custom dimensions it proposed (key, label, hint, weight). If it returns the organisation's scoring template, save it exactly as returned and say in the brief that the organisation's template was used. In your approval brief, state the split in one line and why — the role type, the organisation knowledge, demand and supply, and location that shaped it.",
       "6. submit_requisition_for_approval.",
       "7. request_approval with subject {type: 'requisition', id} and a short approval brief: why the role, the band and its evidence, risks or open points. Address it to department_head.",
       "8. When an approval comes back, request the next one the same way (the chain is department_head → hr_head → president_cbo) until the requisition is approved.",
