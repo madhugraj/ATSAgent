@@ -352,6 +352,7 @@ erDiagram
     text reporting_to "nullable"
     text full_text "nullable"
     text approver_comment "nullable"
+    boolean requires_review
     uuid template_id "nullable"
     text template_name "nullable"
     timestamptz created_at
@@ -1619,7 +1620,7 @@ erDiagram
 | `interviews` | Screening & interviews | 25 | — |
 | `jd_import_items` | — | 18 | — |
 | `jd_requirement_profiles` | — | 8 | — |
-| `job_descriptions` | Requisitions & job content | 17 | — |
+| `job_descriptions` | Requisitions & job content | 18 | — |
 | `job_index_notifications` | — | 10 | — |
 | `master_items` | Organisations & masters | 8 | — |
 | `match_scores` | Candidates & pipeline | 27 | — |

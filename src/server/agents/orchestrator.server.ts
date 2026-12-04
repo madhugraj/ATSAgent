@@ -397,7 +397,7 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
     // Hiring desk: the person chose to reuse an earlier role's approved JD.
     const { reuseJdIfChosen } = await import("../desk/desk.server");
     const reused = await reuseJdIfChosen(e.orgId, req.id);
-    const jd = reused ? { status: "approved" as const } : await latestJd();
+    const jd = reused ? { status: "pending_dh" as const } : await latestJd();
     if (!jd || jd.status === "draft" || jd.status === "changes_requested") {
       // A JD the person shared in the hiring thread is filed as written, not redrafted.
       const { jdGoalForRequisition } = await import("../desk/desk.server");

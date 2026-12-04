@@ -1266,44 +1266,56 @@ async function latestApprovedJd(orgId: string, requisitionId: string) {
 
 /**
  * On approval of a requisition whose thread chose to reuse an earlier JD:
- * file that approved JD as this requisition's approved version (audited as
- * the person's choice) instead of drafting a new one. Returns true when done.
+ * file that approved JD as this requisition's next version (audited as the
+ * person's choice) instead of drafting a new one. Another role's JD may carry
+ * its own band, location or reporting line, so the department head reviews it
+ * like any other version. Returns true when a JD is filed or already exists.
  */
 export async function reuseJdIfChosen(orgId: string, requisitionId: string): Promise<boolean> {
   const conv = await conversationForRequisition(orgId, requisitionId);
   if (!conv?.reuseJdFrom) return false;
-  if ((await latestApprovedJd(orgId, requisitionId)) !== null) return true;
-  const src = await latestApprovedJd(orgId, conv.reuseJdFrom);
-  if (!src) return false;
-  const [latest] = await db
-    .select({ version: jobDescriptions.version })
+  const [have] = await db
+    .select({ status: jobDescriptions.status })
     .from(jobDescriptions)
     .where(and(eq(jobDescriptions.requisitionId, requisitionId), eq(jobDescriptions.orgId, orgId)))
     .orderBy(desc(jobDescriptions.version))
     .limit(1);
-  const [row] = await db
-    .insert(jobDescriptions)
-    .values({
-      requisitionId,
-      orgId,
-      version: (latest?.version ?? 0) + 1,
-      status: "approved",
-      purpose: src.purpose,
-      responsibilities: src.responsibilities,
-      mustHave: src.mustHave,
-      goodToHave: src.goodToHave,
-      qualifications: src.qualifications,
-      successFactors: src.successFactors,
-      reportingTo: src.reportingTo,
-      fullText: src.fullText,
-      templateId: src.templateId,
-      templateName: src.templateName,
-    })
-    .returning({ id: jobDescriptions.id });
+  // A version under review or approved is handled; a draft or sent-back one goes to the JD agent.
+  if (have) return have.status === "pending_dh" || have.status === "approved";
+  const src = await latestApprovedJd(orgId, conv.reuseJdFrom);
+  if (!src) return false;
+  const { actorFor, saveJobDescriptionCore } = await import("@/lib/requisitions.server");
+  // The person chose the reuse in their thread: file it as theirs, not the agent's.
+  let saved: { id: string };
+  try {
+    const { via: _via, ...actor } = await actorFor(orgId, conv.createdBy);
+    saved = await saveJobDescriptionCore(
+      actor,
+      {
+        requisitionId,
+        jd: {
+          purpose: src.purpose ?? "",
+          responsibilities: src.responsibilities ?? "",
+          must_have: src.mustHave ?? [],
+          good_to_have: src.goodToHave ?? [],
+          qualifications: src.qualifications ?? "",
+          success_factors: src.successFactors ?? "",
+          reporting_to: src.reportingTo ?? "",
+          full_text: src.fullText ?? "",
+        },
+        templateId: src.templateId,
+        templateName: src.templateName,
+      },
+      { forceReview: true },
+    );
+  } catch {
+    // The person left, or the older JD fails today's checks: draft a fresh one instead.
+    return false;
+  }
   const [srcReq] = await db
     .select({ code: requisitions.code })
     .from(requisitions)
-    .where(eq(requisitions.id, conv.reuseJdFrom))
+    .where(and(eq(requisitions.id, conv.reuseJdFrom), eq(requisitions.orgId, orgId)))
     .limit(1);
   await writeAudit({
     actor: `user:${conv.createdBy}`,
@@ -1311,7 +1323,7 @@ export async function reuseJdIfChosen(orgId: string, requisitionId: string): Pro
     orgId,
     action: "jd.reused",
     entityType: "job_description",
-    entityId: row!.id,
+    entityId: saved.id,
     detail: {
       requisition_id: requisitionId,
       source_requisition: srcReq?.code ?? conv.reuseJdFrom,
@@ -1319,18 +1331,9 @@ export async function reuseJdIfChosen(orgId: string, requisitionId: string): Pro
       chosen_in_conversation: conv.id,
     },
   });
-  const { emitAgentEvent } = await import("../agents/events");
-  await emitAgentEvent({
-    orgId,
-    type: "jd.approved",
-    subjectType: "jd",
-    subjectId: row!.id,
-    actorUserId: conv.createdBy,
-    payload: { requisitionId, reusedFrom: conv.reuseJdFrom },
-  });
   await postMessage(conv, {
     role: "desk",
-    body: `The requisition is approved and the approved job description of ${srcReq?.code ?? "the earlier role"} has been reused.`,
+    body: `The approved job description of ${srcReq?.code ?? "the earlier role"} is filed for this role and waits for the department head's review.`,
   });
   return true;
 }

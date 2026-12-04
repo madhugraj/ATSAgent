@@ -214,7 +214,9 @@ export function registerPhase1Agents(): void {
     // 1.10.0: find_similar_jds before drafting; submit_reused_jd files another role's
     // approved JD word for word when it is the same role — the same duplicate check in a
     // workflow as in the hiring desk.
-    version: "1.10.0",
+    // 1.10.1: an imported (the person's own) JD always goes to the department head,
+    // even where the requisition's approval covers a drafted JD.
+    version: "1.10.1",
     // 1.8.0: short reasoning per turn (thinking: low) — a person waits on the JD.
     // 1.9.0: import_jd_version refuses a document that is not a job description (proposal,
     // tender, brochure, CV) or has no duties and must-haves; the agent says so and never

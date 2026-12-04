@@ -199,54 +199,49 @@ export const updateRequisitionCompensation = createServerFn({ method: "POST" })
 
 /* ------------------------------------------------------------ JD versions */
 
-const JdVersion = z.object({
-  purpose: z.string(),
-  responsibilities: z.string(),
-  must_have: z.array(z.string()),
-  good_to_have: z.array(z.string()),
-  qualifications: z.string(),
-  success_factors: z.string(),
-  reporting_to: z.string(),
-  full_text: z.string(),
-});
-
 /**
- * File a drafted or imported JD as the next version for Department Head
- * review. The version number is computed server-side so concurrent drafts
- * never collide on the same number.
+ * Draft the requisition's JD from its own fields and file it as the next
+ * version — generated and saved server-side; the client sends no JD content.
  */
-export const saveJobDescription = createServerFn({ method: "POST" })
+export const draftJobDescription = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("pipeline.requisitions")])
   .validator((data: unknown) =>
     z
-      .object({
-        requisitionId: z.string().uuid(),
-        jd: JdVersion,
-        /** Content template the draft followed — lineage only, no FK. */
-        templateId: z.string().uuid().nullish(),
-        templateName: z.string().max(80).nullish(),
-      })
+      .object({ requisitionId: z.string().uuid(), templateId: z.string().uuid().nullish() })
       .parse(data),
   )
   .handler(async ({ data, context }) => {
-    const { saveJobDescriptionCore } = await import("./requisitions.server");
-    await saveJobDescriptionCore(
+    const { draftAndFileJd } = await import("./jd-file.server");
+    return draftAndFileJd(
       { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
-      {
-        requisitionId: data.requisitionId,
-        jd: data.jd,
-        templateId: data.templateId ?? null,
-        templateName: data.templateName ?? null,
-      },
+      { requisitionId: data.requisitionId, templateId: data.templateId ?? null },
     );
-    return { ok: true as const };
+  });
+
+/**
+ * The person's own JD (pasted, or a file's text): checked server-side to be a
+ * job description, filed word for word, and always sent to the department head.
+ */
+export const importOwnJobDescription = createServerFn({ method: "POST" })
+  .middleware([requireOrg, requireCapability("pipeline.requisitions")])
+  .validator((data: unknown) =>
+    z
+      .object({ requisitionId: z.string().uuid(), jdText: z.string().trim().min(1).max(30_000) })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const { importAndFileOwnJd } = await import("./jd-file.server");
+    return importAndFileOwnJd(
+      { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
+      data,
+    );
   });
 
 /** Approve a JD version — a department-head-and-above decision. */
 export const approveJobDescription = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("pipeline.requisitions")])
   .validator((data: unknown) =>
-    z.object({ id: z.string().uuid(), fullText: z.string().nullish() }).parse(data),
+    z.object({ id: z.string().uuid(), fullText: z.string().max(30_000).nullish() }).parse(data),
   )
   .handler(async ({ data, context }) => {
     const { approveJobDescriptionCore } = await import("./requisitions.server");
@@ -269,39 +264,6 @@ export const requestJdChanges = createServerFn({ method: "POST" })
       { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
       { id: data.id, comment: data.comment },
     );
-    return { ok: true as const };
-  });
-
-/**
- * Keep the requisition's scoring baseline in sync with an imported JD. Only
- * the fields the caller sends are written — the blanks-fill-in-never-overwrite
- * policy is decided against the live requisition row before the call.
- */
-export const syncRequisitionFromJd = createServerFn({ method: "POST" })
-  .middleware([requireOrg, requireCapability("pipeline.requisitions")])
-  .validator((data: unknown) =>
-    z
-      .object({
-        id: z.string().uuid(),
-        mustHaveSkills: z.array(z.string()).optional(),
-        goodToHaveSkills: z.array(z.string()).optional(),
-        experienceMin: z.number().int().optional(),
-        experienceMax: z.number().int().optional(),
-      })
-      .parse(data),
-  )
-  .handler(async ({ data, context }) => {
-    const patch: Partial<typeof requisitions.$inferInsert> = {};
-    if (data.mustHaveSkills) patch.mustHaveSkills = data.mustHaveSkills;
-    if (data.goodToHaveSkills) patch.goodToHaveSkills = data.goodToHaveSkills;
-    if (data.experienceMin !== undefined) patch.experienceMin = data.experienceMin;
-    if (data.experienceMax !== undefined) patch.experienceMax = data.experienceMax;
-    if (Object.keys(patch).length === 0) return { ok: true as const };
-
-    await db
-      .update(requisitions)
-      .set(patch)
-      .where(and(eq(requisitions.id, data.id), eq(requisitions.orgId, context.orgId)));
     return { ok: true as const };
   });
 

@@ -443,6 +443,21 @@ rate-limited per caller and per key in `src/server.ts`. A key acts as the person
 revoked, once the workflow is withdrawn or archived, or once that person is no longer an active member, and every
 query is scoped to the key's organisation and workflow. Responses carry no request text and no vendor fields.
 
+## Filing a job description
+
+No client request carries JD content to be stored. The requisition page asks the server to draft
+a JD from the requisition (`draftJobDescription`) or hands it the person's own text
+(`importOwnJobDescription`); both live in `src/lib/jd-file.server.ts`. Every path that files a
+person's own document — that page, the JD agent's `import_jd_version`, the hiring desk and workflow
+threads, and bulk JD import — first asks the model whether it is a job description at all
+(proposals, tenders, brochures, CVs, contracts and reports are refused, and a reply without a
+verdict counts as "not a JD"), and `saveJobDescriptionCore` refuses any version without duties and
+must-have skills. A person's own JD and a JD reused from another role always go to the department
+head (`forceReview`), even in one-level organisations where the requisition's approval covers a
+drafted JD. Such versions carry `requires_review`, so a later one-level requisition approval never
+sweeps them up. The approver's edited text passes the same internal-line check. Only bulk import
+under the organisation's explicit, audited auto-approve policy skips the review.
+
 ## Bulk JD import
 
 `/jd-import` (`src/lib/jd-import.functions.ts`, every function `requireOrg` + `requireCapability("pipeline.requisitions")`;

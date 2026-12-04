@@ -100,6 +100,7 @@ function actor(userId = recruiter, orgId = orgA) {
 
 function raw(over: Raw = {}): Raw {
   return {
+    is_job_description: true,
     title: "New Business & Seller Growth Executive",
     role_family: "business development",
     seniority: "ic",
@@ -468,6 +469,33 @@ describe("import", () => {
     await expect(
       core.importJdFileCore(actor(nobody), { importId: newImport(), fileName: "x", text: TEXT }),
     ).rejects.toThrow(/Only HR/);
+  });
+
+  test("a document that is not a job description files nothing (proposal, tender, CV)", async () => {
+    profiles.push(
+      raw({
+        is_job_description: false,
+        not_job_description_reason: "A methodology proposal for a tender.",
+      }),
+    );
+    const before = await db.$count(jobDescriptions, eq(jobDescriptions.orgId, orgA));
+    const r = await core.importJdFileCore(actor(), {
+      importId: newImport(),
+      fileName: "proposal.pdf",
+      text: TEXT,
+    });
+    expect(r.status).toBe("error");
+    expect(r.error).toContain("not a job description");
+    expect(await db.$count(jobDescriptions, eq(jobDescriptions.orgId, orgA))).toBe(before);
+    // A reply without a verdict counts as not a JD (fails closed).
+    const { is_job_description: _drop, ...noVerdict } = raw();
+    profiles.push(noVerdict);
+    const r2 = await core.importJdFileCore(actor(), {
+      importId: newImport(),
+      fileName: "x.pdf",
+      text: TEXT,
+    });
+    expect(r2.status).toBe("error");
   });
 
   test("an empty file is an isolated row error, not a failed batch", async () => {

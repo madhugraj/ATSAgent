@@ -727,6 +727,7 @@ export async function saveJobDescriptionCore(
       fullText: input.jd.full_text,
       templateId: input.templateId || null,
       templateName: input.templateName || null,
+      requiresReview: !!opts.forceReview,
     })
     .returning({ id: jobDescriptions.id });
 
@@ -769,6 +770,8 @@ async function approvePendingJdsForOneLevel(actor: LifecycleActor, requisitionId
         eq(jobDescriptions.requisitionId, requisitionId),
         eq(jobDescriptions.orgId, actor.orgId),
         eq(jobDescriptions.status, "pending_dh"),
+        // Own or reused JDs always wait for a department head's review.
+        eq(jobDescriptions.requiresReview, false),
         // Same floor as jdIncompleteReason: an empty version stays for review.
         sql`coalesce(btrim(${jobDescriptions.responsibilities}), '') <> ''`,
         sql`cardinality(${jobDescriptions.mustHave}) > 0`,
@@ -822,6 +825,15 @@ export async function approveJobDescriptionCore(
     must_have: jd.mustHave,
   });
   if (incomplete) throw new Error(incomplete);
+  if (input.fullText?.trim()) {
+    // The approver's edited text passes the same internal-line gate as a filed JD.
+    const { profileState } = await import("./org-profile.server");
+    const { internalLineReason } = await import("./org-profile");
+    const state = await profileState(actor.orgId);
+    const sections = state.open?.sections ?? state.approved?.sections ?? ({} as OrgProfileSections);
+    const internal = internalLineReason(input.fullText, sections);
+    if (internal) throw new Error(internal.reason);
+  }
   await db
     .update(jobDescriptions)
     // Keep the drafted text unless the approver supplied an edited version
