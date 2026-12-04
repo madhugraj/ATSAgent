@@ -32,7 +32,7 @@ import {
   type NegotiationLevers,
   type NegotiationStatus,
 } from "@db/schema";
-import { rupees } from "./money";
+import { money } from "./money";
 
 const MAX_RUPEES = 500_000_000;
 const DAY = 864e5;
@@ -77,6 +77,7 @@ async function loadApp(orgId: string, applicationId: string) {
       email: candidates.email,
       jobTitle: requisitions.title,
       bandMax: requisitions.ctcBandMax,
+      payCurrency: requisitions.payCurrency,
     })
     .from(applications)
     .innerJoin(candidates, eq(candidates.id, applications.candidateId))
@@ -85,6 +86,17 @@ async function loadApp(orgId: string, applicationId: string) {
     .limit(1);
   if (!a) throw new Error("Application not found.");
   return a;
+}
+
+/** The pay currency of an application's requisition (org-scoped); INR when unknown. */
+export async function negotiationCurrency(orgId: string, applicationId: string): Promise<string> {
+  const [a] = await db
+    .select({ c: requisitions.payCurrency })
+    .from(applications)
+    .innerJoin(requisitions, eq(requisitions.id, applications.requisitionId))
+    .where(and(eq(applications.id, applicationId), eq(applications.orgId, orgId)))
+    .limit(1);
+  return a?.c || "INR";
 }
 
 /** The latest negotiation for an application (org-scoped). */
@@ -188,7 +200,9 @@ export function negotiationProblem(i: {
   bandMax: number | null;
   hrAnswered: boolean;
   cboAnswered: boolean;
+  currency?: string | null;
 }): string | null {
+  const rupees = (n: number) => money(n, i.currency || "INR");
   if (i.expectedCtc == null)
     return "The candidate's expected CTC is not known — send the pay & availability form first.";
   if (i.proposedCtc > i.ceiling)
@@ -222,6 +236,7 @@ export async function prepareNegotiation(
     bandMax: num(app.bandMax),
     hrAnswered: await answeredInRun(ctx.runId, ["hr_head"]),
     cboAnswered,
+    currency: app.payCurrency,
   });
   if (problem) throw new Error(problem);
   const [row] = await db
@@ -480,7 +495,7 @@ export async function recordNegotiationOutcome(
     throw new Error(`This pay discussion is already ${r.status.replace(/_/g, " ")}.`);
   if (o.agreed && o.agreedCtc > Number(r.ceiling))
     throw new Error(
-      `${rupees(o.agreedCtc)} is above the approved ceiling ${rupees(Number(r.ceiling))}. Ask the HR head (and the CBO above the band) to raise it before agreeing.`,
+      `${money(o.agreedCtc, await negotiationCurrency(actor.orgId, r.applicationId))} is above the approved ceiling ${money(Number(r.ceiling), await negotiationCurrency(actor.orgId, r.applicationId))}. Ask the HR head (and the CBO above the band) to raise it before agreeing.`,
     );
   const status: NegotiationStatus = o.agreed ? "agreed" : "no_agreement";
   const done = await db
