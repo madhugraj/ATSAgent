@@ -17,6 +17,7 @@ import {
   Phone,
   Scale,
   ScrollText,
+  SlidersHorizontal,
 } from "lucide-react";
 
 import { archiveOwnOrganization, listMembers, updateOrganization } from "@/lib/org.functions";
@@ -37,6 +38,8 @@ import { TrainingDataCard } from "@/components/TrainingDataCard";
 import { AssessmentPolicyCard } from "@/components/AssessmentPolicyCard";
 import { PhoneScreeningCard } from "@/components/PhoneScreeningCard";
 import { PayConventionsCard } from "@/components/PayConventionsCard";
+import { OrgScoringWeightsCard } from "@/components/OrgScoringWeightsCard";
+import { getOrgScoringWeights } from "@/lib/requisitions.functions";
 import { LabourPolicyCard } from "@/components/LabourPolicyCard";
 import { SilentPanelCard } from "@/components/SilentPanelCard";
 import { EmailBrandCard } from "@/components/EmailBrandCard";
@@ -158,6 +161,10 @@ function OrganisationSettings() {
   const members = useQuery({ queryKey: ["org_members"], queryFn: () => listMembersFn({}) });
   const pay = useQuery({ queryKey: ["pay_settings"], queryFn: () => getPaySettings() });
   const labour = useQuery({ queryKey: ["labour_policy"], queryFn: () => getLabourPolicy() });
+  const scoring = useQuery({
+    queryKey: ["org_scoring_weights"],
+    queryFn: () => getOrgScoringWeights(),
+  });
   const assessment = useQuery({
     queryKey: ["assessment_policy"],
     queryFn: () => getAssessmentPolicy(),
@@ -484,6 +491,19 @@ function OrganisationSettings() {
             onToggle={() => toggleRow("labour-policy")}
           >
             <LabourPolicyCard />
+          </SettingsRow>
+          <SettingsRow
+            icon={<SlidersHorizontal className="size-4" />}
+            title="Default scoring weights"
+            summary={
+              scoring.data
+                ? `${scoring.data.isDefault ? "Built-in" : "Custom"} · Skills ${scoring.data.skills} · Experience ${scoring.data.experience} · Career ${scoring.data.career} · Impact ${scoring.data.impact} · Education ${scoring.data.education} · Social ${scoring.data.social}`
+                : "…"
+            }
+            open={openRows["scoring-weights"] ?? false}
+            onToggle={() => toggleRow("scoring-weights")}
+          >
+            <OrgScoringWeightsCard canEdit={navCtx.governance} />
           </SettingsRow>
           <SettingsRow
             icon={<ListChecks className="size-4" />}

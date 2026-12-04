@@ -407,6 +407,12 @@ export async function capture(input: CaptureInput): Promise<CaptureResult> {
     cleanRoleTitle(input.title) ??
     titleFromText(text) ??
     "Captured role — needs a title";
+  const { weightColumns } = await import("./requisitions.server");
+  const [orgWeights] = await db
+    .select({ w: organizations.scoringWeights })
+    .from(organizations)
+    .where(eq(organizations.id, org.id))
+    .limit(1);
   try {
     const [created] = await db
       .insert(requisitions)
@@ -422,6 +428,7 @@ export async function capture(input: CaptureInput): Promise<CaptureResult> {
         educationRequirement: p?.education_requirement ?? null,
         experienceMin: Number(p?.experience_min ?? 0) || 0,
         experienceMax: Number(p?.experience_max ?? 0) || 0,
+        ...weightColumns(orgWeights?.w),
       })
       .returning({ id: requisitions.id });
     if (!created) throw new Error("The role could not be saved.");

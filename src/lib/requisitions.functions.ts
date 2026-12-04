@@ -179,6 +179,49 @@ export const saveRequisitionWeights = createServerFn({ method: "POST" })
     return { ok: true as const, ...out };
   });
 
+const WeightsShape = z.object({
+  skills: z.number().int(),
+  experience: z.number().int(),
+  career: z.number().int(),
+  impact: z.number().int(),
+  education: z.number().int(),
+  social: z.number().int(),
+});
+const CustomShape = z
+  .array(
+    z.object({
+      key: z.string().regex(/^[a-z0-9_]{1,40}$/),
+      label: z.string().min(1).max(60),
+      hint: z.string().min(10).max(300),
+      weight: z.number().int().min(0).max(100),
+    }),
+  )
+  .max(4)
+  .default([]);
+
+/** The organisation's default scoring weights (new requisitions start from them). */
+export const getOrgScoringWeights = createServerFn({ method: "GET" })
+  .middleware([requireOrg])
+  .handler(async ({ context }) => {
+    const { orgScoringWeightsCore } = await import("./requisitions.server");
+    return orgScoringWeightsCore(context.orgId);
+  });
+
+/** Set (or, with `weights: null`, reset) the organisation's default scoring weights. */
+export const saveOrgScoringWeights = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((data: unknown) =>
+    z.object({ weights: WeightsShape.nullable(), custom: CustomShape }).parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const { saveOrgScoringWeightsCore } = await import("./requisitions.server");
+    const out = await saveOrgScoringWeightsCore(
+      { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
+      data.weights ? { ...data.weights, custom: data.custom } : null,
+    );
+    return { ok: true as const, ...out };
+  });
+
 /** Write budget CTC + band (e.g. chosen from a market benchmark) and the ladder level they came from. */
 export const updateRequisitionCompensation = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("pipeline.requisitions")])

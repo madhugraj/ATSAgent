@@ -128,7 +128,7 @@ export async function createRequisitionCore(
   await assertProfileAllowsRequisition(actor.orgId);
   // A new role is quoted in the organisation's reporting currency, not the column default.
   const [org] = await db
-    .select({ currency: organizations.currency })
+    .select({ currency: organizations.currency, weights: organizations.scoringWeights })
     .from(organizations)
     .where(eq(organizations.id, actor.orgId))
     .limit(1);
@@ -180,6 +180,7 @@ export async function createRequisitionCore(
           status: finalStatus,
           approvalTrail: trail as never,
           externalJobCode: opts.externalJobCode ?? null,
+          ...weightColumns(org?.weights),
         })
         .returning({ id: requisitions.id });
     } catch (e) {
@@ -572,6 +573,97 @@ export async function saveRequisitionWeightsCore(
     detail: { code: req.code, status, before, after, ...(actor.via ? { via: actor.via } : {}) },
   });
   return { status, changed: true };
+}
+
+export type OrgScoringWeights = ScoringWeights & { custom: CustomDimension[] };
+type CustomDimension = { key: string; label: string; hint: string; weight: number };
+
+/** The built-in split (matches the requisitions column defaults). */
+export const BUILT_IN_WEIGHTS: ScoringWeights = {
+  skills: 40,
+  experience: 15,
+  career: 10,
+  impact: 10,
+  education: 10,
+  social: 15,
+};
+
+/** Requisition columns for a new role from the organisation's defaults (none → column defaults). */
+export function weightColumns(w: OrgScoringWeights | null | undefined) {
+  if (!w || weightsProblem(pickWeights(w), w.custom ?? [])) return {};
+  return {
+    weightSkills: w.skills,
+    weightExperience: w.experience,
+    weightCareer: w.career,
+    weightImpact: w.impact,
+    weightEducation: w.education,
+    weightSocial: w.social,
+    customWeights: w.custom ?? [],
+  };
+}
+
+/** The organisation's default weights (the built-in split when none are set). */
+export async function orgScoringWeightsCore(
+  orgId: string,
+): Promise<OrgScoringWeights & { isDefault: boolean }> {
+  const [org] = await db
+    .select({ w: organizations.scoringWeights })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+    .limit(1);
+  const w = org?.w;
+  if (w && !weightsProblem(pickWeights(w), w.custom ?? []))
+    return { ...pickWeights(w), custom: w.custom ?? [], isDefault: false };
+  return { ...BUILT_IN_WEIGHTS, custom: [], isDefault: true };
+}
+
+const pickWeights = (w: ScoringWeights): ScoringWeights => ({
+  skills: w.skills,
+  experience: w.experience,
+  career: w.career,
+  impact: w.impact,
+  education: w.education,
+  social: w.social,
+});
+
+/**
+ * Set the organisation's default weights — every new requisition starts from
+ * them; existing requisitions keep theirs. HR head / CBO / owner only; audited.
+ * `null` goes back to the built-in split.
+ */
+export async function saveOrgScoringWeightsCore(
+  actor: LifecycleActor,
+  next: OrgScoringWeights | null,
+): Promise<{ changed: boolean }> {
+  if (next) {
+    const problem = weightsProblem(pickWeights(next), next.custom);
+    if (problem) throw new Error(problem);
+  }
+  await assertRole(
+    actor.userId,
+    actor.orgId,
+    ["hr_head", "president_cbo"],
+    "Only the HR head, the CBO or an owner can change the organisation's default weights.",
+  );
+  const before = await orgScoringWeightsCore(actor.orgId);
+  const after = next ? { ...pickWeights(next), custom: next.custom } : null;
+  const beforeVal = before.isDefault ? null : { ...pickWeights(before), custom: before.custom };
+  if (JSON.stringify(beforeVal) === JSON.stringify(after)) return { changed: false };
+  await db
+    .update(organizations)
+    .set({ scoringWeights: after })
+    .where(eq(organizations.id, actor.orgId));
+  const { writeAudit } = await import("../server/audit");
+  await writeAudit({
+    actor: actor.memberEmail,
+    actorUserId: actor.userId,
+    orgId: actor.orgId,
+    action: "organization.scoring_weights_changed",
+    entityType: "organization",
+    entityId: actor.orgId,
+    detail: { before: beforeVal, after, ...(actor.via ? { via: actor.via } : {}) },
+  });
+  return { changed: true };
 }
 
 export async function setRequisitionIjpCore(

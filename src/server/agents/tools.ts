@@ -230,12 +230,26 @@ export function registerPhase1Tools(): void {
   registerTool({
     name: "suggest_weights",
     description:
-      "Suggest how the 100 candidate-scoring points should be split for this requisition — skills, experience, career, impact, education, social and up to two proposed organisation-specific dimensions (for example location fit or regulatory compliance) — from the role, the organisation profile, the role's demand and pool supply, and its location and work mode. Returns the knowledge it was based on.",
+      "Suggest how the 100 candidate-scoring points should be split for this requisition — skills, experience, career, impact, education, social and any organisation-specific dimensions. When the organisation has set default scoring weights, returns exactly those (orgDefault: true) — save them unchanged. Otherwise suggests a split from the role, the organisation profile, the role's demand and pool supply, and its location and work mode, with up to two proposed dimensions (for example location fit or regulatory compliance). Returns the knowledge it was based on.",
     input: RequisitionId,
     risk: "read",
     skills: ["weight_suggest"],
     run: async (ctx, i) => {
       const r = await loadRequisition(ctx.orgId, i.requisitionId);
+      // The organisation's own split wins over an AI suggestion.
+      const { orgScoringWeightsCore } = await import("@/lib/requisitions.server");
+      const org = await orgScoringWeightsCore(ctx.orgId);
+      if (!org.isDefault) {
+        const { custom, isDefault: _d, ...six } = org;
+        return {
+          ...six,
+          customDimensions: custom,
+          orgDefault: true,
+          rationale: "The organisation's default scoring weights.",
+          notes: [],
+          basis: ["Organisation default scoring weights (Organisation → Rules & policy)"],
+        };
+      }
       const { suggestWeightsCore } = await import("@/lib/matching.functions");
       return suggestWeightsCore(ctx.orgId, {
         requisitionId: r.id,

@@ -191,6 +191,19 @@ export const organizations = pgTable(
     payFarAbovePct: integer("pay_far_above_pct").notNull().default(20),
     /** End-to-end hiring SLA: days from application to offer (migration 0088). */
     hiringSlaDays: smallint("hiring_sla_days").notNull().default(5),
+    /**
+     * Default scoring weights copied into every new requisition (0105). Null =
+     * the built-in split. Same shape as a requisition's weights + custom dims.
+     */
+    scoringWeights: jsonb("scoring_weights").$type<{
+      skills: number;
+      experience: number;
+      career: number;
+      impact: number;
+      education: number;
+      social: number;
+      custom: { key: string; label: string; hint: string; weight: number }[];
+    }>(),
     fiscalYearStartMonth: smallint("fiscal_year_start_month").notNull().default(4),
     careersEmail: text("careers_email"),
     onboardingStep: text("onboarding_step").notNull().default("profile"),

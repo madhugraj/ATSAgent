@@ -93,6 +93,7 @@ erDiagram
     text kinds_of_work
     integer pay_far_above_pct
     smallint hiring_sla_days
+    jsonb scoring_weights "nullable"
     smallint fiscal_year_start_month
     text careers_email "nullable"
     text onboarding_step
@@ -1625,7 +1626,7 @@ erDiagram
 | `org_profile_versions` | Organisations & masters | 16 | (orgId+version) |
 | `org_profiles` | Organisations & masters | 12 | — |
 | `org_workflow_profiles` | — | 8 | — |
-| `organizations` | Organisations & masters | 35 | (slug), (capture_token), (capture_token_hash), (distribution_token_hash) |
+| `organizations` | Organisations & masters | 36 | (slug), (capture_token), (capture_token_hash), (distribution_token_hash) |
 | `panel_agent_settings` | — | 5 | — |
 | `panel_assessments` | — | 23 | (interview_id) |
 | `panelist_scorecard_links` | — | 8 | (interviewId+panelistId), (token_hash) |
