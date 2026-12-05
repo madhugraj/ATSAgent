@@ -210,3 +210,28 @@ describe("learned phrases", () => {
       expect(isSearchTerm(t)).toBe(false);
   });
 });
+
+describe("talent search with abbreviations", () => {
+  test("RAN counts as written; the verb does not", async () => {
+    const { rankPool } = await import("../src/server/agents/talent-search.server");
+    const person = (id: string, resumeText: string) => ({
+      candidateId: id,
+      name: id,
+      experienceYears: 5,
+      location: null,
+      skills: [],
+      resumeText,
+      currentEmployer: null,
+    });
+    const out = rankPool(
+      [
+        person("a", "Led the RAN swap"),
+        person("b", "I ran the team"),
+        person("c", "radio access network planning"),
+      ],
+      [{ skill: "RAN", terms: ["radio access network"], exact: ["RAN"] }],
+      { experienceMin: 0, experienceMax: 40, location: null },
+    );
+    expect(out.map((m) => m.candidateId).sort()).toEqual(["a", "c"]);
+  });
+});

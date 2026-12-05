@@ -4,8 +4,8 @@
     "hash": "808f15ebe97f708a22553778ec05490dddc686746d47c7f49c2d832ca5178930"
   },
   "copilot": {
-    "version": "1.3.4",
-    "hash": "7b9fcd5274727234172146d0b8cd7a88ab585447db4365bc271798680c7dbe59"
+    "version": "1.3.5",
+    "hash": "a82df29e2685cee62657dc8b2155e33e88ec212c6687d2071c1c63faa479a8a0"
   },
   "distribution": {
     "version": "1.2.1",
@@ -24,8 +24,8 @@
     "hash": "e4aa07d04242dddc2711b5781cc8eb857eebeffcf76c0f2fc8feb1b3c51047e7"
   },
   "intake": {
-    "version": "1.9.1",
-    "hash": "e6f74c02911af2d7083b88e6a74c16efa3dd277092a07637d573f11b71bfaf85"
+    "version": "1.9.2",
+    "hash": "cdb69e41033c095445c0ab8219bdcf16b599fb59862e299f9dcce390f13ded44"
   },
   "interview": {
     "version": "2.8.1",
@@ -76,8 +76,8 @@
     "hash": "9045ec72fb42f88cca46b3f53525b3997eea38befffd6c0374196ddff2cb2948"
   },
   "requisition": {
-    "version": "1.14.1",
-    "hash": "e8d2b4f020b6435555860026f9aeaa160b3c19ff3d3cec11e19acba8ddae4daf"
+    "version": "1.14.2",
+    "hash": "3474c21761a660dcf1d1519f174d39993cee55272d516de89a0b20c5bcafdbc4"
   },
   "scheduling_call": {
     "version": "1.10.1",

@@ -37,7 +37,9 @@ export function registerPhase1Agents(): void {
     // behaviour change.
     // 1.3.3: start_agent refuses in a workflows-only organisation (platform setting); no instruction change.
     // 1.3.4: request_approval gained the shortlist subject (tool contract); no behaviour change.
-    version: "1.3.4",
+    // 1.3.5: check_talent_availability reads skills through the organisation thesaurus
+    // (abbreviations match as written, RAN finds Radio Access Network); same contract.
+    version: "1.3.5",
     owner: "hr_head",
     responsibility:
       "Turns a person's request into work for the specialist agents and starts them only after the person confirms.",
@@ -117,7 +119,9 @@ export function registerPhase1Agents(): void {
     // the batching instruction says so.
     // 1.12.1: request_approval gained the shortlist subject (tool contract); no behaviour change.
     // 1.14.1: merges 1.12.1 (shortlist subject) onto 1.14.0.
-    version: "1.14.1",
+    // 1.14.2: check_talent_availability reads skills through the organisation thesaurus;
+    // same contract.
+    version: "1.14.2",
     // 1.12.0: short reasoning per turn (thinking: low) and fewer turns — independent
     // calls batched — so a person waiting on the draft is not kept for minutes.
     // 1.13.0: when the organisation has a scoring template, suggest_weights returns it
@@ -363,7 +367,8 @@ export function registerPhase2Agents(): void {
     // only a person rejects, from the pipeline. move_candidate removed: the approved
     // shortlist moves people.
     // 1.9.1: combines both 1.9.0 changes.
-    version: "1.9.1",
+    // 1.9.2: search_talent_pool reads skills through the organisation thesaurus; same contract.
+    version: "1.9.2",
     owner: "hr_head",
     responsibility:
       "Keeps an approved requisition's pipeline scored, reviewed and full; proposes one ranked final shortlist for a person to decide.",
