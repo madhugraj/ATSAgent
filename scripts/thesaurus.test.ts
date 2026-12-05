@@ -244,3 +244,35 @@ describe("spellsAbbreviation", () => {
     expect(spellsAbbreviation("GitLab CI/CD", "CI/CD")).toBe(false);
   });
 });
+
+describe("recall gate", () => {
+  const base = {
+    searches: [{ term: "RAN", search: 113, matching: 115 }],
+    pairs: [{ a: "JavaScript", b: "JS", overlap: 100 }],
+    matching: { good: 545, found: 414, queue: 2293 },
+    noise: 0,
+  };
+  test("passes when nothing dropped", async () => {
+    const { compareRecall } = await import("../src/server/thesaurus/recall.server");
+    expect(compareRecall(base, base)).toEqual([]);
+    // CV merges move counts a little.
+    expect(
+      compareRecall(base, { ...base, searches: [{ term: "RAN", search: 112, matching: 114 }] }),
+    ).toEqual([]);
+  });
+  test("fails on a search drop, a path gap, recall, cost and noise", async () => {
+    const { compareRecall } = await import("../src/server/thesaurus/recall.server");
+    const fail = compareRecall(base, {
+      searches: [{ term: "RAN", search: 20, matching: 115 }],
+      pairs: [{ a: "JavaScript", b: "JS", overlap: 7 }],
+      matching: { good: 545, found: 377, queue: 2900 },
+      noise: 3,
+    });
+    expect(fail.some((f) => f.includes("search finds 20"))).toBe(true);
+    expect(fail.some((f) => f.includes("but matching"))).toBe(true);
+    expect(fail.some((f) => f.includes("overlap 7%"))).toBe(true);
+    expect(fail.some((f) => f.startsWith("matching recall"))).toBe(true);
+    expect(fail.some((f) => f.startsWith("reviews per good CV"))).toBe(true);
+    expect(fail.some((f) => f.includes("screened-out"))).toBe(true);
+  });
+});

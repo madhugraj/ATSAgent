@@ -276,6 +276,24 @@ log line.
 4. Trigger one cron route manually with the bearer token → HTTP 200.
 5. Smoke: `/`, `/candidates`, `/requisitions`, `/privacy` → HTTP 200.
 
+### Release gate: thesaurus recall
+
+Before promoting a build that touches search, matching or the thesaurus, run the
+recall gate against each live tenant (read-only, no AI calls):
+
+```bash
+ORG_NAME="<organisation>" bun run thesaurus:recall
+```
+
+It fails (exit 1) when a fixed search finds fewer CVs, the copilot/Talent pool
+lookup and the matching keyword pass disagree, a term and its other form stop
+finding the same CVs, matching sends a smaller share of AI-rated good CVs for
+review, reviews per good CV rise more than 10%, or a screened-out name
+(employer, university) is still searchable. Baselines hold terms and counts only
+and live outside the repository (`RECALL_BASELINE_DIR`, default
+`~/.ats-recall/`). Accept a deliberate change with `--update`. The one-time build
+(`scripts/thesaurus-build.ts`) runs the gate when it finishes.
+
 ## 9. Monitoring, SLOs and alerting
 
 The app writes one JSON log line per request (`msg: "http.request"`: method, route template with ids replaced by `:id`, `route_group`, status, `status_class`, `duration_ms`, `trace_id`) and returns `x-request-id` / `traceparent` on every response. Searching Logs Explorer for `jsonPayload.trace_id="<x-request-id>"` returns every line of that request, including the agent runs it started.
