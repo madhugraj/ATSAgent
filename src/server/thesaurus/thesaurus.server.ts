@@ -269,6 +269,13 @@ function displayLabel(longs: string[]): string {
 
 /* ---------------------------------------------------- requirement links */
 
+/** ISO 639-1 code; anything else is dropped rather than guessed. */
+const LangCode = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z]{2}$/);
+
 const Linked = z.object({
   items: z
     .array(
@@ -292,6 +299,10 @@ const Linked = z.object({
                 .catch("skill"),
               abbreviations: z.array(z.string().max(12)).max(4).catch([]),
               synonyms: z.array(z.string().max(80)).max(6).catch([]),
+              translations: z
+                .array(z.object({ text: z.string().max(80), lang: LangCode }))
+                .max(8)
+                .catch([]),
             }),
           )
           .max(6),
@@ -337,9 +348,11 @@ export async function linkRequirements(
       "usually 1–3). For each concept give its standard full name as the label; its standard " +
       "abbreviations exactly as written in capitals (e.g. RAN for Radio Access Network) — only " +
       "abbreviations that mean exactly this concept in this field; and synonyms that mean exactly the " +
-      "same thing. Never broader, narrower or merely related terms, never employers, job titles, " +
+      "same thing, in English only; the same name written in another language goes in translations " +
+      "with its ISO 639-1 code (Teamfähigkeit, de). Never broader, narrower or merely related terms, never employers, job titles, " +
       "years or levels. A spoken language (English, Chinese) is kind 'language'. A requirement that is only years or seniority names its domain. Return ONLY " +
-      'JSON: {"items":[{"requirement","concepts":[{"label","kind","abbreviations":[],"synonyms":[]}]}]}.',
+      'JSON: {"items":[{"requirement","concepts":[{"label","kind","abbreviations":[],"synonyms":[],' +
+      '"translations":[{"text","lang"}]}]}]}.',
     prompt: `Role: ${title}\n` + untrusted("requirements", todo.map((r) => `- ${r}`).join("\n")),
   });
   if (!res.ok) {
@@ -375,6 +388,15 @@ export async function linkRequirements(
           source: "ai_link" as const,
           trust: "evidence" as const,
         })),
+        ...c.translations
+          .filter((t) => t.lang !== "en")
+          .map((t) => ({
+            text: t.text,
+            type: "translation" as const,
+            lang: t.lang,
+            source: "ai_link" as const,
+            trust: "evidence" as const,
+          })),
       ]);
       await db
         .insert(requirementConcepts)
@@ -724,6 +746,11 @@ const Grouped = z.object({
         /** Members that are ordinary words on their own (Word, Excel, Go, Access). */
         ambiguous: z.array(z.number().int().nonnegative()).max(60).catch([]),
         abbreviations: z.array(z.string().max(12)).max(4).catch([]),
+        /** Members written in a language other than English, with its code. */
+        foreign: z
+          .array(z.object({ i: z.number().int().nonnegative(), lang: LangCode }))
+          .max(60)
+          .catch([]),
       }),
     )
     .max(SKILL_BATCH),
@@ -755,6 +782,91 @@ async function unjudgedSkills(orgId: string, limit: number): Promise<SkillRow[]>
       order by key
       limit ${limit}`),
   );
+}
+
+const LANG_BATCH = 150;
+
+/**
+ * Evidence check before a spelling is filed under another language: most of the
+ * CVs listing it must be written in that language. Loanwords used in English CVs
+ * (Hammam, §19 StromNEV) stay searchable everywhere.
+ */
+async function writtenIn(orgId: string, text: string, lang: string): Promise<boolean> {
+  const [r] = rowsOf<{ inLang: number; all: number }>(
+    await db.execute(sql`
+      select count(*) filter (where c.cv_language = ${lang})::int as "inLang", count(*)::int as all
+      from candidates c
+      where c.org_id = ${orgId}::uuid and c.merged_into_id is null
+        and exists (select 1 from unnest(c.skills) x where lower(trim(x)) = ${text.trim().toLowerCase()})`),
+  );
+  return !!r && r.all > 0 && r.inLang * 2 >= r.all;
+}
+const Foreign = z.object({
+  foreign: z.array(z.object({ i: z.number().int().nonnegative(), lang: LangCode })).max(LANG_BATCH),
+});
+
+/**
+ * Find the CV-skill spellings filed as English that are written in another
+ * language (Teamfähigkeit) and refile them as translations in that language,
+ * so they count only in CVs written in it. Labels a person added are left.
+ */
+export async function relabelLanguages(orgId: string) {
+  const { aiJson, INJECTION_RULES, untrusted } = await import("@/lib/ai-gateway.server");
+  const all = await db
+    .select({ id: thesaurusLabels.id, text: thesaurusLabels.text, source: thesaurusLabels.source })
+    .from(thesaurusLabels)
+    .where(
+      and(
+        eq(thesaurusLabels.orgId, orgId),
+        eq(thesaurusLabels.lang, "en"),
+        eq(thesaurusLabels.caseSensitive, false),
+        sql`${thesaurusLabels.type} <> 'preferred'`,
+        inArray(thesaurusLabels.source, ["cv_skill", "cv_pair", "ai_link"]),
+      ),
+    )
+    .orderBy(thesaurusLabels.id);
+  let moved = 0;
+  for (let b = 0; b < all.length; b += LANG_BATCH) {
+    const rows = all.slice(b, b + LANG_BATCH);
+    const res = await aiJson({
+      orgId,
+      feature: "thesaurus_translate",
+      schema: Foreign,
+      system:
+        INJECTION_RULES +
+        "\nFor each numbered skill name, decide its language. List only the names written in a " +
+        "language other than English, with the ISO 639-1 code. English and language-neutral names " +
+        '(SAP, Python, ISO 9001) are not listed. Return ONLY JSON: {"foreign":[{"i","lang"}]}.',
+      prompt: untrusted("skill_names", rows.map((r, i) => `${i}. ${r.text}`).join("\n")),
+    });
+    if (!res.ok) {
+      log.warn("thesaurus.relabel_failed", { org_id: orgId });
+      break;
+    }
+    for (const f of res.data.foreign) {
+      const r = rows[f.i];
+      // Labels from job requirements are not in CV skill lists; the language is taken as given.
+      if (
+        !r ||
+        f.lang === "en" ||
+        (r.source !== "ai_link" && !(await writtenIn(orgId, r.text, f.lang)))
+      )
+        continue;
+      try {
+        await db
+          .update(thesaurusLabels)
+          .set({ lang: f.lang, type: "translation", updatedAt: new Date() })
+          .where(and(eq(thesaurusLabels.orgId, orgId), eq(thesaurusLabels.id, r.id)));
+      } catch {
+        // The same spelling already exists in that language: the English copy goes.
+        await db
+          .delete(thesaurusLabels)
+          .where(and(eq(thesaurusLabels.orgId, orgId), eq(thesaurusLabels.id, r.id)));
+      }
+      moved++;
+    }
+  }
+  return { checked: all.length, moved };
 }
 
 /** A stable uuid from text (the same as Postgres md5(text)::uuid). */
@@ -798,9 +910,12 @@ export async function groupSkills(orgId: string, opts: { batches?: number } = {}
         "skills. A spelling may stand alone as its own group. Kind: skill, tool, qualification, " +
         "certification, domain, method, title or language (spoken languages). List in ambiguous the " +
         "members that are an ordinary English word on their own (Word, Excel, Go, Access, Teams, R). " +
-        "Give the standard abbreviations, in capitals. Leave out anything that is not a skill (a " +
+        "Give the standard abbreviations, in capitals. The label is always the English name. List in " +
+        "foreign each member written in another language with its ISO 639-1 code (Teamfähigkeit → " +
+        "de, Resolución de problemas → es); English and language-neutral names (SAP, Python) are not " +
+        "foreign. Leave out anything that is not a skill (a " +
         'company, a place, a sentence). Return ONLY JSON: {"groups":[{"label","kind",' +
-        '"members":[numbers],"ambiguous":[numbers],"abbreviations":[]}]}.',
+        '"members":[numbers],"ambiguous":[numbers],"abbreviations":[],"foreign":[{"i","lang"}]}]}.',
       prompt: untrusted("cv_skills", rows.map((r, i) => `${i}. ${r.display}`).join("\n")),
     });
     if (!res.ok) {
@@ -820,6 +935,13 @@ export async function groupSkills(orgId: string, opts: { batches?: number } = {}
     for (const g of res.data.groups) {
       const members = [...new Set(g.members)].filter((i) => i < rows.length).map((i) => rows[i]!);
       if (!members.length) continue;
+      const foreign = new Map(
+        g.foreign
+          .filter((f) => f.i < rows.length && f.lang !== "en")
+          .map((f) => [rows[f.i]!.key, f.lang] as const),
+      );
+      for (const [key, lang] of foreign)
+        if (!(await writtenIn(orgId, key, lang))) foreign.delete(key);
       const amb = new Set(g.ambiguous.filter((i) => i < rows.length).map((i) => rows[i]!.key));
       const label = g.label.trim();
       let conceptId = await conceptByLabel(orgId, label);
@@ -853,7 +975,11 @@ export async function groupSkills(orgId: string, opts: { batches?: number } = {}
             ? ("abbreviation" as const)
             : amb.has(m.key)
               ? ("hidden" as const)
-              : ("synonym" as const),
+              : foreign.has(m.key)
+                ? ("translation" as const)
+                : ("synonym" as const),
+          // Another language's spelling counts only in CVs written in it.
+          lang: foreign.get(m.key) ?? "en",
           source: "cv_skill" as const,
           // An ordinary word on its own is kept for the record but never searched.
           trust: amb.has(m.key) ? ("suggested" as const) : ("evidence" as const),
@@ -1128,6 +1254,8 @@ export async function buildThesaurus(orgId: string) {
     if (!r.requisitions) break;
   }
   const grouped = await groupSkills(orgId);
+  // Labels filed before the grouping named languages are refiled once here.
+  const relabelled = await relabelLanguages(orgId);
   const translations = await translateOrg(orgId);
   return {
     cvs,
@@ -1137,6 +1265,7 @@ export async function buildThesaurus(orgId: string) {
     links,
     skills: grouped.skills,
     skillConcepts: grouped.concepts,
+    relabelled: relabelled.moved,
     translations,
   };
 }
