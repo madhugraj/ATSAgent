@@ -276,3 +276,64 @@ describe("recall gate", () => {
     expect(fail.some((f) => f.includes("screened-out"))).toBe(true);
   });
 });
+
+describe("low-confidence check rules", () => {
+  const web = (o: Partial<import("../src/server/thesaurus/verify.server").WebEvidence> = {}) => ({
+    i: 0,
+    standard: true,
+    category: "skill" as const,
+    otherMeanings: [] as string[],
+    note: "",
+    ...o,
+  });
+  const pool = { fullCvs: 2, abbrOnlyCvs: 0, similarity: null };
+  const abbr = { type: "abbreviation", text: "PR" };
+  test("promotes a confirmed abbreviation with no second meaning in the pool", async () => {
+    const { decide } = await import("../src/server/thesaurus/verify.server");
+    expect(decide(abbr, web(), pool, null).trust).toBe("evidence");
+  });
+  test("holds an abbreviation used alone with different skills", async () => {
+    const { decide } = await import("../src/server/thesaurus/verify.server");
+    const v = decide(
+      abbr,
+      web({ otherMeanings: ["Pull Request"] }),
+      { fullCvs: 2, abbrOnlyCvs: 50, similarity: 0.05 },
+      null,
+    );
+    expect(v.trust).toBe("suggested");
+    // Same skills on both sides: same meaning.
+    expect(
+      decide(
+        abbr,
+        web({ otherMeanings: ["x"] }),
+        { fullCvs: 9, abbrOnlyCvs: 50, similarity: 0.4 },
+        null,
+      ).trust,
+    ).toBe("evidence");
+  });
+  test("blocks a generic term unless the organisation's job descriptions use it", async () => {
+    const { decide } = await import("../src/server/thesaurus/verify.server");
+    const generic = web({ category: "not_searchable" });
+    expect(decide({ type: "preferred", text: "work orders" }, generic, pool, null).trust).toBe(
+      "blocked",
+    );
+    expect(decide({ type: "preferred", text: "work orders" }, generic, pool, null, 2).trust).toBe(
+      "suggested",
+    );
+  });
+  test("keeps experience terms and holds when the AI review disagrees", async () => {
+    const { decide } = await import("../src/server/thesaurus/verify.server");
+    const full = { type: "preferred", text: "Shared Rural Network" };
+    expect(decide(full, web({ category: "experience" }), pool, null).trust).toBe("evidence");
+    expect(decide(full, web(), pool, { rated: 10, goodRate: 0.1, baseRate: 0.5 }).trust).toBe(
+      "suggested",
+    );
+    expect(decide(full, null, pool, null).trust).toBe("suggested");
+  });
+  test("cosine of skill profiles", async () => {
+    const { cosine } = await import("../src/server/thesaurus/verify.server");
+    expect(cosine(new Map([["a", 1]]), new Map([["a", 3]]))).toBeCloseTo(1);
+    expect(cosine(new Map([["a", 1]]), new Map([["b", 1]]))).toBe(0);
+    expect(cosine(new Map(), new Map([["b", 1]]))).toBeNull();
+  });
+});

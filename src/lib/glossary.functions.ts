@@ -12,6 +12,7 @@ import { thesaurusConcepts, thesaurusLabels } from "@db/schema";
 import { db } from "../server/db";
 import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
 import { normTerm, termHit } from "./term-norm";
+import { labelConfidence, type Confidence } from "./thesaurus-confidence";
 
 const READERS: AppRole[] = ["recruiter", "hr_head", "president_cbo"];
 const DECIDERS: AppRole[] = ["hr_head", "president_cbo"];
@@ -24,6 +25,10 @@ export type GlossaryLabel = {
   trust: string;
   source: string;
   evidence: number;
+  /** Why the background check promoted, blocked or left it. */
+  note: string | null;
+  /** 0–100 from the evidence, with the reasons. */
+  confidence: Confidence;
   /** The label matches the search text. */
   match: boolean;
 };
@@ -92,6 +97,9 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
         trust: thesaurusLabels.trust,
         source: thesaurusLabels.source,
         evidence: thesaurusLabels.evidence,
+        note: thesaurusLabels.checkNote,
+        signals: thesaurusLabels.checkSignals,
+        decided: thesaurusLabels.decidedBy,
       })
       .from(thesaurusLabels)
       .innerJoin(thesaurusConcepts, eq(thesaurusConcepts.id, thesaurusLabels.conceptId))
@@ -111,6 +119,15 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
         trust: r.trust,
         source: r.source,
         evidence: r.evidence,
+        note: r.note,
+        confidence: labelConfidence({
+          trust: r.trust,
+          source: r.source,
+          type: r.type,
+          evidence: r.evidence,
+          decided: !!r.decided,
+          signals: r.signals,
+        }),
         // Abbreviations match the search as one word (RAN), other labels as words.
         match:
           !!nq && (r.cs ? r.text.toLowerCase() === q.toLowerCase() : termHit(normTerm(r.text), nq)),
