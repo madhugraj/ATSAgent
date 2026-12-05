@@ -1,198 +1,208 @@
-# Organisation glossary and multilingual search — design
+# Organisation thesaurus — design
 
-Status: **draft for review** · No code before sign-off.
+Status: design, revised 2026-12-05 after the first build was tested on a pilot
+tenant's data. Replaces the earlier "requirement glossary" design.
 
-## 1. Problem
+## 1. Why this matters
 
-Recruiters, and consulting / staffing firms most of all, search large global
-pools with JDs and CVs that say the same thing in different words:
+The thesaurus is how the platform knows what an organisation means by its
+words. It is the organisation's — and the platform's — reference book: every
+search, ranking, AI review and copilot answer relies on it.
 
-- **Abbreviations and shorthand** — technical (a network, tool or standard) and
-  non-technical (grade codes, internal titles, client-specific labels).
-- **Languages** — the same capability written in the CV's own language, or a
-  local job title, while the JD is in English.
-- **Imprecise JDs** — requirements left out or padded in, so matching looks for
-  the wrong things in the first place.
+- **Misses are silent.** On the pilot tenant, the copilot answered "20 CVs" for
+  Radio Access Network. 113 CVs mention it (112 write only "RAN"). Nobody would
+  have known. A missed candidate never shows as an error.
+- **It is the organisation's knowledge.** What a consulting HR firm knows about
+  its sectors — that RAN is Radio Access Network, that a German _Elektroniker_
+  fits a field technician role — lives in senior recruiters' heads today. The
+  thesaurus keeps it, and it grows.
+- **Every feature leans on it.** Matching, the AI review, the copilot, talent
+  pool search and filters, the skills filter on Matching, reports, sourcing.
+  If each keeps its own idea of a word, they disagree — and users see it.
+- **Cost and quality move together.** Good terms send the right CVs from the
+  cheap keyword pass to the paid AI review; bad terms either miss people or pay
+  to review noise.
 
-A strong CV that never surfaces is the costliest failure: nobody sees it, so
-nobody knows it was missed. This is a platform problem, not one tenant's.
+## 2. What the first build got wrong (tested on the pilot tenant)
 
-## 2. What exists today (from the code)
+| Problem                                                   | Seen                                                                                                 |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Entries were each role's requirement sentences, not terms | "RAN" was one of 41 words under "Telecom domain knowledge"; no entry says RAN = Radio Access Network |
+| Related words counted as matches                          | "mobile operator", "network investment decisions" weighed the same as RAN                            |
+| Case was lost                                             | "RAN" stored as "ran", so it also matched the verb; "ran the delivery model" was learned as a term   |
+| Learning took any phrase                                  | Employers, job titles and durations (removed: 106 of 347)                                            |
+| Only matching used it                                     | The copilot and talent pool search had their own terms                                               |
 
-| Piece                                                                                                                                             | Where                                                                                                             | Limit                                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Organisation ontology: domain → capability families → skills → roles, learned from 18 months of requisitions and the pool, seeded by domain packs | `src/lib/org-ontology.ts`, `src/server/org-ontology.server.ts`                                                    | Knows _what_ a skill is, not _how it is written_. Packs: tech, healthcare, manufacturing, BFSI, general only                |
-| Master data skills                                                                                                                                | `master_items` (`kind = 'skill'`)                                                                                 | Flat names, no surface forms. `kind = 'client'` exists                                                                      |
-| Per-role requirement expansion (up to 8 synonyms / abbreviations / related terms)                                                                 | `expandSkills` in `src/server/agents/talent-search.server.ts`, cached per role in `profile_match_runs.expansions` | English only, per role, thrown away — nothing learned or shared                                                             |
-| Keyword pass over the whole pool, then AI review down a growing reach                                                                             | `runRequisitionMatch` in `src/server/candidates/profile-match.server.ts`                                          | A CV written in another language rarely hits the keyword pass, so it may never reach the AI review that would understand it |
-| CV language detection                                                                                                                             | `src/server/candidates/cv-language.ts`                                                                            | Function-word counts for **en, de, fr, es, it, pt, nl only**; non-Latin scripts and most world languages are not detected   |
-| Vector / semantic search                                                                                                                          | —                                                                                                                 | Not present (no pgvector)                                                                                                   |
+Kept from the first build: per-organisation storage, approve/block with audit,
+learning from strong CVs the keyword pass missed, language-scoped translations,
+the recall test.
 
-## 3. Design: one term graph, three layers
+## 3. Decisions (2026-12-05)
 
-### 3.1 Concept and surface form
+| Question                                | Decision                                                                                                                           |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Who builds and owns it                  | The platform. A one-time back-end build per organisation, then it grows automatically as CVs and JDs are added. No recruiter task. |
+| Client terms private?                   | The HR head chooses, per client.                                                                                                   |
+| Platform learns from all organisations? | Yes (rules in §7).                                                                                                                 |
+| What the recruiter sees                 | Nothing new. They shortlist and match; the thesaurus works in the background.                                                      |
+| Where first                             | Matching, search, the copilot.                                                                                                     |
+| What it is                              | A thesaurus that keeps growing.                                                                                                    |
 
-- **Concept** — one capability, normally an ontology skill node ("Radio access
-  network", "Project controls", "Registered nurse"). Has a domain and a family.
-- **Surface form** — one way it is written:
-  - `term` (normalised lower-case, original kept for display)
-  - `lang` (BCP-47, e.g. `en`, `de`, `ar`)
-  - `form`: `abbreviation | synonym | translation | local_title | product | spelling`
-  - `contexts`: domains / families where this form means this concept (short
-    forms are ambiguous across industries)
-  - `source`: `platform | ai_expansion | learned_miss | ingest_mining | person`
-  - `status`: `suggested | approved | blocked`
-  - `evidence`: how many times it was seen / confirmed (no candidate data)
+## 4. The model: a thesaurus
 
-### 3.2 Layers (most specific wins)
+Modelled on the standard thesaurus structure (SKOS): concepts, labels and
+relations.
 
-| Layer                               | Owner                    | Holds                                                                                                                                                                                            |
-| ----------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Platform packs**, one per sector  | Us (curated)             | Standard abbreviations, translations and titles for telecom, energy, construction, healthcare, tech, BFSI… An organisation switches on the packs it recruits in (a consultancy may take several) |
-| **Organisation**                    | Tenant (HR head / owner) | Its own shorthand, approvals of suggestions, **blocks** ("never expand X")                                                                                                                       |
-| **Client** (within an organisation) | Tenant account teams     | One end client's grades, internal titles and labels — kept apart from other clients'. Keys on `master_items` `kind = 'client'`                                                                   |
+**Concept** — one idea: _Radio Access Network_. Has one preferred label per
+language, a sector (telecom, oil & gas, finance…) and a kind (skill, tool,
+qualification, certification, job title, domain).
 
-Resolution for a search: client → organisation → enabled packs, with blocks
-at any layer removing a form below it.
+**Labels** — the ways it is written. Each label has a type:
 
-### 3.3 One resolver
+| Type                          | Example                              | Used for matching?                   |
+| ----------------------------- | ------------------------------------ | ------------------------------------ |
+| preferred                     | Radio Access Network                 | yes                                  |
+| abbreviation                  | RAN                                  | yes — **case-sensitive**, whole word |
+| synonym                       | radio access networks, radio network | yes                                  |
+| translation                   | réseau d'accès radio (fr)            | yes, only in CVs in that language    |
+| hidden (misspelling, variant) | Radio-Access Network                 | yes, never shown                     |
 
-`resolveTerms({ orgId, clientId?, roleContext, terms, languages })` returns, for
-each requirement, the concepts it maps to and their approved surface forms in
-the requested languages. Every search path uses it: profile matching (keyword
-pass), talent search, sourcing, the JD gap check (§5), the copilot's search.
-No path keeps its own synonym list.
+**Relations** — between concepts:
 
-`languages` = the languages actually present in the organisation's pool
-(from detection, §4.3), so expansion targets what is there.
+| Relation           | Example               | Effect                                                 |
+| ------------------ | --------------------- | ------------------------------------------------------ |
+| narrower / broader | eNodeB, gNodeB → RAN  | partial evidence (weight to be set by the recall test) |
+| related            | mobile operator ~ RAN | context only; never a match                            |
+| not the same       | RAN ≠ "ran" (verb)    | blocks a false match                                   |
 
-## 4. Recall: finding the CV whatever its words or language
+**Layers** — most specific wins:
 
-### 4.1 Phase 1 — glossary-backed expansion
+1. **Platform**: concepts every organisation starts with (RAN, SAP, PMP, NEBOSH).
+2. **Organisation**: its own concepts, labels and decisions; can block a
+   platform label.
+3. **Client**: a client's own vocabulary, used on that client's roles; private
+   or shared as the HR head chooses.
 
-Keyword pass expands through the resolver instead of a one-off AI call.
-Each role's AI expansion is **kept** as `suggested` organisation entries.
+**Requirement links** — each JD requirement is linked to the concepts it
+names ("5+ years RAN deployment" → Radio Access Network). The requirement text
+stays as written; matching searches the linked concepts.
 
-### 4.2 Phase 2 — learn from misses (strongest signal)
+## 5. One lookup for every feature
 
-When the AI review rates a CV strong but the keyword pass ranked it low, the
-terms in that CV's cited evidence for the requirement are the missing surface
-forms ("met via 'Funkzugangsnetz'"). Record them as `learned_miss`
-suggestions with the training capture (`captureFeedback`, consent-gated,
-never blocking). A person approves; repeated misses can auto-approve inside
-the organisation layer only.
+`resolve(orgId, text | conceptIds, { clientId?, cvLanguage? })` returns the
+concepts found in the text and, for each, the labels to search with — case
+rules, language scope and narrower concepts included.
 
-### 4.3 Phase 2 — language coverage
+| Caller                                            | Change                                                                                                 |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Matching keyword pass                             | Search each requirement's linked concepts instead of the per-role AI word list                         |
+| AI review                                         | Told which labels mean the same as the requirement ("RAN = Radio Access Network")                      |
+| Copilot                                           | Every CV keyword search expands through the lookup — "RAN" or "Radio Access Network" both find all 113 |
+| Talent pool search and the Matching skills filter | Same lookup; one option per concept, not per spelling                                                  |
 
-- Extend detection beyond seven European languages: script detection
-  (Arabic, Devanagari, CJK, Cyrillic…) plus a broader function-word set, or a
-  one-time AI label at ingest where the deterministic check is unsure.
-- Multilingual forms for the pool's languages, generated once per concept per
-  language and kept (not per role).
-- **Safety net**: a CV not in the JD's language that shows _any_ domain signal
-  is guaranteed an AI review instead of being dropped by the keyword pass.
+Acceptance for the pilot tenant: the copilot, matching and talent pool search
+each find the same CVs for RAN (113).
 
-### 4.4 Phase 4 — concept index at ingest
+## 6. How it is built and grows
 
-At ingest, tag each CV with the concept ids it evidences (with the citing
-passage). Search becomes concept → CVs, independent of language and wording.
-This is what scales to large global pools; expansion alone chases spellings.
-Tags reference the candidate, so erasure cascades. Optional later: a
-multilingual embedding index (pgvector) as a third recall net.
+**One-time build per organisation (back end)**
 
-## 5. Imprecise JDs
+1. **Pairs written in CVs and JDs.** Patterns such as "Radio Access Network
+   (RAN)" and "RAN (Radio Access Network)" give abbreviation–concept pairs
+   without AI guessing. A pair is kept only when the letters follow the
+   words' initials (drops "Frankfurt am Main (DE)", "Advanced level (C1)").
+   Counted across the pool; a pair seen in several documents is trusted.
+   Pilot tenant, first pass: FAT (Factory Acceptance Tests, 23 CVs), RCA,
+   SAS (Substation Automation System), DTB (Dead Tank Breaker), SLD, CCNA,
+   PMP, NOC.
+2. **Concepts in requirements.** Each open role's requirements are linked to
+   concepts (AI, validated; new concepts created where needed).
+3. **Platform layer.** Shared concepts are attached.
+4. **Languages.** Translations for every language at least 3 of the
+   organisation's CVs are written in.
 
-- **JD gap check** on import / draft: suggests requirements the role usually
-  implies but the JD omits (from the ontology's role profiles and the
-  organisation's past roles), and flags likely padding. A person accepts or
-  rejects each; nothing changes the JD silently.
-- **Learn from decisions**: after a few shortlist decisions, show what the
-  chosen people share that the JD does not ask for, and offer to add it.
+**Continuous growth**
 
-## 6. Precision guard-rails
+| Trigger                                                      | What happens                                          |
+| ------------------------------------------------------------ | ----------------------------------------------------- |
+| New CV parsed                                                | Read its pairs; note new skills/terms; count evidence |
+| New or edited JD                                             | Link its requirements; create missing concepts        |
+| AI review rates a CV strong that the keyword pass ranked low | Its words for the requirement become suggested labels |
+| A new language reaches 3 CVs                                 | Translations added                                    |
+| A recruiter searches a word that is not in the thesaurus     | Recorded as a candidate term                          |
 
-Over-expansion is the main risk: more found, more of them wrong.
+**What can never become a label:** employers, clients, places, people, job
+titles used as skills, durations, dates, numbers, verbs and common words.
 
-- `contexts` on every short form; an abbreviation expands only inside its
-  domains / role families.
-- Blocks at organisation and client layer.
-- Expanded matches score lower in the keyword pass than literal ones; the AI
-  review (which reads the passage) stays the judge.
-- Every phase passes the evaluation gate (§8) on precision as well as recall.
+**Trust levels**
 
-## 7. Governance, privacy, cost
+| Level                                                               | Used for matching?                  |
+| ------------------------------------------------------------------- | ----------------------------------- |
+| Platform or organisation-approved                                   | yes                                 |
+| Strong evidence (pair seen in ≥3 documents, or AI review confirmed) | yes                                 |
+| Weak suggestion                                                     | no — waits for evidence or a person |
+| Blocked                                                             | never                               |
 
-- **Tenant isolation**: organisation and client layers are scoped by
-  `org_id` with `requireOrg` and explicit predicates, like every table.
-- **Cross-tenant promotion** to a platform pack: only bare terms, never
-  candidate data or client names; only from organisations that opt in; only
-  after our review; a term must be approved independently by several
-  organisations.
-- **Audit**: approvals, blocks and pack changes write `audit_log`.
-- **AI calls** go through the gateway with new `AI_FEATURES` slugs
-  (`glossary_expand`, `glossary_mine`, `cv_concepts`), recorded in
-  `ai_usage_events` and `training_inferences`. Untrusted CV / JD text enters
-  prompts only via `untrusted(...)`.
-- **Cost**: expansion per concept per language is once, not per role. Concept
-  tagging (phase 4) is one call per new CV — estimate per tenant before
-  enabling, behind an organisation setting.
-- **Agents**: tools that read the glossary are read-only; any agent that
-  proposes entries uses `propose_` and a person approves (manifest version
-  bump, evals).
+The HR head can review, approve, block or add on the Glossary page; this is
+oversight, not a required step.
 
-## 8. How we know it works (acceptance gate)
+## 7. Platform learning across organisations
 
-Confidence is measured per tenant, not asserted.
+- Only **concepts and labels**, never CVs, candidates, clients' names or any
+  text from a document.
+- A label joins the platform layer only when it is seen independently in
+  **≥3 organisations**, or is approved by a platform admin.
+- **Client-private** labels (HR head's choice) never leave the organisation.
+- An organisation can block any platform label for itself.
+- Each organisation's terms stay in its own region (EU data-residency plan).
 
-1. **Labelled set**: for 10–20 real roles of a pilot tenant (
-   first), recruiters mark the CVs they consider good — deliberately including
-   non-English CVs and CVs using shorthand.
-2. **Metrics**, before and after each phase:
-   - recall of the marked-good CVs within the AI review reach and the top 50;
-   - precision of the top 50 (share a recruiter would keep);
-   - misses by cause: language, shorthand, JD gap, extraction (scanned CVs).
-3. **Gate**: a phase ships only if recall rises and precision does not fall.
-   The set lives under `scripts/evals/` and runs in CI on fixtures.
+## 8. Precision guard-rails
 
-Expected outcome (to be confirmed by the gate):
+- Abbreviations match case-sensitively and as whole words (RAN, not "ran").
+- Related concepts never count as a match.
+- A language's labels count only in CVs written in that language.
+- Narrower concepts count as partial evidence, not full.
+- Every match records which label matched, so it can be explained and audited.
 
-| Case                                                      | Expected confidence                                                       |
-| --------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Same-language abbreviations and synonyms                  | High                                                                      |
-| Other-language CVs with local terms (after concept index) | Medium–high; weakest on scanned CVs, rare languages and non-Latin scripts |
-| Imprecise JDs                                             | Medium — a person stays in the loop by design                             |
+## 9. How we know it works
 
-## 9. Data model (sketch)
+A standing recall test per organisation, run after every build and weekly:
 
-- `glossary_concepts` — `id`, `org_id` (null = platform), `pack` (sector, for
-  platform rows), `ontology_key`, `label`, `domain`, `family`.
-- `glossary_forms` — `id`, `concept_id`, `org_id` (null = platform),
-  `client_id` (null = organisation-wide), `term`, `term_display`, `lang`,
-  `form`, `contexts` text[], `source`, `status`, `evidence`, audit columns.
-  Unique on (`org_id`, `client_id`, `concept_id`, `lang`, lower(`term`)).
-- `organization_glossary_packs` — enabled packs per organisation.
-- Phase 4: `candidate_concepts` — `candidate_id`, `org_id`, `concept_id`,
-  `version_id`, `passage`; cascades on candidate erasure.
+1. **Fixed searches.** For the pilot tenant: RAN must find 113 in the copilot,
+   matching and talent pool search alike.
+2. **Matching recall.** Of CVs the AI review rated ≥ 60, the share the
+   keyword pass sends for review — must not drop.
+3. **Cost.** AI reviews per good CV found — must not rise.
+4. **Noise.** Sample of matched labels checked for employers, titles and verbs
+   — must be zero.
 
-Migrations follow `drizzle/pg-migrations` numbering and are idempotent; the ER
-diagram is regenerated.
+## 10. Data model (sketch)
 
-## 10. Phases
+- `thesaurus_concepts` (id, org_id null = platform, client_id, sector, kind,
+  status, private)
+- `thesaurus_labels` (concept_id, org_id, client_id, text, text_norm, lang,
+  type, case_sensitive, trust, evidence_count, source, decided_by, decided_at)
+- `thesaurus_relations` (from_concept, to_concept, type, org_id)
+- `requirement_concepts` (requisition_id, requirement, concept_id, strength)
+- `thesaurus_evidence` (label_id, document kind, count) — counts only, no text
 
-| Phase | Scope                                                                                                                                                | Gate                                                       |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| **0** | This doc signed off; labelled set collected with the pilot tenant                                                                                    | Baseline metrics recorded                                  |
-| **1** | Data model, resolver, keep per-role expansions, organisation glossary page (Master data: approve / reject / block / add), matching uses the resolver | Recall ≥ baseline, precision ≥ baseline                    |
-| **2** | Learn from misses; wider language detection; multilingual forms for pool languages; safety-net review for other-language CVs                         | Recall up on non-English and shorthand misses              |
-| **3** | Client layer; sector packs (telecom, energy, construction first); JD gap check; learn-from-decisions                                                 | Precision holds with packs on                              |
-| **4** | Concept index at ingest (behind a setting, cost estimate first); cross-tenant promotion; optional embeddings                                         | Recall on the full labelled set; cost per CV within budget |
+The first build's `glossary_*` tables (migration 0117, never released) are
+replaced.
 
-## 11. Open questions
+## 11. Phases
 
-1. Who approves organisation glossary entries — HR head only, or recruiters
-   with HR-head review?
-2. Should repeated learned misses auto-approve at the organisation layer, or
-   always wait for a person?
-3. Pack priority after telecom / energy / construction?
-4. Which pilot tenant roles and recruiters build the labelled set, and when?
-5. Concept tagging cost ceiling per tenant per month?
+| Phase | Scope                                                                                                                       | Done when                                    |
+| ----- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| 1     | Model, one lookup, pairs from CVs/JDs, requirement links, case-sensitive abbreviations; one-time build for the pilot tenant | RAN test passes in matching                  |
+| 2     | Copilot and talent pool search use the lookup                                                                               | RAN test passes in all three                 |
+| 3     | Continuous growth on new CVs/JDs; learning from misses with the noise filter                                                | New documents add labels with no manual step |
+| 4     | Platform layer across organisations; client-private terms                                                                   | A label seen in 3 organisations is shared    |
+| 5     | Languages and narrower-concept weights tuned by the recall test                                                             | Recall and cost targets met                  |
+
+## 12. Still open
+
+- How much a narrower concept counts (eNodeB for RAN): set by the recall test.
+- Starting platform concepts: built from organisations' own documents only, or
+  also seeded from published skill lists.
+- Whether job titles become concepts of their own for title search (never as
+  skill labels).
