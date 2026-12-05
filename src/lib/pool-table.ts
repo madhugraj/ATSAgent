@@ -220,9 +220,16 @@ export function poolColumnOptions(rows: PoolRow[]) {
 export function filterPoolRows(
   rows: PoolRow[],
   f: PoolFilters,
-  ctx: { userId: string; now?: number },
+  ctx: { userId: string; now?: number; textIds?: Set<string> | undefined },
 ): PoolRow[] {
   const t = f.q.toLowerCase().trim();
+  const word =
+    t && ctx.textIds
+      ? new RegExp(
+          `(^|[^\\p{L}\\p{N}])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`,
+          "iu",
+        )
+      : null;
   const weekAgo = (ctx.now ?? Date.now()) - 7 * 86_400_000;
   const fSource = new Set(f.fSource);
   const fEmployer = new Set(f.fEmployer);
@@ -231,7 +238,13 @@ export function filterPoolRows(
 
   return rows.filter((r) => {
     const c = r.candidate;
-    if (t) {
+    if (word && ctx.textIds) {
+      // A glossary term ("RAN"): the CV and skills were searched through the
+      // thesaurus on the server; names and emails match only as whole words, so
+      // "RAN" does not find "Frank".
+      const hit = ctx.textIds.has(c.id) || word.test(c.full_name) || word.test(c.email ?? "");
+      if (!hit) return false;
+    } else if (t) {
       const hit =
         c.full_name.toLowerCase().includes(t) ||
         (c.email ?? "").toLowerCase().includes(t) ||

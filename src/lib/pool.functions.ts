@@ -5,10 +5,10 @@
  * filter options (perf plan, Phase 2).
  */
 import { createServerFn } from "@tanstack/react-start";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 
-import { applications, candidateVerifications, matchScores } from "@db/schema";
+import { applications, candidates, candidateVerifications, matchScores } from "@db/schema";
 import { db } from "../server/db";
 import { requireOrg } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
@@ -89,7 +89,10 @@ export const poolPage = createServerFn({ method: "POST" })
       scores: scores.map((s) => snake<MatchScore>(s)),
       verifications: verifs.map((v) => snake<CandidateVerification>(v)),
     });
-    const matched = filterPoolRows(rows, data.filters, { userId: context.userId });
+    const matched = filterPoolRows(rows, data.filters, {
+      userId: context.userId,
+      textIds: await thesaurusHits(orgId, data.filters.q),
+    });
 
     return {
       total: rows.length,
@@ -180,3 +183,26 @@ export const homePoolSummary = createServerFn({ method: "POST" })
       people,
     };
   });
+
+/**
+ * People whose CV mentions the search as a glossary term — "RAN" also finds
+ * Radio Access Network, and abbreviations match as written. Only when the
+ * organisation's thesaurus knows the term (or it is an abbreviation), so a name
+ * search never sweeps every CV that mentions the name.
+ */
+async function thesaurusHits(orgId: string, q: string): Promise<Set<string> | undefined> {
+  const text = q.trim();
+  if (text.length < 2) return undefined;
+  try {
+    const { expandKeyword, keywordSql } = await import("../server/thesaurus/thesaurus.server");
+    const k = await expandKeyword(orgId, text);
+    if (!k.concept && !k.exact.length) return undefined;
+    const hits = await db
+      .select({ id: candidates.id })
+      .from(candidates)
+      .where(and(eq(candidates.orgId, orgId), isNull(candidates.mergedIntoId), keywordSql(k)));
+    return new Set(hits.map((h) => h.id));
+  } catch {
+    return undefined;
+  }
+}
