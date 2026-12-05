@@ -639,6 +639,8 @@ export type AgentRunDetail = {
     durationMs: number;
     at: string;
   }[];
+  /** The agent's own working time and the time spent waiting on people's decisions. */
+  time: { workingMs: number; waitingMs: number };
 };
 
 /** Run inspector: the step trail of one run (redacted summaries, no provider text). */
@@ -658,9 +660,17 @@ export const getAgentRun = createServerFn({ method: "GET" })
       .from(agentSteps)
       .where(and(eq(agentSteps.runId, run.id), eq(agentSteps.orgId, context.orgId)))
       .orderBy(agentSteps.seq);
+    const { runTimeSplit } = await import("./agent-run-time");
     return {
       id: run.id,
       traceId: run.traceId,
+      time: runTimeSplit(
+        steps.map((s) => ({
+          kind: s.kind,
+          durationMs: s.durationMs,
+          at: s.createdAt.toISOString(),
+        })),
+      ),
       steps: steps.map((s) => {
         // Model-call failures carry provider text; keep it server-side.
         const output =

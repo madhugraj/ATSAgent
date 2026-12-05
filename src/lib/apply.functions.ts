@@ -14,6 +14,7 @@
  * modified from this unauthenticated path — a repeat application simply
  * attaches to the requisition.
  */
+import { CV_PARSE_TIMEOUT_MS } from "./ai-timeouts";
 import { and, eq } from "drizzle-orm";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
@@ -161,6 +162,7 @@ export const submitApplicationImpl = createServerOnlyFn(async function submitApp
       prompt: untrusted("resume", data.resumeText.slice(0, 20000)),
       orgId: r.orgId,
       feature: "resume_parse",
+      timeoutMs: CV_PARSE_TIMEOUT_MS,
       schema: z.object({
         full_name: loose(z.string().max(200)),
         email: loose(z.string().max(320)),
