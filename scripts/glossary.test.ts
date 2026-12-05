@@ -107,3 +107,25 @@ describe("translations stay with their language", () => {
     expect(en.requirementHits[0]!.score).toBe(0);
   });
 });
+
+describe("learned phrases", () => {
+  test("skills and abbreviations are kept", async () => {
+    const { isSearchTerm } = await import("../src/server/glossary/glossary.server");
+    for (const t of ["SDN", "RAN tender", "Telco cloud", "nómina", "IP/MPLS", "5G"])
+      expect(isSearchTerm(t)).toBe(true);
+  });
+  test("titles, employers, durations and numbers are dropped", async () => {
+    const { isSearchTerm } = await import("../src/server/glossary/glossary.server");
+    for (const t of [
+      "Co-founder & COO",
+      "Network Engineer",
+      "Bouygues Telecom",
+      "Türk Telekom",
+      "Liberty Global",
+      "10 years 3 months",
+      "2015",
+      "Senior Core Infrastructure Design Consultant",
+    ])
+      expect(isSearchTerm(t)).toBe(false);
+  });
+});

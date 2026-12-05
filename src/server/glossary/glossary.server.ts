@@ -279,6 +279,25 @@ export async function ensureTranslations(
   );
 }
 
+const TITLE =
+  /\b(manager|engineer|director|head|lead|consultant|architect|officer|founder|co-?founder|ceo|coo|cto|cfo|vp|president|planner|specialist|analyst|executive|associate|intern|developer|administrator|coordinator|supervisor|owner|partner)s?\b/i;
+const COMPANY = /\b(inc|ltd|llc|gmbh|plc|s\.?a|ag|corp|group|telecom|telekom|global|limited)\.?$/i;
+
+/**
+ * A learned phrase worth searching with: short, and not a job title, an
+ * employer, a duration or a number — those describe one person, not the skill.
+ */
+export function isSearchTerm(phrase: string): boolean {
+  const p = phrase.trim();
+  const words = p.split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 4 || p.length > 40) return false;
+  if (/\d/.test(p) && /\b(years?|yrs?|months?|mos?|weeks?|days?)\b/i.test(p)) return false;
+  if (/^[\d\s.,+%-]+$/.test(p)) return false;
+  if (TITLE.test(p)) return false;
+  if (COMPANY.test(p)) return false;
+  return true;
+}
+
 const Mined = z.object({
   items: z
     .array(z.object({ requirement: z.string(), phrases: z.array(z.string()).max(4) }))
@@ -307,9 +326,11 @@ export async function learnFromMiss(
     schema: Mined,
     system:
       INJECTION_RULES +
-      "\nFor each requirement, quote the short phrases (2–6 words, exactly as written, in the CV's own " +
-      "language) that the CV passages use to show it. Prefer abbreviations, local terms and job titles. " +
-      "Leave out phrases already in the known terms. Return ONLY JSON: " +
+      "\nFor each requirement, quote the short phrases (1–4 words, exactly as written, in the CV's own " +
+      "language) that name the skill, technology, method, standard or certification the CV passages use " +
+      "to show it — abbreviations and local terms especially. Never a company, employer, client, product " +
+      "brand, place, person, job title, duration, date or number: those describe one person, not the " +
+      "requirement. Leave out phrases already in the known terms. Return ONLY JSON: " +
       '{"items":[{"requirement","phrases":[...]}]}.',
     prompt:
       JSON.stringify({
@@ -336,7 +357,10 @@ export async function learnFromMiss(
       return (
         it.phrases
           // Only phrases really in the CV, and not already searched for.
-          .filter((p) => passages.includes(normTerm(p)) && !known(label).has(normTerm(p)))
+          .filter(
+            (p) =>
+              isSearchTerm(p) && passages.includes(normTerm(p)) && !known(label).has(normTerm(p)),
+          )
           .map((term) => ({
             label,
             term,

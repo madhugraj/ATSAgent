@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { glossaryConcepts, glossaryForms } from "@db/schema";
 import { db } from "../server/db";
+import { normTerm } from "./term-norm";
 import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
 
 const READERS: AppRole[] = ["recruiter", "hr_head", "president_cbo"];
@@ -25,6 +26,8 @@ export type GlossaryRow = {
     source: string;
     status: string;
     evidence: number;
+    /** The form matches the search text. */
+    match: boolean;
   }[];
 };
 
@@ -45,9 +48,11 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
       eq(glossaryForms.orgId, context.orgId),
       eq(glossaryConcepts.orgId, context.orgId),
     ];
-    if (data.status !== "all") where.push(eq(glossaryForms.status, data.status));
-    if (data.source !== "all") where.push(eq(glossaryForms.source, data.source));
-    if (data.q.trim()) {
+    const q = data.q.trim();
+    // A search looks through every term, whatever view is open.
+    if (!q && data.status !== "all") where.push(eq(glossaryForms.status, data.status));
+    if (!q && data.source !== "all") where.push(eq(glossaryForms.source, data.source));
+    if (q) {
       const like = `%${data.q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       where.push(or(ilike(glossaryConcepts.label, like), ilike(glossaryForms.termDisplay, like))!);
     }
@@ -76,8 +81,9 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
       eq(glossaryForms.orgId, context.orgId),
       inArray(glossaryForms.conceptId, ids),
     ];
-    if (data.status !== "all") formWhere.push(eq(glossaryForms.status, data.status));
-    if (data.source !== "all") formWhere.push(eq(glossaryForms.source, data.source));
+    if (!q && data.status !== "all") formWhere.push(eq(glossaryForms.status, data.status));
+    if (!q && data.source !== "all") formWhere.push(eq(glossaryForms.source, data.source));
+    const nq = normTerm(q);
     const rows = await db
       .select({
         conceptId: glossaryConcepts.id,
@@ -105,6 +111,7 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
         source: r.source,
         status: r.status,
         evidence: r.evidence,
+        match: !!nq && normTerm(r.term).includes(nq),
       });
       byConcept.set(r.conceptId, g);
     }
@@ -171,7 +178,7 @@ export const addGlossaryFormFn = createServerFn({ method: "POST" })
       DECIDERS,
       "Only the HR head or the CBO can add glossary terms.",
     );
-    const { recordForms, normTerm } = await import("../server/glossary/glossary.server");
+    const { recordForms } = await import("../server/glossary/glossary.server");
     await recordForms(context.orgId, [
       { label: data.label, term: data.term, lang: data.lang, source: "person" },
     ]);
