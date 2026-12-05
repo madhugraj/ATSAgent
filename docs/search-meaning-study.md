@@ -138,3 +138,33 @@ competency hit is the meaning layer and is reported apart.
 
 What is still missed (85 good CVs): mostly facts derived from the CV (years
 per domain, degree level, shift history) and narrower concepts — steps 2–4.
+
+## 7. Concept index (step A), 2026-12-05 — built, not switched on
+
+Built: `candidate_terms` (the AI names, once per CV version, the skills, tools,
+domains and qualifications each claim shows) and `candidate_concepts` (those
+terms resolved to thesaurus concepts, plus competencies). The resolution runs
+without AI: the whole pilot tenant rebuilds in about 1 second, so every
+thesaurus change can reach every CV at once. Search (`keywordSql`, Talent pool
+filter) and matching can read it; both stay on words until the index passes
+the recall gate (`INDEX_SEARCH`, `MATCHING`).
+
+Pilot tenant, 1,512 CVs indexed (AI cost $5.84):
+
+| Matching path | Good CVs sent for review (of 545) | AI reviews |
+| ------------- | --------------------------------: | ---------: |
+| Words (live)  |                               460 |      2,814 |
+| Index only    |                               241 |        582 |
+| Both          |                               461 |      2,904 |
+
+**Why the index alone finds less:** the AI named 50,891 distinct terms; only
+4,007 (8%) equal a thesaurus label, so a CV term such as "RAN optimisation"
+does not reach the requirement's concept "Radio Access Network". The gap is
+term → concept resolution, not reading the CV.
+
+**Next:** resolve terms to concepts by meaning — link each distinct unresolved
+term once to the requirement concepts (AI in batches, or embeddings once the
+gateway supports them), store the links as thesaurus labels, rebuild, and
+re-measure. Switch search and matching to the index together when it finds
+at least what words find within the 10% review budget; then retire the
+search-time regex.

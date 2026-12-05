@@ -96,7 +96,7 @@ export async function expandSkills(
 export async function withThesaurusTerms(
   orgId: string,
   groups: { skill: string; terms: string[] }[],
-): Promise<{ skill: string; terms: string[]; exact: string[] }[]> {
+): Promise<{ skill: string; terms: string[]; exact: string[]; concepts?: string[] }[]> {
   const { expandKeyword, isAbbreviation } = await import("../thesaurus/thesaurus.server");
   return Promise.all(
     groups.map(async (g) => {
@@ -110,7 +110,7 @@ export async function withThesaurusTerms(
           !lower.has(t.toLowerCase()) &&
           all.findIndex((x) => x.toLowerCase() === t.toLowerCase()) === i,
       );
-      return { skill: g.skill, terms, exact };
+      return { skill: g.skill, terms, exact, concepts: k.concepts ?? [] };
     }),
   );
 }
@@ -257,7 +257,9 @@ export async function searchPoolBySkills(
     60,
   );
   const exact = [...new Set(groups.flatMap((g) => g.exact))];
-  if (!terms.length && !exact.length) return { searchedFor: groups, matches: [] };
+  const concepts = [...new Set(groups.flatMap((g) => g.concepts ?? []))];
+  if (!terms.length && !exact.length && !concepts.length)
+    return { searchedFor: groups, matches: [] };
   // Coarse database filter (any term in skills or CV text); exact ranking below.
   const pool = await db
     .select({
@@ -284,7 +286,9 @@ export async function searchPoolBySkills(
               (t) =>
                 sql`(exists (select 1 from unnest(${candidates.skills}) s where s ilike ${`%${escapeLike(t)}%`}) or ${candidates.resumeText} ilike ${`%${escapeLike(t)}%`})`,
             ),
-            ...(exact.length ? [keywordSql({ asked: "", concept: null, exact, texts: [] })] : []),
+            ...(exact.length || concepts.length
+              ? [keywordSql({ asked: "", concept: null, exact, texts: [], concepts })]
+              : []),
           ],
           sql` or `,
         )})`,

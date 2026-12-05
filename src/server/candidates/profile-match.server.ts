@@ -279,6 +279,20 @@ const JUDGE_CLAIMS_CAP = 120;
 
 /* ------------------------------------------------------------ inputs */
 
+export type IndexHit = {
+  claimId: string;
+  versionId: string;
+  term: string;
+  strength: keyof typeof STRENGTH_WEIGHT;
+  source: "claim" | "ai" | "competency";
+};
+
+/**
+ * How requirements are matched: through the concept index, through words in
+ * the CV, or both (a hit either way). Set by the recall gate to compare paths.
+ */
+export const MATCHING = { by: "words" as "index" | "words" | "both" };
+
 export type PoolCandidate = {
   id: string;
   experienceYears: number;
@@ -301,6 +315,8 @@ export type PoolCandidate = {
   cvLanguage?: string | null;
   /** CV text as written (for case-sensitive abbreviations). */
   raw?: string;
+  /** Concept index (src/server/candidates/concept-index.server.ts), by concept id. */
+  concepts?: Map<string, IndexHit>;
   stamp: string;
 };
 
@@ -312,6 +328,8 @@ export type Expansion = {
   byLang?: Record<string, string[]>;
   /** Abbreviations (RAN), matched case-sensitively as whole words in the raw text. */
   exact?: string[];
+  /** Thesaurus concepts the requirement links to — matched against the concept index. */
+  concepts?: string[];
 };
 
 /** Organisation default factor weights (used when a requisition has none of its own). */
@@ -374,7 +392,21 @@ export function coarseScore(
     let best = 0;
     let literal = false;
     let ev: MatchEvidenceRef[] = [];
-    for (const cl of c.claims) {
+    if (MATCHING.by !== "words" && c.concepts && e.concepts?.length) {
+      for (const id of e.concepts) {
+        const h = c.concepts.get(id);
+        if (!h) continue;
+        const comp = h.source === "competency";
+        const w = STRENGTH_WEIGHT[h.strength] * (comp ? DERIVED.weight : 1);
+        if (!comp) literal = true;
+        if (w > best) {
+          best = w;
+          const cl = c.claims.find((x) => x.id === h.claimId);
+          ev = [{ claimId: h.claimId, versionId: h.versionId, passage: cl?.passage ?? h.term }];
+        }
+      }
+    }
+    for (const cl of MATCHING.by === "index" ? [] : c.claims) {
       const hay = cl.hay ?? normTerm(`${cl.key} ${cl.passage}`);
       if (
         !terms.some((t) => termHit(hay, t)) &&
@@ -390,6 +422,7 @@ export function coarseScore(
       }
     }
     if (
+      MATCHING.by !== "index" &&
       !literal &&
       (terms.some((t) => termHit(c.text, t)) || exact.some((a) => exactHit(c.raw ?? "", a)))
     ) {
@@ -812,7 +845,13 @@ export async function withThesaurus(
     // twin from the AI word list, which also matched the verb "ran".
     const abbr = new Set(r.exact.map((a) => normTerm(a)));
     const terms = [...new Set([...r.terms, ...e.terms.map(normTerm).filter((x) => !abbr.has(x))])];
-    return { ...e, terms: terms.slice(0, MAX_TERMS), exact: r.exact, byLang: r.byLang };
+    return {
+      ...e,
+      terms: terms.slice(0, MAX_TERMS),
+      exact: r.exact,
+      byLang: r.byLang,
+      concepts: r.concepts,
+    };
   });
 }
 
@@ -914,6 +953,13 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
   }
   // Competencies the work shows (docs/search-meaning-study.md §3B) are evidence
   // like claims: each cites the claim that shows it.
+  const { conceptsFor } = await import("./concept-index.server");
+  const index = new Map<string, Map<string, IndexHit>>();
+  for (const k of await conceptsFor(orgId, ids)) {
+    let m = index.get(k.candidateId);
+    if (!m) index.set(k.candidateId, (m = new Map()));
+    m.set(k.conceptId, k);
+  }
   const { competenciesFor } = await import("./competencies.server");
   const comps = new Map<string, Awaited<ReturnType<typeof competenciesFor>>>();
   for (const k of await competenciesFor(orgId, ids)) {
@@ -937,6 +983,7 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       text: normTerm(`${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`),
       raw: `${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`,
       cvLanguage: r.cvLanguage,
+      concepts: index.get(r.id) ?? new Map(),
       claims: cl
         .map((c) => ({
           id: c.id,

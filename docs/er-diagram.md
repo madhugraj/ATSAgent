@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-147 tables across 9 domains.
+152 tables across 9 domains.
 
 ## Identity & access
 
@@ -1269,6 +1269,14 @@ erDiagram
 | `candidate_claims` | `candidate_id` | `candidates` | cascade |
 | `candidate_claims` | `org_id` | `organizations` | cascade |
 | `candidate_claims` | `version_id` | `candidate_cv_versions` | cascade |
+| `candidate_competencies` | `candidate_id` | `candidates` | cascade |
+| `candidate_competencies` | `concept_id` | `thesaurus_concepts` | cascade |
+| `candidate_competencies` | `org_id` | `organizations` | cascade |
+| `candidate_competencies` | `version_id` | `candidate_cv_versions` | cascade |
+| `candidate_competency_runs` | `candidate_id` | `candidates` | cascade |
+| `candidate_competency_runs` | `org_id` | `organizations` | cascade |
+| `candidate_competency_runs` | `version_id` | `candidate_cv_versions` | cascade |
+| `candidate_concepts` | `concept_id` | `thesaurus_concepts` | cascade |
 | `candidate_cv_versions` | `candidate_id` | `candidates` | cascade |
 | `candidate_cv_versions` | `org_id` | `organizations` | cascade |
 | `candidate_cv_versions` | `requisition_id` | `requisitions` | no action |
@@ -1293,6 +1301,9 @@ erDiagram
 | `candidate_referrals` | `candidate_id` | `candidates` | cascade |
 | `candidate_referrals` | `org_id` | `organizations` | no action |
 | `candidate_referrals` | `requisition_id` | `requisitions` | no action |
+| `candidate_term_runs` | `candidate_id` | `candidates` | cascade |
+| `candidate_term_runs` | `org_id` | `organizations` | cascade |
+| `candidate_term_runs` | `version_id` | `candidate_cv_versions` | cascade |
 | `candidate_verifications` | `candidate_id` | `candidates` | cascade |
 | `candidate_verifications` | `org_id` | `organizations` | cascade |
 | `candidates` | `org_id` | `organizations` | cascade |
@@ -1599,6 +1610,9 @@ erDiagram
 | `candidate_archive_items` | — | 15 | (importId+fileHash) |
 | `candidate_assessments` | Candidates & pipeline | 23 | (token) |
 | `candidate_claims` | — | 13 | — |
+| `candidate_competencies` | — | 9 | — |
+| `candidate_competency_runs` | — | 5 | — |
+| `candidate_concepts` | — | 4 | — |
 | `candidate_cv_versions` | — | 15 | — |
 | `candidate_formatted_cvs` | — | 12 | — |
 | `candidate_identity_keys` | — | 7 | — |
@@ -1608,6 +1622,8 @@ erDiagram
 | `candidate_notes` | Candidates & pipeline | 8 | — |
 | `candidate_ownership_events` | Candidates & pipeline | 8 | — |
 | `candidate_referrals` | Candidates & pipeline | 11 | — |
+| `candidate_term_runs` | — | 4 | — |
+| `candidate_terms` | — | 5 | — |
 | `candidate_verifications` | Candidates & pipeline | 11 | — |
 | `candidates` | Candidates & pipeline | 48 | — |
 | `capture_events` | Sourcing & integrations | 10 | — |
@@ -1703,7 +1719,7 @@ erDiagram
 | `talent_requests` | Candidates & pipeline | 10 | — |
 | `thesaurus_concepts` | — | 8 | — |
 | `thesaurus_documents` | — | 4 | — |
-| `thesaurus_labels` | — | 16 | — |
+| `thesaurus_labels` | — | 18 | — |
 | `thesaurus_relations` | — | 6 | — |
 | `training_eval_results` | — | 13 | — |
 | `training_feedback` | — | 17 | — |

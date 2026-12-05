@@ -11,6 +11,7 @@ export const AI_FEATURES = [
   "cv_claims_extract",
   // Competencies a candidate's work shows, derived once per CV (search-meaning-study §3B).
   "cv_competencies",
+  "cv_terms",
   "profile_match",
   "jd_parse",
   "jd_generate",
