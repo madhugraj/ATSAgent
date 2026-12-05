@@ -773,6 +773,7 @@ acknowledged; every issue is listed on Governance → Agent observability.
 | Human-in-the-loop | `hitl.queued_work_blocked` | warning → serious | a Hiring desk request has been queued behind a busy agent for over 4 h (serious past 24 h) |
 | Human-in-the-loop | `hitl.decline_rate`        | warning           | more than half of 6+ requests declined in 7 days                                           |
 | Tools             | `tools.error_rate`         | serious           | more than 20% of 10+ tool calls failed in 24 h                                             |
+| Tools             | `tools.slow_steps`         | warning           | 3+ tool steps over 60 s each in 24 h (perf plan Phase 7)                                   |
 | AI skills         | `skills.ai_errors`         | serious           | more than 20% of 5+ AI requests in runs failed in 24 h                                     |
 | AI skills         | `skills.latency`           | warning           | AI p95 above 60 s over 24 h                                                                |
 | Budget            | `budget.paused`            | warning           | runs paused at the monthly token budget                                                    |

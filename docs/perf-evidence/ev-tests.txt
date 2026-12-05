@@ -1,0 +1,14 @@
+healthz:  3 pass  0 fail 
+query-client:  4 pass  0 fail 
+resume-download:  2 pass  0 fail 
+pool-coverage-fast:  1 pass  0 fail 
+scorer-reuses-history:  2 pass  0 fail 
+agent-parallel-reads:  3 pass  0 fail 
+pool-table:  5 pass  0 fail 
+batch-loader:  2 pass  0 fail 
+server-fn-name:  1 pass  0 fail 
+agent-health:  63 pass  0 fail 
+ai-fallback:  8 pass  0 fail 
+ai-priority:  3 pass  0 fail 
+agent-run-time:  2 pass  0 fail 
+capability-completeness:  8 pass  0 fail 

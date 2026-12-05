@@ -12,6 +12,9 @@
  * The per-request log line may carry the normalised route template (ids
  * replaced by `:id`) because logs are not aggregated by label.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { LATENCY_THRESHOLD_MS } from "./slo";
 
 export const ROUTE_GROUPS = [
@@ -89,7 +92,56 @@ export function routeTemplate(path: string): string {
 export function serverFnId(path: string): string | undefined {
   if (!path.startsWith("/_serverFn/")) return undefined;
   const id = path.slice("/_serverFn/".length).split("/")[0] ?? "";
-  return /^[A-Za-z0-9_\-=.]{1,128}$/.test(id) ? id : "invalid";
+  return /^[A-Za-z0-9_\-=.]{1,256}$/.test(id) ? id : "invalid";
+}
+
+/** Production ids are hashes; the build writes their names (scripts/server-fn-names.mjs). */
+let builtNames: Record<string, string> | null | undefined;
+function buildNameFor(id: string): string | undefined {
+  if (builtNames === undefined) {
+    builtNames = null;
+    try {
+      for (const p of [
+        join(process.cwd(), ".output/server/server-fn-names.json"),
+        join(process.cwd(), "server/server-fn-names.json"),
+      ]) {
+        try {
+          builtNames = JSON.parse(readFileSync(p, "utf8")) as Record<string, string>;
+          break;
+        } catch {
+          /* try the next location */
+        }
+      }
+    } catch {
+      builtNames = null;
+    }
+  }
+  return builtNames?.[id];
+}
+
+/**
+ * Readable server-function name for the log line ("queries.listCandidates").
+ * Dev ids are base64url JSON naming the file and export; production ids are
+ * hashes looked up in the build's name map. Log only — never a metric label.
+ */
+export function serverFnName(path: string): string | undefined {
+  const id = serverFnId(path);
+  if (!id || id === "invalid") return undefined;
+  if (/^[0-9a-f]{64}$/.test(id)) return buildNameFor(id);
+  try {
+    const json = JSON.parse(Buffer.from(id, "base64url").toString("utf8")) as {
+      file?: unknown;
+      export?: unknown;
+    };
+    if (typeof json.file !== "string" || typeof json.export !== "string") return undefined;
+    const file = (json.file.split("?")[0] ?? "").split("/").pop() ?? "";
+    const mod = file.replace(/\.functions\.ts$|\.ts$/, "");
+    const fn = json.export.replace(/_createServerFn_handler$/, "");
+    const name = `${mod}.${fn}`;
+    return /^[A-Za-z0-9_.-]{1,100}$/.test(name) ? name : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /* ----------------------------------------------------------- registry */

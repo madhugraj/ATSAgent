@@ -12,6 +12,8 @@ encode live in `src/server/slo.ts`; keep the numbers here in step with it.
 | `alert-policies/server-fn-latency.json`                | Server-function p95 > 2.5 s for 15 min                                                                                                                                                                                                                                                             |
 | `alert-policies/app-slo-burn-alert.json`               | Log-match on `slo.burn_alert` — the app's own evaluator, which also covers agent run success                                                                                                                                                                                                       |
 | `alert-policies/scheduler-stalled.json`                | No `/api/public/agent-tick` call for 10 min (agents, health rules and SLO alerts stop without it)                                                                                                                                                                                                  |
+| `alert-policies/slow-server-fn.json`                   | Any server-function call over 3 s (WARNING log line naming `server_fn_name`; GKE container `app`)                                                                                                                                                                                                  |
+| `alert-policies/probe-failures.json`                   | Kubernetes `Unhealthy` probe event on an app pod in `ats-agent-prod`                                                                                                                                                                                                                               |
 | `podmonitoring.yaml`                                   | Optional Managed Prometheus scrape of `/metrics` (bearer `METRICS_TOKEN`)                                                                                                                                                                                                                          |
 
 ## Apply
@@ -38,10 +40,10 @@ for f in infra/monitoring/alert-policies/*.json; do
     --policy-from-file "$f" --notification-channels "$CHANNEL"
 done
 
-# 5. Uptime check on the public site (readiness is GET /)
+# 5. Uptime check on the public site (probes use GET /healthz)
 gcloud monitoring uptime create atsiq-home --project "$PROJECT" \
   --resource-type uptime-url --resource-labels host=atsiq.yavar.ai,project_id="$PROJECT" \
-  --path / --protocol https --period 1
+  --path /healthz --protocol https --period 1
 ```
 
 Log-based metrics only count lines written after they exist, so the dashboard

@@ -11,6 +11,7 @@ import {
   renderOpenMetrics,
   requestStarted,
   routeGroup,
+  serverFnName,
   routeTemplate,
   serverFnId,
   statusClass,
@@ -385,6 +386,8 @@ function tooManyRequests(): Response {
  */
 const HEALTHZ_PATH = "/healthz";
 /** Per pod per minute; kubelet probes are ~20/min, a scraper more. */
+/** Server-function calls slower than this log at WARNING (perf plan Phase 7). */
+const SLOW_SERVER_FN_MS = 3_000;
 const HEALTHZ_RATE_LIMIT = 600;
 
 function healthzResponse(): Response {
@@ -494,6 +497,7 @@ export default {
           http_route: routeTemplate(url.pathname),
           route_group: group,
           server_fn: serverFnId(url.pathname),
+          server_fn_name: serverFnName(url.pathname),
           http_status: status,
           status_class: statusClass(status),
           duration_ms: durationMs,
@@ -503,7 +507,10 @@ export default {
           client_aborted: aborted ? true : undefined,
         };
         if (status >= 500) log.error("http.request", fields);
-        else if (durationMs > 10_000) log.warn("http.request", fields);
+        // A server function over 3 s is a WARNING naming the function, which the
+        // Cloud Monitoring log alert in DEPLOYMENT-GCP.md counts (perf plan Phase 7).
+        else if (durationMs > (group === "server_fn" ? SLOW_SERVER_FN_MS : 10_000))
+          log.warn("http.request", fields);
         else log.info("http.request", fields);
       }
       return withTraceHeaders(response, trace);
