@@ -8,7 +8,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { and, eq } from "drizzle-orm";
 
 import { aiSettings, aiUsageEvents, organizations } from "../drizzle/schema";
-import { aiAgentStep, writeProviderKey, shouldFailOver } from "../src/lib/ai-gateway.server";
+import {
+  aiAgentStep,
+  resetFailoverBreaker,
+  shouldFailOver,
+  writeProviderKey,
+} from "../src/lib/ai-gateway.server";
 import { SPEND_CAP_MESSAGE } from "../src/server/ai-spend-cap";
 import { db } from "../src/server/db";
 
@@ -88,6 +93,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   globalThis.fetch = realFetch;
+  resetFailoverBreaker();
   await db.delete(aiUsageEvents).where(eq(aiUsageEvents.orgId, orgId));
 });
 
@@ -144,6 +150,28 @@ describe("AI fallback provider", () => {
         .set({ fallbackProvider: "anthropic", fallbackModel: "claude-secondary" })
         .where(eq(aiSettings.orgId, orgId));
     }
+  });
+
+  test("after three failovers in a row the primary is skipped until it may have recovered", async () => {
+    const hosts = stubProviders(503);
+    for (let i = 0; i < 3; i++) expect((await step()).ok).toBe(true);
+    expect(hosts.filter((h) => h.startsWith("generativelanguage"))).toHaveLength(3);
+    hosts.length = 0;
+    const res = await step();
+    expect(res.ok && res.text).toBe("from the fallback");
+    // Straight to the secondary: no wasted wait on the primary.
+    expect(hosts).toEqual(["api.anthropic.com"]);
+  });
+
+  test("a primary success resets the count", async () => {
+    stubProviders(503);
+    await step();
+    await step();
+    stubProviders(200);
+    expect((await step()).ok).toBe(true);
+    const hosts = stubProviders(503);
+    await step();
+    expect(hosts).toEqual(["generativelanguage.googleapis.com", "api.anthropic.com"]);
   });
 
   test("the organisation's own token cap and schema failures do not fail over", () => {

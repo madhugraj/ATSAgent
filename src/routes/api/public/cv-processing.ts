@@ -37,11 +37,15 @@ async function run(request: Request) {
     // The three stages drain independent queues, so they run side by side; each
     // works through its batch with bounded parallel AI calls. Ranking holds off
     // for an organisation until its import and evidence queues are empty.
-    const [archive, claims, matching] = await Promise.all([
-      drainArchiveImports({ limit: Math.min(opts.max ?? 24, 48), concurrency: CONCURRENCY }),
-      drainClaimsExtraction({ limit: opts.max ?? 24, concurrency: CONCURRENCY }),
-      drainProfileMatches({ limit: 2 }),
-    ]);
+    const { asBulkWork } = await import("@/server/ai-priority");
+    // Bulk: per organisation these AI calls yield to the ones people and agents wait on.
+    const [archive, claims, matching] = await asBulkWork(() =>
+      Promise.all([
+        drainArchiveImports({ limit: Math.min(opts.max ?? 24, 48), concurrency: CONCURRENCY }),
+        drainClaimsExtraction({ limit: opts.max ?? 24, concurrency: CONCURRENCY }),
+        drainProfileMatches({ limit: 2 }),
+      ]),
+    );
     return Response.json({ archive, claims, matching });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : "Failed" }, { status: 500 });

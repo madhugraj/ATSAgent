@@ -13,6 +13,7 @@
  * There is deliberately no platform or deployment-key fallback.
  */
 
+import { withAiPriority } from "../server/ai-priority";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 
@@ -205,6 +206,24 @@ export function shouldFailOver(r: { ok: boolean; status?: number; message?: stri
 }
 
 /**
+ * Circuit breaker for failover: once the primary has failed over this many
+ * times in a row for one organisation and feature, calls go straight to the
+ * secondary for BREAKER_OPEN_MS, then the primary is tried again. Without it
+ * every call during a primary outage first waited for the primary to fail (up
+ * to its timeout) before the secondary answered (perf plan Phase 6). In
+ * process memory: each replica learns on its own, which is fine for a window
+ * of minutes.
+ */
+const BREAKER_FAILURES = 3;
+const BREAKER_OPEN_MS = 5 * 60_000;
+const breaker = new Map<string, { failures: number; openUntil: number }>();
+
+/** Tests only: forget every breaker. */
+export function resetFailoverBreaker() {
+  breaker.clear();
+}
+
+/**
  * Run a gateway call on the primary provider; when it fails in a way another
  * provider could serve, run it once more on the organisation's secondary. Calls
  * that force a config (model test, evals) never fail over. The ledger row of the
@@ -214,17 +233,32 @@ async function withFallback<R extends { ok: boolean; status?: number; message?: 
   opts: { orgId?: string | null | undefined; config?: AiConfig; feature: string },
   run: (config?: AiConfig) => Promise<R>,
 ): Promise<R> {
+  const key = opts.orgId ? `${opts.orgId}:${opts.feature}` : "";
+  const state = key ? breaker.get(key) : undefined;
+  if (!opts.config && opts.orgId && state && state.openUntil > Date.now()) {
+    const primary = await resolveAiConfig(opts.orgId);
+    const fb = await resolveFallbackConfig(opts.orgId, primary);
+    if (fb) return run(fb);
+  }
   const first = await run(opts.config);
-  if (first.ok || opts.config || !opts.orgId || !shouldFailOver(first)) return first;
+  if (first.ok || opts.config || !opts.orgId) {
+    if (first.ok && key) breaker.delete(key);
+    return first;
+  }
+  if (!shouldFailOver(first)) return first;
   const primary = await resolveAiConfig(opts.orgId);
   const fb = await resolveFallbackConfig(opts.orgId, primary);
   if (!fb) return first;
+  const failures = (state?.failures ?? 0) + 1;
+  const open = failures >= BREAKER_FAILURES;
+  breaker.set(key, { failures, openUntil: open ? Date.now() + BREAKER_OPEN_MS : 0 });
   const { log } = await import("../server/log");
   log.warn("ai.fallback", {
     org_id: opts.orgId,
     feature: opts.feature,
     status: first.status ?? null,
     reason: (first.message ?? "").slice(0, 200),
+    breaker_open: open ? true : undefined,
   });
   return run(fb);
 }
@@ -1713,7 +1747,10 @@ export async function aiJson<T>(
   const dated = { ...opts, system: withToday(opts.system) };
   const { withInferenceCapture, describeAttachment } = await capture();
   return withInferenceCapture(
-    () => withFallback(dated, (config) => aiJsonCall<T>(config ? { ...dated, config } : dated)),
+    () =>
+      withAiPriority(opts.orgId, () =>
+        withFallback(dated, (config) => aiJsonCall<T>(config ? { ...dated, config } : dated)),
+      ),
     (r, latencyMs) => ({
       orgId: opts.orgId,
       callKind: "json",
@@ -1744,7 +1781,11 @@ export async function aiResearchJson<T>(
   const { withInferenceCapture } = await capture();
   return withInferenceCapture(
     () =>
-      withFallback(dated, (config) => aiResearchJsonCall<T>(config ? { ...dated, config } : dated)),
+      withAiPriority(opts.orgId, () =>
+        withFallback(dated, (config) =>
+          aiResearchJsonCall<T>(config ? { ...dated, config } : dated),
+        ),
+      ),
     (r, latencyMs) => ({
       orgId: opts.orgId,
       callKind: "research",
@@ -1769,7 +1810,10 @@ export async function aiAgentStep(
   const dated = { ...opts, system: withToday(opts.system) };
   const { withInferenceCapture } = await capture();
   return withInferenceCapture(
-    () => withFallback(dated, (config) => aiAgentStepCall(config ? { ...dated, config } : dated)),
+    () =>
+      withAiPriority(opts.orgId, () =>
+        withFallback(dated, (config) => aiAgentStepCall(config ? { ...dated, config } : dated)),
+      ),
     (r, latencyMs) => ({
       orgId: opts.orgId,
       callKind: "agent_step",
