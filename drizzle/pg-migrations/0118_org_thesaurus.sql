@@ -37,7 +37,7 @@ create table if not exists thesaurus_labels (
   trust text not null default 'suggested'
     check (trust in ('suggested','evidence','approved','blocked')),
   source text not null
-    check (source in ('platform','cv_pair','jd_pair','ai_link','learned_miss','person')),
+    check (source in ('platform','cv_pair','jd_pair','cv_skill','ai_link','learned_miss','person')),
   evidence integer not null default 1,
   decided_by uuid references users(id) on delete set null,
   decided_at timestamptz,
@@ -80,7 +80,7 @@ create index if not exists requirement_concepts_org_idx on requirement_concepts 
 -- background sweep is idempotent. Holds ids only, never text.
 create table if not exists thesaurus_documents (
   org_id uuid not null references organizations(id) on delete cascade,
-  kind text not null check (kind in ('cv','jd','link')),
+  kind text not null check (kind in ('cv','jd','link','skill')),
   doc_id uuid not null,
   seen_at timestamptz not null default now(),
   primary key (kind, doc_id)
