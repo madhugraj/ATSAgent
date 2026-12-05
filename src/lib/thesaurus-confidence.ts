@@ -63,7 +63,10 @@ export function labelConfidence(l: ConfidenceLabel): Confidence {
       );
       break;
     case "cv_skill":
-      add(`Grouped from ${docs} CV${docs === 1 ? "" : "s"}' skills`, 50 + Math.min(30, 3 * docs));
+      add(
+        docs === 1 ? "Grouped from one CV's skills" : `Grouped from ${docs} CVs' skills`,
+        50 + Math.min(30, 3 * docs),
+      );
       break;
     case "ai_link":
       add("Named by AI for a job requirement", 55);
