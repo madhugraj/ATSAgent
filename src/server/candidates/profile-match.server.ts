@@ -35,6 +35,7 @@ import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import {
+  aiUsageEvents,
   applications,
   candidateClaims,
   candidateCvVersions,
@@ -125,6 +126,94 @@ export function dimensionsStamp(dimensions: Dimension[]): string {
     .digest("hex")
     .slice(0, 12);
 }
+/** Stamp of a requisition's whole split — changes whenever any weight or dimension does. */
+export function weightsStamp(r: RequisitionWeights): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        r.skills,
+        r.experience,
+        r.career,
+        r.impact,
+        r.education,
+        r.social,
+        r.custom.map((d) => [d.key, d.label, d.hint, d.weight]),
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
+
+/** A finished ranking scored with different weights than the role has now. */
+export function weightsStale(
+  run: { status: string; weightsStamp: string },
+  current: Omit<RequisitionWeights, "custom"> & { custom: RequisitionWeights["custom"] | null },
+): boolean {
+  if (!run.weightsStamp || run.status === "queued" || run.status === "running") return false;
+  return run.weightsStamp !== weightsStamp({ ...current, custom: current.custom ?? [] });
+}
+
+/** Seconds one AI review takes when the organisation has no history yet. */
+const DEFAULT_REVIEW_SECONDS = 8;
+
+/**
+ * What re-ranking a role with `next` weights would take. Reviewed people are
+ * re-scored from their saved verdicts (no AI); only a change to what the judged
+ * dimensions are (added, removed, renamed, re-hinted) sends them back to review.
+ */
+export async function rerankEstimate(
+  orgId: string,
+  requisitionId: string,
+  next: RequisitionWeights,
+): Promise<{ pool: number; reviewed: number; aiReviews: number; minutes: number }> {
+  const [rq] = await db
+    .select({
+      skills: requisitions.weightSkills,
+      experience: requisitions.weightExperience,
+      career: requisitions.weightCareer,
+      impact: requisitions.weightImpact,
+      education: requisitions.weightEducation,
+      social: requisitions.weightSocial,
+      custom: requisitions.customWeights,
+    })
+    .from(requisitions)
+    .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)))
+    .limit(1);
+  if (!rq) throw new Error("Requisition not found.");
+  const [counts] = await db
+    .select({
+      pool: sql<number>`count(*)::int`,
+      reviewed: sql<number>`count(*) filter (where ${profileMatchScores.reviewStage} = 'judged')::int`,
+    })
+    .from(profileMatchScores)
+    .where(
+      and(eq(profileMatchScores.orgId, orgId), eq(profileMatchScores.requisitionId, requisitionId)),
+    );
+  const pool = counts?.pool ?? 0;
+  const reviewed = counts?.reviewed ?? 0;
+  const before = dimensionsStamp(
+    weightsFromRequisition({ ...rq, custom: rq.custom ?? [] }).dimensions,
+  );
+  const after = dimensionsStamp(weightsFromRequisition(next).dimensions);
+  const aiReviews = before === after ? 0 : reviewed;
+  const [lat] = await db
+    .select({ ms: sql<number | null>`avg(${aiUsageEvents.durationMs})` })
+    .from(aiUsageEvents)
+    .where(
+      and(
+        eq(aiUsageEvents.orgId, orgId),
+        eq(aiUsageEvents.feature, "profile_match"),
+        sql`${aiUsageEvents.createdAt} > now() - interval '14 days'`,
+      ),
+    );
+  const perReview = lat?.ms ? Number(lat.ms) / 1000 : DEFAULT_REVIEW_SECONDS;
+  // Three reviews run at a time; each batch of REVIEW_BATCH waits for the next tick.
+  const reviewSeconds = (aiReviews / 3) * perReview;
+  const batches = Math.max(1, Math.ceil(aiReviews / REVIEW_BATCH));
+  const minutes = Math.max(1, Math.ceil(reviewSeconds / 60 + batches));
+  return { pool, reviewed, aiReviews, minutes };
+}
+
 export const DEFAULT_WEIGHTS: Record<FactorKey, number> = {
   must: 0.55,
   nice: 0.15,
@@ -932,6 +1021,7 @@ export async function runRequisitionMatch(
     .update(profileMatchRuns)
     .set({
       reviewReach: nextReach,
+      weightsStamp: weightsStamp(opts.weights ?? { ...rq, custom: rq.custom ?? [] }),
       // Still candidates to review: stay queued, the next tick continues.
       status: deferred || more ? "queued" : "idle",
       // Continuing goes to the back of the queue so other roles get their turn.

@@ -429,7 +429,9 @@ export async function scoreCandidate(opts: {
 
   let signals: SocialSignal[] = [];
   let cached = false;
-  if (opts.includeSocial) {
+  // Social profiling only when it counts: a Social weight of 0 fetches nothing.
+  const socialOn = opts.includeSocial && opts.weights.social > 0;
+  if (socialOn) {
     if (candidate.cachedSocial?.length) {
       signals = candidate.cachedSocial;
       cached = true;
@@ -554,7 +556,7 @@ export async function scoreCandidate(opts: {
   );
   for (const b of otherHolds)
     riskFlags.push(`${b} — held at ai_screened; a person decides before any advance`);
-  if (opts.includeSocial && !signals.some((s) => s.status === "ok"))
+  if (socialOn && !signals.some((s) => s.status === "ok"))
     riskFlags.push("No verifiable public profile signal — social score defaulted to 0");
 
   return {

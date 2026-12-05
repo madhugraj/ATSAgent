@@ -26,6 +26,7 @@ import {
   draftJobDescription,
   importOwnJobDescription,
   saveRequisitionWeights,
+  rerankEstimateFn,
   setRequisitionIjp,
   setRequisitionIjpNotes,
   saveJobCardOverrides,
@@ -38,6 +39,16 @@ import {
   type SocialJobPost,
   type WeightAdvice,
 } from "@/lib/matching.functions";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { WEIGHT_NAMES, WeightGrid } from "@/components/WeightGrid";
 import { balanceWeights, extractResumeText } from "@/lib/cv-extract";
 import { InterviewPlanCard } from "@/components/InterviewPlanCard";
 import { HiringManagerPicker } from "@/components/HiringManagerPicker";
@@ -79,7 +90,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Slider } from "@/components/ui/slider";
 
 export const Route = createFileRoute("/requisitions/$id")({
   beforeLoad: requireRouteCapability,
@@ -512,14 +522,23 @@ function RequisitionDetail() {
   async function saveWeights(
     next: typeof weights,
     custom: CustomWeight[] = customWeights,
+    rerank = false,
   ): Promise<boolean> {
     try {
-      const out = await saveRequisitionWeights({ data: { id: r!.id, weights: next, custom } });
+      const out = await saveRequisitionWeights({
+        data: { id: r!.id, weights: next, custom, rerank },
+      });
       toast.success(
-        out.status === "approved" && out.changed
-          ? "Weights saved. Re-score this role's candidates so the ranking uses them."
-          : "Weights saved",
+        out.reranking
+          ? "Weights saved. Re-ranking the pool with them."
+          : out.status === "approved" && out.changed
+            ? "Weights saved. Scores show as outdated until the pool is re-ranked."
+            : "Weights saved",
       );
+      if (out.reranking) {
+        void qc.invalidateQueries({ queryKey: ["shortlist"] });
+        void qc.invalidateQueries({ queryKey: ["ranked-requisitions"] });
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save the weights");
       return false;
@@ -1780,14 +1799,7 @@ function scaleWeightsTo(w: Weights, budget: number): Weights {
 /** An organisation-specific scoring dimension (drizzle: requisitions.custom_weights). */
 type CustomWeight = { key: string; label: string; hint: string; weight: number };
 
-const WEIGHT_LABELS = [
-  ["skills", "Skills fit"],
-  ["experience", "Experience"],
-  ["career", "Career history"],
-  ["impact", "Impact & innovation"],
-  ["education", "Education"],
-  ["social", "Social profiling"],
-] as const;
+const WEIGHT_LABELS = Object.entries(WEIGHT_NAMES) as [keyof Weights, string][];
 
 /**
  * The six scoring weights: edited as a whole and saved once they total 100.
@@ -1809,7 +1821,7 @@ function WeightsPanel({
   status: string;
   saved: Weights;
   savedCustom: CustomWeight[];
-  save: (w: Weights, custom: CustomWeight[]) => Promise<boolean>;
+  save: (w: Weights, custom: CustomWeight[], rerank?: boolean) => Promise<boolean>;
   advising: boolean;
   onAdvise: () => void;
   advice: WeightAdvice | null;
@@ -1830,23 +1842,33 @@ function WeightsPanel({
   const total =
     Object.values(draft).reduce((a, b) => a + b, 0) + draftCustom.reduce((s, d) => s + d.weight, 0);
   const dirty = JSON.stringify([draft, draftCustom]) !== key;
-  async function commit(w: Weights, custom: CustomWeight[]) {
+  /** Asked before saving an approved role's weights: re-rank now, or save only. */
+  const [confirm, setConfirm] = useState<{
+    pool: number;
+    aiReviews: number;
+    minutes: number;
+  } | null>(null);
+  async function commit(w: Weights, custom: CustomWeight[], rerank?: boolean) {
     setBusy(true);
     try {
-      await save(w, custom);
+      if (rerank === undefined && status === "approved") {
+        const est = await rerankEstimateFn({ data: { id: requisitionId, weights: w, custom } });
+        if (est.pool > 0) {
+          setConfirm(est);
+          return;
+        }
+      }
+      setConfirm(null);
+      await save(w, custom, rerank ?? false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save the weights");
     } finally {
       setBusy(false);
     }
   }
-  function setCustomWeight(i: number, weight: number) {
-    setDraftCustom((ds) => ds.map((d, idx) => (idx === i ? { ...d, weight } : d)));
-  }
   return (
     <>
-      <h2 className="font-semibold">Match weight configuration</h2>
-      <p className="text-xs text-muted-foreground">
-        Applied to every JD↔CV score for this requisition. Total must be 100.
-      </p>
+      <h2 className="font-semibold">Scoring weights</h2>
       {locked ? (
         <p className="mt-2 rounded-md border border-border bg-muted/40 p-2 text-xs text-muted-foreground">
           {status === "closed"
@@ -1860,153 +1882,78 @@ function WeightsPanel({
         </p>
       ) : null}
       <div className="mt-4 space-y-4" data-requisition={requisitionId}>
-        {WEIGHT_LABELS.map(([k, label]) => (
-          <div key={k}>
-            <div className="mb-1.5 flex items-center justify-between text-sm">
-              <span>{label}</span>
-              <span className="num font-semibold">{draft[k]}</span>
-            </div>
-            <Slider
-              value={[draft[k]]}
-              min={0}
-              max={70}
-              step={5}
-              disabled={locked || busy}
-              onValueChange={([v]) => setDraft((d) => ({ ...d, [k]: v ?? d[k] }))}
-            />
-          </div>
-        ))}
-        {!locked ? (
-          <div className="border-t border-border pt-3">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium">Custom dimensions</p>
-              {draftCustom.length < 4 ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setDraftCustom((ds) => [
-                      ...ds,
-                      {
-                        key: `custom_${Date.now().toString(36)}`,
-                        label: "",
-                        hint: "",
-                        weight: 5,
-                      },
-                    ])
-                  }
-                >
-                  Add dimension
+        <WeightGrid
+          rows={WEIGHT_LABELS.map(([k, label]) => ({ key: k, label, value: draft[k] }))}
+          onChange={(k, v) => setDraft((d) => ({ ...d, [k]: v }))}
+          custom={draftCustom}
+          onCustomChange={setDraftCustom}
+          disabled={locked || busy}
+          actions={
+            <>
+              {total !== 100 && !locked && draftCustom.length === 0 ? (
+                <Button size="sm" variant="outline" onClick={() => setDraft(balanceWeights(draft))}>
+                  Balance to 100
                 </Button>
               ) : null}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Your organisation's own scoring parameters for this role. The hint is the instruction
-              the scorer reads — keep it job-related (evidence to look for), never personal
-              characteristics.
-            </p>
-            {draftCustom.map((d, i) => (
-              <div key={d.key} className="mt-3 space-y-2 rounded-md border border-border p-3">
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={d.label}
-                    placeholder="e.g. Open-source contributions"
-                    disabled={busy}
-                    onChange={(e) =>
-                      setDraftCustom((ds) =>
-                        ds.map((x, idx) => (idx === i ? { ...x, label: e.target.value } : x)),
-                      )
-                    }
-                  />
-                  <span className="num w-8 text-right text-sm font-semibold">{d.weight}</span>
+              {dirty && !locked ? (
+                <>
                   <Button
-                    size="icon"
+                    size="sm"
                     variant="ghost"
-                    aria-label={`Remove ${d.label || "dimension"}`}
                     disabled={busy}
-                    onClick={() => setDraftCustom((ds) => ds.filter((_, idx) => idx !== i))}
+                    onClick={() => {
+                      setDraft(saved);
+                      setDraftCustom(savedCustom);
+                    }}
                   >
-                    ×
+                    Undo
                   </Button>
-                </div>
-                <Textarea
-                  rows={2}
-                  value={d.hint}
-                  placeholder="What evidence in the CV earns a high score?"
-                  disabled={busy}
-                  onChange={(e) =>
-                    setDraftCustom((ds) =>
-                      ds.map((x, idx) => (idx === i ? { ...x, hint: e.target.value } : x)),
-                    )
-                  }
-                />
-                <Slider
-                  value={[d.weight]}
-                  min={0}
-                  max={40}
-                  step={5}
-                  disabled={busy}
-                  onValueChange={([v]) => setCustomWeight(i, v ?? d.weight)}
-                />
-              </div>
-            ))}
-          </div>
-        ) : draftCustom.length ? (
-          // Closed or in approval: the organisation's own dimensions still count, so show them.
-          <div className="space-y-4 border-t border-border pt-3">
-            {draftCustom.map((d) => (
-              <div key={d.key}>
-                <div className="mb-1.5 flex items-center justify-between text-sm">
-                  <span>{d.label}</span>
-                  <span className="num font-semibold">{d.weight}</span>
-                </div>
-                <Slider value={[d.weight]} min={0} max={70} step={5} disabled />
-              </div>
-            ))}
-          </div>
-        ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-          <p
-            className={
-              total === 100 ? "num text-xs text-muted-foreground" : "num text-xs text-destructive"
-            }
-          >
-            Total {total} / 100{total !== 100 ? " — rebalance to save" : ""}
-          </p>
-          <div className="flex gap-2">
-            {total !== 100 && !locked && draftCustom.length === 0 ? (
-              <Button size="sm" variant="outline" onClick={() => setDraft(balanceWeights(draft))}>
-                Balance to 100
+                  <Button
+                    size="sm"
+                    disabled={
+                      busy ||
+                      total !== 100 ||
+                      !draftCustom.every((d) => d.label.trim() && d.hint.trim().length >= 10)
+                    }
+                    onClick={() => void commit(draft, draftCustom)}
+                  >
+                    Save weights
+                  </Button>
+                </>
+              ) : null}
+            </>
+          }
+        />
+
+        <AlertDialog open={Boolean(confirm)} onOpenChange={(o) => !o && setConfirm(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Re-rank the pool with the new weights?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {confirm
+                  ? `${confirm.pool.toLocaleString()} CVs · about ${confirm.minutes} min${
+                      confirm.aiReviews
+                        ? ` · ${confirm.aiReviews.toLocaleString()} AI reviews again`
+                        : " · reviewed people re-scored without new AI reviews"
+                    }. Shortlisted people stay shortlisted.`
+                  : null}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void commit(draft, draftCustom, false)}
+              >
+                Save only
               </Button>
-            ) : null}
-            {dirty && !locked ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    setDraft(saved);
-                    setDraftCustom(savedCustom);
-                  }}
-                >
-                  Undo
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={
-                    busy ||
-                    total !== 100 ||
-                    !draftCustom.every((d) => d.label.trim() && d.hint.trim().length >= 10)
-                  }
-                  onClick={() => void commit(draft, draftCustom)}
-                >
-                  Save weights
-                </Button>
-              </>
-            ) : null}
-          </div>
-        </div>
+              <Button disabled={busy} onClick={() => void commit(draft, draftCustom, true)}>
+                Save and re-rank
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {!locked ? (
           <div className="border-t border-border pt-3">

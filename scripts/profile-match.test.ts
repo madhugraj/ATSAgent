@@ -310,6 +310,21 @@ describe("requisition weights", () => {
     expect(pm.dimensionsStamp(a)).toBe(pm.dimensionsStamp(b));
     expect(pm.dimensionsStamp(a)).not.toBe(pm.dimensionsStamp(c));
   });
+
+  test("any weight change makes a finished ranking outdated; unknown or running never is", () => {
+    const now = { ...base, custom: [] };
+    const stamp = pm.weightsStamp(now);
+    expect(pm.weightsStale({ status: "idle", weightsStamp: stamp }, now)).toBe(false);
+    expect(pm.weightsStale({ status: "idle", weightsStamp: stamp }, { ...now, skills: 45 })).toBe(
+      true,
+    );
+    expect(pm.weightsStale({ status: "queued", weightsStamp: stamp }, { ...now, skills: 45 })).toBe(
+      false,
+    );
+    expect(pm.weightsStale({ status: "idle", weightsStamp: "" }, { ...now, skills: 45 })).toBe(
+      false,
+    );
+  });
 });
 
 describe("a ranking run", () => {
