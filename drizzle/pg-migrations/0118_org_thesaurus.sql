@@ -12,7 +12,7 @@ create table if not exists thesaurus_concepts (
   client_id uuid references master_items(id) on delete cascade,
   label text not null,
   kind text not null default 'skill'
-    check (kind in ('skill','tool','qualification','certification','domain','method','title','language')),
+    check (kind in ('skill','tool','qualification','certification','domain','method','title','language','organisation')),
   sector text,
   private boolean not null default false,
   created_at timestamptz not null default now()
@@ -80,7 +80,7 @@ create index if not exists requirement_concepts_org_idx on requirement_concepts 
 -- background sweep is idempotent. Holds ids only, never text.
 create table if not exists thesaurus_documents (
   org_id uuid not null references organizations(id) on delete cascade,
-  kind text not null check (kind in ('cv','jd','link','skill')),
+  kind text not null check (kind in ('cv','jd','link','skill','concept')),
   doc_id uuid not null,
   seen_at timestamptz not null default now(),
   primary key (kind, doc_id)

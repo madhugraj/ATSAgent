@@ -2216,7 +2216,15 @@ export const skillEvidence = pgTable(
 /* ------------------------------------------------ organisation thesaurus (0118) */
 
 export type ThesaurusKind =
-  "skill" | "tool" | "qualification" | "certification" | "domain" | "method" | "title" | "language";
+  | "skill"
+  | "tool"
+  | "qualification"
+  | "certification"
+  | "domain"
+  | "method"
+  | "title"
+  | "language"
+  | "organisation";
 export type LabelType = "preferred" | "abbreviation" | "synonym" | "translation" | "hidden";
 export type LabelTrust = "suggested" | "evidence" | "approved" | "blocked";
 export type LabelSource =
@@ -2316,7 +2324,7 @@ export const thesaurusDocuments = pgTable(
     orgId: uuid("org_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
-    kind: text("kind").$type<"cv" | "jd" | "link" | "skill">().notNull(),
+    kind: text("kind").$type<"cv" | "jd" | "link" | "skill" | "concept">().notNull(),
     docId: uuid("doc_id").notNull(),
     seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
   },
