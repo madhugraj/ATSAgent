@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import { glossaryConcepts, glossaryForms } from "@db/schema";
 import { db } from "../server/db";
-import { normTerm } from "./term-norm";
+import { normTerm, termHit } from "./term-norm";
 import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
 
 const READERS: AppRole[] = ["recruiter", "hr_head", "president_cbo"];
@@ -61,7 +61,7 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
       .from(glossaryForms)
       .innerJoin(glossaryConcepts, eq(glossaryConcepts.id, glossaryForms.conceptId))
       .where(and(...where))
-      .limit(200);
+      .limit(500);
     const ids = hits.map((h) => h.id);
     const counts = (await db
       .select({
@@ -111,11 +111,30 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
         source: r.source,
         status: r.status,
         evidence: r.evidence,
-        match: !!nq && normTerm(r.term).includes(nq),
+        match: !!nq && termHit(normTerm(r.term), nq),
       });
       byConcept.set(r.conceptId, g);
     }
-    return { rows: [...byConcept.values()], counts };
+    let out = [...byConcept.values()];
+    if (nq) {
+      // Short searches (RAN, SDN) match whole words only, as matching does —
+      // "RAN" must not find "transmission". Exact terms first, then other
+      // term matches, then requirements whose label matches.
+      const rank = (g: GlossaryRow) =>
+        g.forms.some((f) => normTerm(f.term) === nq)
+          ? 0
+          : g.forms.some((f) => f.match)
+            ? 1
+            : termHit(normTerm(g.label), nq)
+              ? 2
+              : 3;
+      out = out
+        .map((g) => ({ g, r: rank(g) }))
+        .filter((x) => x.r < 3)
+        .sort((a, b) => a.r - b.r)
+        .map((x) => x.g);
+    }
+    return { rows: out, counts };
   });
 
 export const decideGlossaryFormFn = createServerFn({ method: "POST" })
