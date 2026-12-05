@@ -2718,3 +2718,136 @@ export async function voiceCredentialStatus(
   const has = (p: string) => rows.some((r) => r.provider === p);
   return { serviceAccount: has(VOICE_VERTEX), apiKey: has("google") };
 }
+
+/* ------------------------------------------------------------ embeddings */
+
+/** Vector size every embedding is stored at (pgvector column width). */
+export const EMBED_DIMS = 768;
+const EMBED_BATCH = 100;
+const embedModels = new Map<string, string>();
+
+/** The organisation's provider's embedding model (discovered from the provider's own list). */
+async function embeddingModel(cfg: AiConfig): Promise<string | null> {
+  if (cfg.provider === "openai") return "text-embedding-3-small";
+  if (cfg.provider !== "google" || !cfg.apiKey) return null;
+  const cached = embedModels.get(cfg.apiKey);
+  if (cached) return cached;
+  const res = await fetch(`${GOOGLE_ENDPOINT}?pageSize=1000`, {
+    headers: { "x-goog-api-key": cfg.apiKey },
+  });
+  if (!res.ok) return null;
+  const j = (await res.json()) as {
+    models?: { name: string; supportedGenerationMethods?: string[] }[];
+  };
+  const name = (j.models ?? [])
+    .filter(
+      (m) =>
+        /embedding/i.test(m.name) &&
+        (m.supportedGenerationMethods ?? []).some((x) => /embedContent/i.test(x)),
+    )
+    .map((m) => m.name.replace(/^models\//, ""))
+    .sort()
+    .reverse()
+    .find((n) => n.startsWith("gemini-embedding"));
+  if (name) embedModels.set(cfg.apiKey, name);
+  return name ?? null;
+}
+
+export type AiEmbedResult =
+  { ok: true; vectors: number[][] } | { ok: false; message: string; status?: number };
+
+/**
+ * Embed short texts (search terms, concept names) for meaning search. Runs on
+ * the organisation's own provider key, falls back like every gateway call,
+ * and writes the ai_usage_events ledger per provider request — token counts as
+ * the provider reports them (zero when it reports none). Embeddings carry no
+ * instructions, so untrusted text needs no fence here; it is never sent back
+ * to a model as a prompt.
+ */
+export async function aiEmbed(opts: {
+  orgId: string;
+  feature: string;
+  texts: string[];
+}): Promise<AiEmbedResult> {
+  const run = async (cfg: AiConfig): Promise<AiEmbedResult & { provider?: string }> => {
+    const model = await embeddingModel(cfg);
+    if (!model || !cfg.apiKey)
+      return { ok: false, message: "This provider has no embedding model." };
+    const vectors: number[][] = [];
+    for (let i = 0; i < opts.texts.length; i += EMBED_BATCH) {
+      const batch = opts.texts.slice(i, i + EMBED_BATCH);
+      const startedAt = Date.now();
+      const embedCfg = { ...cfg, model };
+      let res: Response;
+      try {
+        res =
+          cfg.provider === "google"
+            ? await fetch(`${GOOGLE_ENDPOINT}/${model}:batchEmbedContents`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey },
+                body: JSON.stringify({
+                  requests: batch.map((text) => ({
+                    model: `models/${model}`,
+                    content: { parts: [{ text }] },
+                    taskType: "SEMANTIC_SIMILARITY",
+                    outputDimensionality: EMBED_DIMS,
+                  })),
+                }),
+              })
+            : await fetch("https://api.openai.com/v1/embeddings", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${cfg.apiKey}`,
+                },
+                body: JSON.stringify({ model, input: batch, dimensions: EMBED_DIMS }),
+              });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "Network error";
+        await logUsage(opts.feature, embedCfg, opts.orgId, {
+          status: "error",
+          attempt: 1,
+          startedAt,
+          usage: null,
+          message,
+        });
+        return { ok: false, message };
+      }
+      if (!res.ok) {
+        const message = `Embedding request failed (${res.status})`;
+        await logUsage(opts.feature, embedCfg, opts.orgId, {
+          status: "error",
+          attempt: 1,
+          startedAt,
+          usage: null,
+          message,
+        });
+        return { ok: false, message, status: res.status };
+      }
+      const j = (await res.json()) as {
+        embeddings?: { values: number[] }[];
+        data?: { embedding: number[] }[];
+        usage?: { prompt_tokens?: number; total_tokens?: number };
+        usageMetadata?: { promptTokenCount?: number; totalTokenCount?: number };
+      };
+      const got = j.embeddings?.map((e) => e.values) ?? j.data?.map((d) => d.embedding) ?? [];
+      const prompt = j.usage?.prompt_tokens ?? j.usageMetadata?.promptTokenCount ?? 0;
+      await logUsage(opts.feature, embedCfg, opts.orgId, {
+        status: got.length === batch.length ? "ok" : "error",
+        attempt: 1,
+        startedAt,
+        usage: { promptTokens: prompt, completionTokens: 0, totalTokens: prompt },
+        message: got.length === batch.length ? null : "Embedding count mismatch",
+      });
+      if (got.length !== batch.length) return { ok: false, message: "Embedding count mismatch" };
+      vectors.push(...got);
+    }
+    return { ok: true, vectors };
+  };
+  const primary = await resolveAiConfig(opts.orgId);
+  const first = await run(primary);
+  if (first.ok) return first;
+  const fb = await resolveFallbackConfig(opts.orgId, primary);
+  if (fb && (await embeddingModel(fb))) return run({ ...fb, fallback: true });
+  return first;
+}

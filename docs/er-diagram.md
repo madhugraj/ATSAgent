@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-147 tables across 9 domains.
+155 tables across 9 domains.
 
 ## Identity & access
 
@@ -1269,6 +1269,14 @@ erDiagram
 | `candidate_claims` | `candidate_id` | `candidates` | cascade |
 | `candidate_claims` | `org_id` | `organizations` | cascade |
 | `candidate_claims` | `version_id` | `candidate_cv_versions` | cascade |
+| `candidate_competencies` | `candidate_id` | `candidates` | cascade |
+| `candidate_competencies` | `concept_id` | `thesaurus_concepts` | cascade |
+| `candidate_competencies` | `org_id` | `organizations` | cascade |
+| `candidate_competencies` | `version_id` | `candidate_cv_versions` | cascade |
+| `candidate_competency_runs` | `candidate_id` | `candidates` | cascade |
+| `candidate_competency_runs` | `org_id` | `organizations` | cascade |
+| `candidate_competency_runs` | `version_id` | `candidate_cv_versions` | cascade |
+| `candidate_concepts` | `concept_id` | `thesaurus_concepts` | cascade |
 | `candidate_cv_versions` | `candidate_id` | `candidates` | cascade |
 | `candidate_cv_versions` | `org_id` | `organizations` | cascade |
 | `candidate_cv_versions` | `requisition_id` | `requisitions` | no action |
@@ -1293,6 +1301,9 @@ erDiagram
 | `candidate_referrals` | `candidate_id` | `candidates` | cascade |
 | `candidate_referrals` | `org_id` | `organizations` | no action |
 | `candidate_referrals` | `requisition_id` | `requisitions` | no action |
+| `candidate_term_runs` | `candidate_id` | `candidates` | cascade |
+| `candidate_term_runs` | `org_id` | `organizations` | cascade |
+| `candidate_term_runs` | `version_id` | `candidate_cv_versions` | cascade |
 | `candidate_verifications` | `candidate_id` | `candidates` | cascade |
 | `candidate_verifications` | `org_id` | `organizations` | cascade |
 | `candidates` | `org_id` | `organizations` | cascade |
@@ -1309,6 +1320,8 @@ erDiagram
 | `compensation_requests` | `application_id` | `applications` | cascade |
 | `compensation_requests` | `candidate_id` | `candidates` | cascade |
 | `compensation_requests` | `org_id` | `organizations` | cascade |
+| `concept_vectors` | `concept_id` | `thesaurus_concepts` | cascade |
+| `concept_vectors` | `org_id` | `organizations` | cascade |
 | `content_templates` | `org_id` | `organizations` | cascade |
 | `copilot_messages` | `org_id` | `organizations` | cascade |
 | `demand_outlooks` | `generated_by` | `users` | no action |
@@ -1528,6 +1541,9 @@ erDiagram
 | `talent_request_suggestions` | `request_id` | `talent_requests` | cascade |
 | `talent_requests` | `org_id` | `organizations` | no action |
 | `talent_requests` | `requisition_id` | `requisitions` | no action |
+| `term_concept_links` | `concept_id` | `thesaurus_concepts` | cascade |
+| `term_concept_links` | `org_id` | `organizations` | cascade |
+| `term_vectors` | `org_id` | `organizations` | cascade |
 | `thesaurus_concepts` | `client_id` | `master_items` | cascade |
 | `thesaurus_concepts` | `org_id` | `organizations` | cascade |
 | `thesaurus_documents` | `org_id` | `organizations` | cascade |
@@ -1599,6 +1615,9 @@ erDiagram
 | `candidate_archive_items` | — | 15 | (importId+fileHash) |
 | `candidate_assessments` | Candidates & pipeline | 23 | (token) |
 | `candidate_claims` | — | 13 | — |
+| `candidate_competencies` | — | 9 | — |
+| `candidate_competency_runs` | — | 5 | — |
+| `candidate_concepts` | — | 4 | — |
 | `candidate_cv_versions` | — | 15 | — |
 | `candidate_formatted_cvs` | — | 12 | — |
 | `candidate_identity_keys` | — | 7 | — |
@@ -1608,12 +1627,15 @@ erDiagram
 | `candidate_notes` | Candidates & pipeline | 8 | — |
 | `candidate_ownership_events` | Candidates & pipeline | 8 | — |
 | `candidate_referrals` | Candidates & pipeline | 11 | — |
+| `candidate_term_runs` | — | 4 | — |
+| `candidate_terms` | — | 5 | — |
 | `candidate_verifications` | Candidates & pipeline | 11 | — |
 | `candidates` | Candidates & pipeline | 48 | — |
 | `capture_events` | Sourcing & integrations | 10 | — |
 | `comp_knowledge` | Intelligence | 17 | — |
 | `compensation_details` | — | 19 | — |
 | `compensation_requests` | — | 12 | (token) |
+| `concept_vectors` | — | 5 | — |
 | `content_templates` | Requisitions & job content | 16 | — |
 | `copilot_messages` | Intelligence | 7 | — |
 | `demand_outlooks` | — | 4 | — |
@@ -1701,9 +1723,11 @@ erDiagram
 | `studio_agent_versions` | — | 11 | (blueprintId+version) |
 | `talent_request_suggestions` | Candidates & pipeline | 8 | (requestId+candidateId) |
 | `talent_requests` | Candidates & pipeline | 10 | — |
+| `term_concept_links` | — | 4 | — |
+| `term_vectors` | — | 4 | — |
 | `thesaurus_concepts` | — | 8 | — |
 | `thesaurus_documents` | — | 4 | — |
-| `thesaurus_labels` | — | 16 | — |
+| `thesaurus_labels` | — | 18 | — |
 | `thesaurus_relations` | — | 6 | — |
 | `training_eval_results` | — | 13 | — |
 | `training_feedback` | — | 17 | — |

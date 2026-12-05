@@ -410,3 +410,15 @@ describe("competencies count as partial must-have evidence", () => {
     expect(isLikelyMatch(res([hit(1), hit(0.6, true), hit(0.6, true), hit(0)]))).toBe(true);
   });
 });
+
+describe("concept index terms", () => {
+  test("one row per term, strongest kept, blanks dropped", async () => {
+    const { dedupeTerms } = await import("../src/server/candidates/concept-index.server");
+    const out = dedupeTerms([
+      { termNorm: "vran", strength: "listed" as const },
+      { termNorm: "vran", strength: "demonstrated" as const },
+      { termNorm: "x", strength: "listed" as const },
+    ]);
+    expect(out).toEqual([{ termNorm: "vran", strength: "demonstrated" }]);
+  });
+});

@@ -1383,6 +1383,8 @@ export type Keyword = {
   exact: string[];
   /** Searched case-insensitively, whole word. */
   texts: string[];
+  /** Concepts matched through the concept index (src/server/candidates/concept-index.server.ts). */
+  concepts?: string[];
 };
 
 /**
@@ -1403,6 +1405,7 @@ export async function expandKeyword(orgId: string, keyword: string): Promise<Key
       concept: r.label,
       exact: [...new Set([...own.exact, ...r.exact])],
       texts: [...new Set([...own.texts, ...r.texts])].slice(0, 30),
+      concepts: r.concepts,
     };
   } catch (e) {
     log.warn("thesaurus.expand_failed", { org_id: orgId, error: e as Error });
@@ -1412,9 +1415,22 @@ export async function expandKeyword(orgId: string, keyword: string): Promise<Key
 
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * Search reads the concept index once it finds at least what words find on the
+ * recall gate (docs/search-meaning-study.md §7). Switched with matching
+ * (MATCHING in profile-match.server.ts) so both paths agree.
+ */
+export const INDEX_SEARCH = { on: process.env["CONCEPT_INDEX"] === "on" };
+
 /** SQL: the candidate's CV text or skills mention the keyword in any of its forms. */
 export function keywordSql(k: Keyword) {
   const parts = [
+    // The concept index first: what the CV shows, resolved once (no text scan).
+    ...(INDEX_SEARCH.on && k.concepts?.length
+      ? [
+          sql`exists (select 1 from candidate_concepts cc where cc.candidate_id = ${candidates.id} and cc.org_id = ${candidates.orgId} and cc.source <> 'competency' and cc.concept_id = any(${`{${k.concepts.join(",")}}`}::uuid[]))`,
+        ]
+      : []),
     ...k.exact.map(
       (a) =>
         sql`(${candidates.resumeText} ~ ${`\\m${reEscape(a)}\\M`} or exists (select 1 from unnest(${candidates.skills}) s where s ~ ${`\\m${reEscape(a)}\\M`}))`,

@@ -30,6 +30,8 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  real,
+  vector,
 } from "drizzle-orm/pg-core";
 
 /* ------------------------------------------------------------------ enums */
@@ -2375,6 +2377,73 @@ export const candidateCompetencyRuns = pgTable(
     ranAt: timestamp("ran_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("candidate_competency_runs_org_idx").on(t.orgId)],
+);
+
+const candidateRefs = () => ({
+  orgId: uuid("org_id")
+    .notNull()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  candidateId: uuid("candidate_id")
+    .notNull()
+    .references(() => candidates.id, { onDelete: "cascade" }),
+  versionId: uuid("version_id")
+    .notNull()
+    .references(() => candidateCvVersions.id, { onDelete: "cascade" }),
+  claimId: uuid("claim_id")
+    .notNull()
+    .references(() => candidateClaims.id, { onDelete: "cascade" }),
+});
+
+/** What each CV claim shows, named once per accepted CV version (0120). */
+export const candidateTerms = pgTable(
+  "candidate_terms",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ...candidateRefs(),
+    term: text("term").notNull(),
+    termNorm: text("term_norm").notNull(),
+    strength: text("strength").$type<"demonstrated" | "listed" | "inferred">().notNull(),
+    source: text("source").$type<"claim" | "ai">().notNull(),
+  },
+  (t) => [
+    index("candidate_terms_candidate_idx").on(t.orgId, t.candidateId),
+    index("candidate_terms_norm_idx").on(t.orgId, t.termNorm),
+  ],
+);
+
+export const candidateTermRuns = pgTable(
+  "candidate_term_runs",
+  {
+    candidateId: uuid("candidate_id")
+      .primaryKey()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id")
+      .notNull()
+      .references(() => candidateCvVersions.id, { onDelete: "cascade" }),
+    ranAt: timestamp("ran_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("candidate_term_runs_org_idx").on(t.orgId)],
+);
+
+/** The concept index: candidate terms resolved to thesaurus concepts, rebuilt without AI (0120). */
+export const candidateConcepts = pgTable(
+  "candidate_concepts",
+  {
+    ...candidateRefs(),
+    conceptId: uuid("concept_id")
+      .notNull()
+      .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
+    term: text("term").notNull(),
+    strength: text("strength").$type<"demonstrated" | "listed" | "inferred">().notNull(),
+    source: text("source").$type<"claim" | "ai" | "competency" | "meaning">().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.candidateId, t.conceptId] }),
+    index("candidate_concepts_concept_idx").on(t.orgId, t.conceptId),
+  ],
 );
 
 /** Documents the thesaurus has read — each CV or requisition counts once. Ids only. */
@@ -5848,4 +5917,48 @@ export const candidateFormattedCvs = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("candidate_formatted_cvs_candidate_idx").on(t.orgId, t.candidateId, t.createdAt)],
+);
+
+/** Embedding of each distinct CV term per organisation (meaning search, 0121). */
+export const termVectors = pgTable(
+  "term_vectors",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    termNorm: text("term_norm").notNull(),
+    embedding: vector("embedding", { dimensions: 768 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.termNorm] })],
+);
+
+/** Embedding of each thesaurus concept's preferred name (0121). */
+export const conceptVectors = pgTable("concept_vectors", {
+  conceptId: uuid("concept_id")
+    .primaryKey()
+    .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
+  orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  embedding: vector("embedding", { dimensions: 768 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Nearest concept of each CV term above the similarity bar (0121). */
+export const termConceptLinks = pgTable(
+  "term_concept_links",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    termNorm: text("term_norm").notNull(),
+    conceptId: uuid("concept_id")
+      .notNull()
+      .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
+    similarity: real("similarity").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.orgId, t.termNorm, t.conceptId] }),
+    index("term_concept_links_concept_idx").on(t.orgId, t.conceptId),
+  ],
 );
