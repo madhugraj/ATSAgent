@@ -46,6 +46,7 @@ import { usePlatform } from "@/hooks/usePlatform";
 import { listAgentTasks } from "@/lib/agents.functions";
 import { myNotifications } from "@/lib/notifications.functions";
 import { homePoolSummary } from "@/lib/pool.functions";
+import { prefetchHome } from "@/lib/home-prefetch";
 import { getHrPerformance } from "@/lib/hr-performance.functions";
 import { readReturnOnIndividual } from "@/lib/roi.functions";
 import { listAllOrganizations } from "@/lib/platform.functions";
@@ -74,6 +75,8 @@ export const Route = createFileRoute("/")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
+  // Server render only: Home's reads arrive inside the HTML.
+  loader: ({ context }) => prefetchHome(context.queryClient),
   component: Dashboard,
 });
 

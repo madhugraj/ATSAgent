@@ -1,3 +1,4 @@
+import { dehydrate, hydrate, type DehydratedState } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { retryUnlessTimeout, TimedQueryClient } from "./lib/query-client";
 import { routeTree } from "./routeTree.gen";
@@ -23,6 +24,12 @@ export const getRouter = () => {
     context: { queryClient },
     scrollRestoration: true,
     defaultPreloadStaleTime: 0,
+    // Reads a route loader ran during the server render travel inside the HTML
+    // and seed the browser's cache (src/lib/home-prefetch.ts).
+    // (DehydratedState holds `unknown` keys, which the router's serialisable
+    // type cannot prove; the values are plain server-fn results.)
+    dehydrate: () => ({ queries: dehydrate(queryClient) }) as never,
+    hydrate: (d: { queries: DehydratedState }) => hydrate(queryClient, d.queries),
   });
 
   return router;
