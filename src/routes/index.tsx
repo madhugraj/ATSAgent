@@ -25,11 +25,11 @@ import {
 import {
   allScreeningRunsQuery,
   applicationsQuery,
-  candidatesQuery,
+  candidateDirectoryQuery,
   departmentsQuery,
   interviewsQuery,
   latestScores,
-  matchScoresQuery,
+  matchScoreSummariesQuery,
   offersQuery,
   requisitionsQuery,
   screeningQueueCountsQuery,
@@ -185,11 +185,11 @@ function Dashboard() {
   const [queueSearch, setQueueSearch] = useState("");
   const reqs = useQuery(requisitionsQuery);
   const apps = useQuery(applicationsQuery);
-  const scores = useQuery(matchScoresQuery);
+  const scores = useQuery(matchScoreSummariesQuery);
   // The whole talent pool (~3 MB for a large org) and departments feed only the
   // platform analytics below, which only super users see. Organisation users
   // never download them (2026-12-04 RCA).
-  const cands = useQuery({ ...candidatesQuery, enabled: isSuperUser });
+  const cands = useQuery({ ...candidateDirectoryQuery, enabled: isSuperUser });
   const depts = useQuery({ ...departmentsQuery, enabled: isSuperUser });
   const offers = useQuery(offersQuery);
   const interviews = useQuery(interviewsQuery);

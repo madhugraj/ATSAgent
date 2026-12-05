@@ -4,7 +4,7 @@ import { Crown } from "lucide-react";
 
 import {
   applicationsQuery,
-  candidatesQuery,
+  candidateDirectoryQuery,
   departmentsQuery,
   interviewsQuery,
   offersQuery,
@@ -30,7 +30,7 @@ export function LeadershipBoard({ scope }: { scope: "CHRO" | "HR head" }) {
   const apps = useQuery(applicationsQuery);
   const orgCurrency = useOrg().org?.currency || "INR";
   const offers = useQuery(offersQuery);
-  const cands = useQuery(candidatesQuery);
+  const cands = useQuery(candidateDirectoryQuery);
   const depts = useQuery(departmentsQuery);
   const ivs = useQuery(interviewsQuery);
 

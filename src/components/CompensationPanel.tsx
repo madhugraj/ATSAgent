@@ -1,3 +1,4 @@
+import { batchLoader } from "@/lib/batch-loader";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Lock } from "lucide-react";
@@ -11,7 +12,7 @@ import {
 } from "@/lib/compensation.functions";
 import {
   arrangeNegotiationCall,
-  getNegotiation,
+  getNegotiations,
   recordNegotiationCall,
 } from "@/lib/negotiation.functions";
 import { lakhsToRupees } from "@/lib/money";
@@ -29,6 +30,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+
+/** One round trip for every pay discussion a page shows (one per application). */
+const loadNegotiation = batchLoader((applicationIds) =>
+  getNegotiations({ data: { applicationIds } }),
+);
 
 /**
  * Pay figures in the organisation's currency. Rupees are typed and shown in
@@ -408,11 +414,10 @@ function aiCallLine(
 /** The pay discussion for one application: the call brief, the answer, the outcome. */
 export function NegotiationSection({ applicationId }: { applicationId: string }) {
   const { lpa, parse, toField, unit, rule } = usePay();
-  const load = useServerFn(getNegotiation);
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["negotiation", applicationId],
-    queryFn: () => load({ data: { applicationId } }),
+    queryFn: () => loadNegotiation(applicationId),
   });
   const [briefOpen, setBriefOpen] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -882,10 +887,9 @@ export function NegotiationOutcomeDialog({
 }) {
   const { lpa, parse, toField, unit, rule } = usePay();
   const save = useServerFn(recordNegotiationCall);
-  const load = useServerFn(getNegotiation);
   const known = useQuery({
     queryKey: ["negotiation", applicationId],
-    queryFn: () => load({ data: { applicationId: applicationId! } }),
+    queryFn: () => loadNegotiation(applicationId!),
     enabled: !!applicationId,
   });
   const heard = known.data?.id === negotiationId ? known.data.callOutcome : null;
