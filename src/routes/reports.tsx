@@ -6,11 +6,11 @@ import { sourceLabel } from "@/lib/job-channels";
 
 import {
   applicationsQuery,
-  candidatesQuery,
+  candidateDirectoryQuery,
   departmentsQuery,
   interviewsQuery,
   latestScores,
-  matchScoresQuery,
+  matchScoreSummariesQuery,
   offersQuery,
   requisitionsQuery,
 } from "@/lib/data";
@@ -112,8 +112,8 @@ function Reports() {
   const slaDays = org?.hiring_sla_days ?? DEFAULT_HIRING_SLA_DAYS;
   const apps = useQuery(applicationsQuery);
   const reqs = useQuery(requisitionsQuery);
-  const cands = useQuery(candidatesQuery);
-  const scores = useQuery(matchScoresQuery);
+  const cands = useQuery(candidateDirectoryQuery);
+  const scores = useQuery(matchScoreSummariesQuery);
   const depts = useQuery(departmentsQuery);
   const offers = useQuery(offersQuery);
   const ivs = useQuery(interviewsQuery);

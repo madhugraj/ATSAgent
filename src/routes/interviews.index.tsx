@@ -10,11 +10,11 @@ import { CalendarPlus, Loader2, Lock, Video } from "lucide-react";
 
 import {
   applicationsQuery,
-  candidatesQuery,
+  candidateDirectoryQuery,
   evaluationsQuery,
   interviewsQuery,
   latestScores,
-  matchScoresQuery,
+  matchScoreSummariesQuery,
   requisitionsQuery,
 } from "@/lib/data";
 import { scheduleInterview, submitScorecard } from "@/lib/interviews.functions";
@@ -88,9 +88,9 @@ function localInputValue(date: Date) {
 function Interviews() {
   const qc = useQueryClient();
   const apps = useQuery(applicationsQuery);
-  const cands = useQuery(candidatesQuery);
+  const cands = useQuery(candidateDirectoryQuery);
   const reqs = useQuery(requisitionsQuery);
-  const scores = useQuery(matchScoresQuery);
+  const scores = useQuery(matchScoreSummariesQuery);
   const ivs = useQuery(interviewsQuery);
   const confirmFn = useServerFn(roundConfirmations);
   const roundIds = (ivs.data ?? [])

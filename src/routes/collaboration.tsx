@@ -9,7 +9,7 @@ import { requireRouteCapability } from "@/lib/route-guard";
 import { useMe } from "@/hooks/useMe";
 import { useOrg } from "@/hooks/useOrg";
 import {
-  candidatesQuery,
+  candidateDirectoryQuery,
   referralsQuery,
   requisitionsQuery,
   talentRequestsQuery,
@@ -71,7 +71,7 @@ function Collaboration() {
   const refs = useQuery(referralsQuery);
   const requests = useQuery(talentRequestsQuery);
   const suggestions = useQuery(talentSuggestionsQuery);
-  const cands = useQuery(candidatesQuery);
+  const cands = useQuery(candidateDirectoryQuery);
   const reqs = useQuery(requisitionsQuery);
 
   const answer = useServerFn(respondReferral);

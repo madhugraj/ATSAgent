@@ -163,9 +163,40 @@ export const listLatestJdStatuses = createServerFn({ method: "POST" })
     }));
   });
 
+/** Fields a page needs to name, find and group candidates (no CV, pay or links). */
+const DIRECTORY_FIELDS = [
+  "id",
+  "orgId",
+  "fullName",
+  "email",
+  "phone",
+  "location",
+  "experienceYears",
+  "currentEmployer",
+  "skills",
+  "source",
+  "ownerId",
+  "createdAt",
+  "isInternal",
+  "employeeId",
+] as const;
+
 export const listCandidates = createServerFn({ method: "POST" })
   .middleware([requireOrg])
-  .handler(async ({ context }) => snakeRows((await loadPoolCandidates(context.orgId)) as never));
+  .validator((d: unknown) =>
+    z.object({ view: z.enum(["list", "directory"]).default("list") }).parse(d ?? {}),
+  )
+  .handler(async ({ data, context }) => {
+    const rows = await loadPoolCandidates(context.orgId);
+    if (data.view === "list") return snakeRows(rows as never);
+    // Directory pages (home, interviews, offers, reports…) only name and group
+    // people; 2026-12-05 baseline: Interviews pulled ~900 KB of list rows.
+    return snakeRows(
+      rows.map((r) =>
+        Object.fromEntries(DIRECTORY_FIELDS.filter((k) => k in r).map((k) => [k, r[k]])),
+      ),
+    );
+  });
 
 /* --------------------------------------------------- ⌘K global search */
 
@@ -314,11 +345,35 @@ export const listApplications = createServerFn({ method: "POST" })
 
 export const listMatchScores = createServerFn({ method: "POST" })
   .middleware([requireOrg])
-  .handler(async ({ context }) => {
+  .validator((d: unknown) => z.object({ slim: z.boolean().default(false) }).parse(d ?? {}))
+  .handler(async ({ data, context }) => {
     // Every consumer reads the latest score per application (latestScores);
     // re-scores kept every historical row on the wire.
+    // `slim` drops the long text and JSON (rationale, skills lists, weights,
+    // career metrics): pages that only rank or count need the numbers (~600 KB
+    // of the home page's ~1 MB on 2026-12-05). The model id never leaves the
+    // server (AGENTS.md).
+    const { model: _model, ...all } = getTableColumns(matchScores);
+    const columns = data.slim
+      ? {
+          id: matchScores.id,
+          applicationId: matchScores.applicationId,
+          orgId: matchScores.orgId,
+          skillsScore: matchScores.skillsScore,
+          experienceScore: matchScores.experienceScore,
+          careerScore: matchScores.careerScore,
+          impactScore: matchScores.impactScore,
+          innovationScore: matchScores.innovationScore,
+          educationScore: matchScores.educationScore,
+          socialScore: matchScores.socialScore,
+          overallScore: matchScores.overallScore,
+          recommendation: matchScores.recommendation,
+          recruiterOverride: matchScores.recruiterOverride,
+          computedAt: matchScores.computedAt,
+        }
+      : all;
     const rows = await db
-      .selectDistinctOn([matchScores.applicationId])
+      .selectDistinctOn([matchScores.applicationId], columns)
       .from(matchScores)
       .where(eq(matchScores.orgId, context.orgId))
       .orderBy(matchScores.applicationId, desc(matchScores.computedAt));
