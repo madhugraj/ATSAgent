@@ -600,6 +600,8 @@ async function aiJsonValidated<T>(opts: {
   schema?: SchemaLike<T>;
   /** Ledger slug for the AI spend log — see AI_FEATURES in src/server/ai-usage.ts. */
   feature: string;
+  /** Give up after this long (default 120 s); a timeout fails over to the secondary. */
+  timeoutMs?: number;
 }): Promise<AiJsonResult<T>> {
   if (!opts.schema) return aiJsonOnce(opts, 1);
 
@@ -659,6 +661,8 @@ async function aiJsonOnce<T>(
     /** Force a provider/model instead of the saved setting (used by "Test model"). */
     config?: AiConfig;
     feature: string;
+    /** Give up after this long (default 120 s); a timeout fails over to the secondary. */
+    timeoutMs?: number;
   },
   attempt: number,
 ): Promise<AiJsonResult<T>> {
@@ -688,6 +692,7 @@ async function aiJsonOnce<T>(
         search: false,
         images,
         docs,
+        timeoutMs: opts.timeoutMs,
       });
     } catch (e) {
       const message = `AI request failed: ${(e as Error).message}`;
@@ -773,7 +778,12 @@ async function aiJsonOnce<T>(
         system: `${opts.system}\nRespond with a single raw JSON object and nothing else.`,
         messages: [{ role: "user", content }],
       };
-      res = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body) });
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000),
+      });
     } else {
       const userContent: unknown[] = [{ type: "text", text: opts.prompt }];
       for (const image of images) {
@@ -802,7 +812,12 @@ async function aiJsonOnce<T>(
           { role: "user", content: userContent },
         ],
       };
-      res = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body) });
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 120_000),
+      });
     }
   } catch (e) {
     const message = `AI request failed: ${(e as Error).message}`;
@@ -876,7 +891,13 @@ async function callGoogleStream(
   cfg: AiConfig,
   system: string,
   prompt: string,
-  opts: { json: boolean; search: boolean; images?: AiImage[]; docs?: AiDoc[] },
+  opts: {
+    json: boolean;
+    search: boolean;
+    images?: AiImage[];
+    docs?: AiDoc[];
+    timeoutMs?: number | undefined;
+  },
 ) {
   const parts: unknown[] = [{ text: prompt }];
   for (const image of opts.images ?? []) {
@@ -903,7 +924,7 @@ async function callGoogleStream(
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey ?? "" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(opts.search ? RESEARCH_TIMEOUT_MS : 120_000),
+      signal: AbortSignal.timeout(opts.search ? RESEARCH_TIMEOUT_MS : (opts.timeoutMs ?? 120_000)),
     },
   );
 }

@@ -10,6 +10,7 @@ import { and, eq } from "drizzle-orm";
 import { aiSettings, aiUsageEvents, organizations } from "../drizzle/schema";
 import {
   aiAgentStep,
+  aiJson,
   resetFailoverBreaker,
   shouldFailOver,
   writeProviderKey,
@@ -171,6 +172,41 @@ describe("AI fallback provider", () => {
     expect((await step()).ok).toBe(true);
     const hosts = stubProviders(503);
     await step();
+    expect(hosts).toEqual(["generativelanguage.googleapis.com", "api.anthropic.com"]);
+  });
+
+  test("a primary that hangs past the call's timeout is served by the fallback", async () => {
+    const hosts: string[] = [];
+    globalThis.fetch = ((url: string, init?: RequestInit) => {
+      const u = String(url);
+      hosts.push(new URL(u).host);
+      if (u.includes("generativelanguage.googleapis.com"))
+        // Never answers; only the timeout signal ends it.
+        return new Promise((_, reject) =>
+          init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
+        );
+      const sse = [
+        { type: "message_start", message: { usage: { input_tokens: 5 } } },
+        {
+          type: "content_block_delta",
+          delta: { type: "text_delta", text: '{"name":"from the fallback"}' },
+        },
+        { type: "message_delta", usage: { output_tokens: 3 } },
+      ]
+        .map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
+        .join("");
+      return Promise.resolve(new Response(sse, { status: 200 }));
+    }) as typeof fetch;
+    const started = Date.now();
+    const res = await aiJson<{ name: string }>({
+      orgId,
+      feature: "resume_parse",
+      system: "s",
+      prompt: "p",
+      timeoutMs: 300,
+    });
+    expect(res.ok && res.data.name).toBe("from the fallback");
+    expect(Date.now() - started).toBeLessThan(5_000);
     expect(hosts).toEqual(["generativelanguage.googleapis.com", "api.anthropic.com"]);
   });
 
