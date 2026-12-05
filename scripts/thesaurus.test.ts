@@ -337,3 +337,42 @@ describe("low-confidence check rules", () => {
     expect(cosine(new Map(), new Map([["b", 1]]))).toBeNull();
   });
 });
+
+describe("label confidence", () => {
+  const base = {
+    trust: "evidence",
+    source: "cv_pair",
+    type: "abbreviation",
+    evidence: 1,
+    decided: false,
+  };
+  test("a person's decision is final", async () => {
+    const { labelConfidence } = await import("../src/lib/thesaurus-confidence");
+    expect(labelConfidence({ ...base, trust: "approved", decided: true }).score).toBe(100);
+    expect(labelConfidence({ ...base, trust: "blocked" }).score).toBe(0);
+  });
+  test("evidence moves the score and every point has a reason", async () => {
+    const { labelConfidence } = await import("../src/lib/thesaurus-confidence");
+    const unchecked = labelConfidence(base);
+    const confirmed = labelConfidence({
+      ...base,
+      signals: {
+        web: { standard: true, category: "skill", otherMeanings: ["x"] },
+        pool: { fullCvs: 5, abbrOnlyCvs: 40, similarity: 0.5 },
+        jdMentions: 2,
+      },
+    });
+    const ambiguous = labelConfidence({
+      ...base,
+      signals: {
+        web: { standard: true, category: "skill", otherMeanings: ["Pull Request"] },
+        pool: { fullCvs: 2, abbrOnlyCvs: 50, similarity: 0.05 },
+      },
+    });
+    expect(confirmed.score).toBeGreaterThan(75);
+    expect(ambiguous.score).toBeLessThan(confirmed.score);
+    expect(unchecked.score).toBeLessThan(confirmed.score);
+    for (const c of [unchecked, confirmed, ambiguous])
+      expect(c.reasons.reduce((n, r) => n + r.points, 0)).toBe(c.score);
+  });
+});
