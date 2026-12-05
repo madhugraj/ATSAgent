@@ -363,6 +363,8 @@ export type Resolved = {
   exact: string[];
   /** Translations per language, searched only in CVs written in that language. */
   byLang: Record<string, string[]>;
+  /** Case-insensitive labels as written, every language (for database search). */
+  texts: string[];
   concepts: string[];
 };
 
@@ -416,7 +418,8 @@ export function foldLabels(rows: LabelRow[]): Omit<Resolved, "concepts"> {
       const xs = (byLang[r.lang] ??= []);
       if (!xs.includes(r.textNorm)) xs.push(r.textNorm);
     }
-  return { terms, exact, byLang };
+  const texts = [...new Set(ok.filter((r) => !r.caseSensitive).map((r) => r.text))];
+  return { terms, exact, byLang, texts };
 }
 
 /** Search terms for each linked requirement of a requisition. */
@@ -697,4 +700,59 @@ export async function buildThesaurus(orgId: string) {
     langs,
   );
   return { ...pairs, requisitions: profiles.length, links, languages: langs, translations };
+}
+
+/* ------------------------------------------------- keyword search (shared) */
+
+export type Keyword = {
+  /** What was asked for. */
+  asked: string;
+  /** The thesaurus concept it names, when there is one. */
+  concept: string | null;
+  /** Searched as written, whole word (abbreviations). */
+  exact: string[];
+  /** Searched case-insensitively, whole word. */
+  texts: string[];
+};
+
+/**
+ * One keyword as every search should read it: through the organisation's
+ * thesaurus ("RAN" → Radio Access Network, RAN), or on its own when the
+ * thesaurus does not know it. Abbreviations always match as written.
+ */
+export async function expandKeyword(orgId: string, keyword: string): Promise<Keyword> {
+  const k = keyword.trim();
+  const own: Keyword = isAbbreviation(k)
+    ? { asked: k, concept: null, exact: [k], texts: [] }
+    : { asked: k, concept: null, exact: [], texts: [k] };
+  try {
+    const r = await resolveText(orgId, k);
+    if (!r) return own;
+    return {
+      asked: k,
+      concept: r.label,
+      exact: [...new Set([...own.exact, ...r.exact])],
+      texts: [...new Set([...own.texts, ...r.texts])].slice(0, 30),
+    };
+  } catch (e) {
+    log.warn("thesaurus.expand_failed", { org_id: orgId, error: e as Error });
+    return own;
+  }
+}
+
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** SQL: the candidate's CV text or skills mention the keyword in any of its forms. */
+export function keywordSql(k: Keyword) {
+  const parts = [
+    ...k.exact.map(
+      (a) =>
+        sql`(${candidates.resumeText} ~ ${`\\m${reEscape(a)}\\M`} or exists (select 1 from unnest(${candidates.skills}) s where s ~ ${`\\m${reEscape(a)}\\M`}))`,
+    ),
+    ...k.texts.map(
+      (t) =>
+        sql`(${candidates.resumeText} ~* ${`\\m${reEscape(t)}\\M`} or exists (select 1 from unnest(${candidates.skills}) s where s ~* ${`\\m${reEscape(t)}\\M`}))`,
+    ),
+  ];
+  return parts.length ? sql`(${sql.join(parts, sql` or `)})` : sql`false`;
 }
