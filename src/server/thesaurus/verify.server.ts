@@ -223,7 +223,7 @@ type Unit = {
 };
 
 /** Concepts with unchecked low-confidence labels. */
-async function unchecked(orgId: string, limit: number): Promise<Unit[]> {
+async function unchecked(orgId: string, limit: number, skip: string[] = []): Promise<Unit[]> {
   const rows = rowsOf<{
     concept_id: string;
     concept: string;
@@ -238,6 +238,7 @@ async function unchecked(orgId: string, limit: number): Promise<Unit[]> {
         where l.org_id = ${orgId}::uuid and l.trust in ('suggested', 'evidence') and l.type <> 'hidden'
           and l.source <> 'person' and l.decided_by is null and l.checked_at is null
           and k.kind not in ('language', 'organisation')
+          ${skip.length ? sql`and l.concept_id::text <> all(${`{${skip.join(",")}}`}::text[])` : sql``}
         order by l.concept_id limit ${limit}
       )
       select l.concept_id, k.label as concept, l.id, l.text, l.type
@@ -262,8 +263,10 @@ async function unchecked(orgId: string, limit: number): Promise<Unit[]> {
 export async function verifyLabels(orgId: string, opts: { batches?: number } = {}) {
   const { aiResearchJson, INJECTION_RULES, untrusted } = await import("@/lib/ai-gateway.server");
   const out = { checked: 0, promoted: 0, blocked: 0, left: 0, split: 0 };
+  const skip: string[] = [];
+  let failures = 0;
   for (let b = 0; b < (opts.batches ?? Infinity); b++) {
-    const units = await unchecked(orgId, VERIFY_BATCH);
+    const units = await unchecked(orgId, VERIFY_BATCH, skip);
     if (!units.length) break;
     const lines = units.map((u, i) => {
       const abbrs = u.labels.filter((l) => l.type === "abbreviation").map((l) => l.text);
@@ -299,7 +302,10 @@ export async function verifyLabels(orgId: string, opts: { batches?: number } = {
     const parsed = res.ok ? Research.safeParse(res.data) : null;
     if (!parsed?.success) {
       log.warn("thesaurus.verify_failed", { org_id: orgId });
-      break;
+      // Skip this batch for the rest of the run; stop after repeated failures.
+      skip.push(...units.map((u) => u.conceptId));
+      if (++failures >= 3) break;
+      continue;
     }
     const web = new Map(parsed.data.items.map((it) => [it.i, it]));
     for (const [i, u] of units.entries()) {
@@ -396,10 +402,21 @@ async function splitLabel(
 /**
  * Remove labels that add nothing (no AI): a translation spelled like the
  * concept's English label, an abbreviation repeated under other languages (it
- * is the same in every language), and the lower-case twin of an abbreviation
- * (abbreviations match as written). A person's labels stay.
+ * is the same in every language), and a case-insensitive copy spelled exactly
+ * like an abbreviation. A copy in another case stays: CVs write "K8s" where
+ * the abbreviation is "K8S", and the abbreviation only matches as written. A person's labels stay.
  */
 export async function dedupeLabels(orgId: string) {
+  // Mixed-case names stored as abbreviations (MySQL, GitHub) match in any case.
+  await db.execute(sql`
+    delete from thesaurus_labels t
+    where t.org_id = ${orgId}::uuid and t.case_sensitive and regexp_replace(t.text, 's$', '') ~ '[a-z]'
+      and exists (select 1 from thesaurus_labels e where e.org_id = t.org_id and e.concept_id = t.concept_id
+        and e.lang = t.lang and not e.case_sensitive and e.text_norm = t.text_norm)`);
+  await db.execute(sql`
+    update thesaurus_labels set case_sensitive = false,
+      type = case when type = 'abbreviation' then 'synonym' else type end, updated_at = now()
+    where org_id = ${orgId}::uuid and case_sensitive and regexp_replace(text, 's$', '') ~ '[a-z]'`);
   await db.execute(sql`
     delete from thesaurus_labels t
     where t.org_id = ${orgId}::uuid and t.source <> 'person' and t.decided_by is null and (
@@ -408,7 +425,7 @@ export async function dedupeLabels(orgId: string) {
           and e.lang = 'en' and e.text_norm = t.text_norm and e.case_sensitive = t.case_sensitive))
       or (not t.case_sensitive and exists (
         select 1 from thesaurus_labels a where a.org_id = t.org_id and a.concept_id = t.concept_id
-          and a.case_sensitive and a.text_norm = t.text_norm and a.trust <> 'blocked'))
+          and a.case_sensitive and a.text = t.text and a.trust <> 'blocked'))
     )`);
 }
 

@@ -48,8 +48,13 @@ export function usableLabel(l: { trust: string; source: string }): boolean {
 
 const ABBR = /^[A-Z][A-Za-z0-9&/-]{1,7}$/;
 /** Abbreviation shape: 2–8 characters, starts with a capital, at least 2 capitals. */
+/**
+ * An initialism matched exactly as written (RAN, SAP, IT, KPIs). Mixed-case
+ * product names (MySQL, GitHub, PyTorch) are not: CVs write them in any case,
+ * so they match case-insensitively like any other name.
+ */
 export function isAbbreviation(s: string): boolean {
-  return ABBR.test(s) && s.replace(/[^A-Z]/g, "").length >= 2;
+  return ABBR.test(s) && s.replace(/[^A-Z]/g, "").length >= 2 && !/[a-z]/.test(s.replace(/s$/, ""));
 }
 
 /* ---------------------------------------------------------------- writes */
@@ -1169,6 +1174,8 @@ export async function tidyConcepts(orgId: string) {
         inArray(sql`lower(${thesaurusConcepts.label})`, languageNames),
       ),
     );
+  const { dedupeLabels } = await import("./verify.server");
+  await dedupeLabels(orgId);
   // New spellings on a name that is not a skill are blocked too.
   await blockOrganisationLabels(orgId);
   // Common one-word spellings.
