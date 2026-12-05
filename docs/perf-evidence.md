@@ -17,7 +17,42 @@ This is the proof for each performance claim in `docs/perf-fix-plan.md`, with th
 - Local data is 44 candidates; production has 1,523. Bytes grow with pool size, so production gains on the list pages are larger than shown here.
 - Production itself can't be measured until GCP is back. Re-run the same script against `www.scouts.yavar.ai` after the Monday deploy.
 
-## Page results
+## Production-size results: Manning Global (1,523 candidates)
+
+These are the headline numbers. The run uses a copy of the local `atsagent_manning` database: 1,523 candidates and 9.3 MB of CV text, the same size as production. It compares three production builds: **before** (`3ad7223a`), **after** (all perf PRs) and **+ compression** (#196). Each figure is the median of warm rounds 2–3, signed in as a platform super-admin. Raw data: `docs/perf-evidence/manning/`.
+
+### Data ready on a 9 Mbit/s / 60 ms network
+
+| Page           | Before    | After perf PRs | + compression | Overall           |
+| -------------- | --------- | -------------- | ------------- | ----------------- |
+| Talent pool    | 13,340 ms | 1,381 ms       | **936 ms**    | 14× faster        |
+| Home           | 10,418 ms | 3,776 ms       | **1,722 ms**  | 6× faster         |
+| Candidate page | 2,576 ms  | 1,436 ms       | **978 ms**    | 2.6× faster       |
+| Requisitions   | 588 ms    | 620 ms         | 538 ms        | unchanged         |
+| Desk           | 689 ms    | 771 ms         | 736 ms        | unchanged (noise) |
+
+### Bytes on the wire per page (JS, CSS and data, from Chrome's network events)
+
+| Page           | Before    | Now    |
+| -------------- | --------- | ------ |
+| Home           | 10,983 KB | 886 KB |
+| Talent pool    | 9,653 KB  | 190 KB |
+| Candidate page | 1,708 KB  | 239 KB |
+
+### Localhost (no network)
+
+| Page        | Before   | Now    |
+| ----------- | -------- | ------ |
+| Talent pool | 4,799 ms | 244 ms |
+| Home        | 1,390 ms | 573 ms |
+
+Compression adds about 30 ms of CPU per page on localhost and saves seconds over a real network.
+
+**Interviews, Offers and Reports** redirect to Home for this Manning user (their workflow does not include those pages). Their rows in the raw files therefore measure Home and are not reported.
+
+**Compression is lossless:** `compress.test.ts` decompresses gzip output and compares it to the original. A JS bundle fetched as br, gzip and identity decompresses to byte-identical files (`cmp`).
+
+## Small-org results (Yavar, 44 candidates)
 
 ### Throttled network (what a remote user sees)
 
@@ -109,19 +144,19 @@ All tests behind these claims, run on the merged code: `docs/perf-evidence/ev-te
 
 ## Where latency is still left (measured, largest first)
 
-1. **No compression.**
-   - The data calls on five pages total 1,637 KB; gzip would send **266 KB (6× less)** and brotli 238 KB.
-   - First-visit JavaScript is 1,192 KB across 41 files, about 2.1 MB → 0.6 MB gzipped across all bundles.
-   - On the throttled network that is roughly 1 s off the home page alone. It needs checking whether production's load balancer already compresses (`curl -sI -H 'accept-encoding: gzip' https://www.scouts.yavar.ai/` on Monday). If not, add compression in `src/server.ts`.
-2. **Too many calls per page.**
+1. ~~No compression~~ **fixed in #196** (results above).
+2. **Home still sends 2.1 MB to platform super-admins.**
+   - 1.9 MB of it is the candidate directory, which Home loads only for super-admins. It feeds the duplicate, hygiene and source cards and the suggestions.
+   - Moving those counts into one server-side summary would remove it. It is ~250 KB on the wire now that it is compressed, but it is still the largest item.
+3. **Too many calls per page.**
    - The home page makes 20 calls and the candidate page 29.
    - Each call costs 30–60 ms of round trip and request overhead against 7 ms of server work.
    - Combining the home page's lists into one summary call (Phase 2's home-summary item) and merging the candidate page's 5 `getCandidateRecords` calls would remove most of that.
-3. **`myNotifications` on every page.** It runs 9 database queries one after another and polls. Running them in parallel, or caching per user for 15 s, takes it off the critical path.
-4. **AI time.**
+4. **`myNotifications` on every page.** It runs 9 database queries one after another and polls. Running them in parallel, or caching per user for 15 s, takes it off the critical path.
+5. **AI time.**
    - A score takes 8.8 s at the median and 21 s for the slowest 5%, of 417 local calls. The prompt averages 3.7k tokens, but the answer is about 840 tokens.
    - Shorter rationale and highlight fields would cut the time roughly in proportion. This changes what recruiters see, so it is a product decision.
-5. **Cold start.** The first request after a deploy compiles routes. Pre-warming the main routes in the startup probe would hide that from the first user.
+6. **Cold start.** The first request after a deploy compiles routes. Pre-warming the main routes in the startup probe would hide that from the first user.
 
 ## Reproduce
 
