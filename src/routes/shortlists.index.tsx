@@ -43,7 +43,12 @@ function ShortlistsPage() {
                 <div className="truncate font-medium">{r.title}</div>
                 <div className="num text-xs text-muted-foreground">{r.code}</div>
               </div>
-              <MatchFunnelStatus funnel={r.funnel} runStatus={r.runStatus} />
+              <MatchFunnelStatus
+                funnel={r.funnel}
+                runStatus={r.runStatus}
+                weightsStale={r.weightsStale}
+                lastRunAt={r.lastRunAt}
+              />
               <MatchFunnelStats funnel={r.funnel} />
             </Link>
           ))}

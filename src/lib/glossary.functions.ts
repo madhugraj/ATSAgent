@@ -1,0 +1,233 @@
+/**
+ * Glossary page — the organisation thesaurus (docs/org-glossary-plan.md): its
+ * concepts and the labels they are written with. The HR head or CBO approves,
+ * blocks or adds labels; recruiters may look. Every query is scoped to the
+ * organisation; decisions are audited.
+ */
+import { createServerFn } from "@tanstack/react-start";
+import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { z } from "zod";
+
+import { thesaurusConcepts, thesaurusLabels } from "@db/schema";
+import { db } from "../server/db";
+import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
+import { normTerm, termHit } from "./term-norm";
+
+const READERS: AppRole[] = ["recruiter", "hr_head", "president_cbo"];
+const DECIDERS: AppRole[] = ["hr_head", "president_cbo"];
+
+export type GlossaryLabel = {
+  id: string;
+  text: string;
+  lang: string;
+  type: string;
+  trust: string;
+  source: string;
+  evidence: number;
+  /** The label matches the search text. */
+  match: boolean;
+};
+export type GlossaryRow = { conceptId: string; label: string; labels: GlossaryLabel[] };
+
+const View = z.enum(["review", "all", "approved", "blocked"]);
+
+export const listGlossaryFn = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((d: unknown) =>
+    z.object({ view: View.default("all"), q: z.string().max(80).default("") }).parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    await assertRole(context.userId, context.orgId, READERS);
+    const q = data.q.trim();
+    const nq = normTerm(q);
+    const trustFilter =
+      data.view === "review"
+        ? eq(thesaurusLabels.trust, "suggested")
+        : data.view === "approved"
+          ? eq(thesaurusLabels.trust, "approved")
+          : data.view === "blocked"
+            ? eq(thesaurusLabels.trust, "blocked")
+            : undefined;
+    const where = [
+      eq(thesaurusLabels.orgId, context.orgId),
+      eq(thesaurusConcepts.orgId, context.orgId),
+    ];
+    // A search looks through every label, whatever view is open.
+    if (q) {
+      const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push(or(ilike(thesaurusConcepts.label, like), ilike(thesaurusLabels.text, like))!);
+    } else if (trustFilter) where.push(trustFilter);
+    const hits = await db
+      .select({ id: thesaurusConcepts.id })
+      .from(thesaurusLabels)
+      .innerJoin(thesaurusConcepts, eq(thesaurusConcepts.id, thesaurusLabels.conceptId))
+      .where(and(...where))
+      .groupBy(thesaurusConcepts.id)
+      .orderBy(desc(sql`max(${thesaurusLabels.evidence})`))
+      .limit(q ? 500 : 150);
+    const counts = (await db
+      .select({ trust: thesaurusLabels.trust, n: sql<number>`count(*)::int` })
+      .from(thesaurusLabels)
+      .where(eq(thesaurusLabels.orgId, context.orgId))
+      .groupBy(thesaurusLabels.trust)) as { trust: string; n: number }[];
+    const ids = hits.map((h) => h.id);
+    if (!ids.length) return { rows: [] as GlossaryRow[], counts };
+    const labelWhere = [
+      eq(thesaurusLabels.orgId, context.orgId),
+      inArray(thesaurusLabels.conceptId, ids),
+    ];
+    if (!q && trustFilter) labelWhere.push(trustFilter);
+    const rows = await db
+      .select({
+        conceptId: thesaurusConcepts.id,
+        label: thesaurusConcepts.label,
+        id: thesaurusLabels.id,
+        text: thesaurusLabels.text,
+        cs: thesaurusLabels.caseSensitive,
+        lang: thesaurusLabels.lang,
+        type: thesaurusLabels.type,
+        trust: thesaurusLabels.trust,
+        source: thesaurusLabels.source,
+        evidence: thesaurusLabels.evidence,
+      })
+      .from(thesaurusLabels)
+      .innerJoin(thesaurusConcepts, eq(thesaurusConcepts.id, thesaurusLabels.conceptId))
+      .where(and(...labelWhere))
+      .orderBy(desc(thesaurusLabels.evidence));
+    const byConcept = new Map<string, GlossaryRow>(
+      ids.map((id) => [id, { conceptId: id, label: "", labels: [] }]),
+    );
+    for (const r of rows) {
+      const g = byConcept.get(r.conceptId)!;
+      g.label = r.label;
+      g.labels.push({
+        id: r.id,
+        text: r.text,
+        lang: r.lang,
+        type: r.type,
+        trust: r.trust,
+        source: r.source,
+        evidence: r.evidence,
+        // Abbreviations match the search as one word (RAN), other labels as words.
+        match:
+          !!nq && (r.cs ? r.text.toLowerCase() === q.toLowerCase() : termHit(normTerm(r.text), nq)),
+      });
+    }
+    let out = [...byConcept.values()].filter((g) => g.labels.length);
+    if (nq) {
+      // Exact label first, then other label matches, then concept-name matches.
+      const rank = (g: GlossaryRow) =>
+        g.labels.some((l) => normTerm(l.text) === nq)
+          ? 0
+          : g.labels.some((l) => l.match)
+            ? 1
+            : termHit(normTerm(g.label), nq)
+              ? 2
+              : 3;
+      out = out
+        .map((g) => ({ g, r: rank(g) }))
+        .filter((x) => x.r < 3)
+        .sort((a, b) => a.r - b.r)
+        .map((x) => x.g);
+    }
+    return { rows: out, counts };
+  });
+
+export const decideGlossaryFormFn = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((d: unknown) =>
+    z
+      .object({
+        ids: z.array(z.string().uuid()).min(1).max(200),
+        status: z.enum(["approved", "blocked", "suggested"]),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    await assertRole(
+      context.userId,
+      context.orgId,
+      DECIDERS,
+      "Only the HR head or the CBO can approve or block glossary terms.",
+    );
+    const changed = await db
+      .update(thesaurusLabels)
+      .set({
+        trust: data.status,
+        decidedBy: context.userId,
+        decidedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(thesaurusLabels.orgId, context.orgId), inArray(thesaurusLabels.id, data.ids)))
+      .returning({ id: thesaurusLabels.id, text: thesaurusLabels.text });
+    const { writeAudit } = await import("../server/audit");
+    await writeAudit({
+      actor: context.memberEmail ?? context.userId,
+      orgId: context.orgId,
+      actorUserId: context.userId,
+      action: `glossary.label_${data.status}`,
+      entityType: "thesaurus_label",
+      detail: { labels: changed.map((c) => c.text) },
+    });
+    return { changed: changed.length };
+  });
+
+export const addGlossaryFormFn = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((d: unknown) =>
+    z
+      .object({
+        label: z.string().trim().min(2).max(200),
+        term: z.string().trim().min(2).max(80),
+        lang: z
+          .string()
+          .regex(/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/)
+          .default("en"),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    await assertRole(
+      context.userId,
+      context.orgId,
+      DECIDERS,
+      "Only the HR head or the CBO can add glossary terms.",
+    );
+    const t = await import("../server/thesaurus/thesaurus.server");
+    const conceptId = await t.upsertConcept(context.orgId, data.label);
+    // A person's own labels are approved as added; an abbreviation stays case-sensitive.
+    await t.addLabels(context.orgId, conceptId, [
+      { text: data.label, type: "preferred", source: "person", trust: "approved" },
+      {
+        text: data.term,
+        type: t.isAbbreviation(data.term)
+          ? "abbreviation"
+          : data.lang === "en"
+            ? "synonym"
+            : "translation",
+        lang: data.lang,
+        source: "person",
+        trust: "approved",
+      },
+    ]);
+    await db
+      .update(thesaurusLabels)
+      .set({ trust: "approved", decidedBy: context.userId, decidedAt: new Date() })
+      .where(
+        and(
+          eq(thesaurusLabels.orgId, context.orgId),
+          eq(thesaurusLabels.conceptId, conceptId),
+          inArray(thesaurusLabels.textNorm, [normTerm(data.label), normTerm(data.term)]),
+        ),
+      );
+    const { writeAudit } = await import("../server/audit");
+    await writeAudit({
+      actor: context.memberEmail ?? context.userId,
+      orgId: context.orgId,
+      actorUserId: context.userId,
+      action: "glossary.label_added",
+      entityType: "thesaurus_label",
+      detail: { concept: data.label, label: data.term, lang: data.lang },
+    });
+    return { ok: true as const };
+  });

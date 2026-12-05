@@ -66,14 +66,11 @@ export async function cvLanguageSearch(
     .map((k) => k.trim())
     .filter(Boolean)
     .slice(0, 6);
-  const keywordMatch = keywords.map((k) => {
-    const re = `\\m${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\M`;
-    // Acronyms ("RAN", "SAP") match case-sensitively so "ran the team" is not a hit.
-    const inText = /^[A-Z0-9]{2,6}$/.test(k)
-      ? sql`${candidates.resumeText} ~ ${re}`
-      : sql`${candidates.resumeText} ~* ${re}`;
-    return sql`(${inText} or exists (select 1 from unnest(${candidates.skills}) s where s ilike ${k}))`;
-  });
+  // Each keyword through the organisation thesaurus: "RAN" also finds Radio
+  // Access Network, and abbreviations match as written ("ran the team" never).
+  const { expandKeyword, keywordSql } = await import("../thesaurus/thesaurus.server");
+  const expanded = await Promise.all(keywords.map((k) => expandKeyword(orgId, k)));
+  const keywordMatch = expanded.map(keywordSql);
   const rows = await db
     .select({
       candidateId: candidates.id,
@@ -89,8 +86,60 @@ export async function cvLanguageSearch(
     supported: true,
     language: CV_LANGUAGE_NAMES[code],
     keywords,
+    searchedAs: expanded.map((k) => ({
+      keyword: k.asked,
+      means: k.concept,
+      forms: [...k.exact, ...k.texts].slice(0, 8),
+    })),
     cvsWrittenInLanguage: rows.length,
     poolByCvLanguage,
     examples: rows.slice(0, 10),
+  };
+}
+
+/**
+ * CVs in the talent pool that mention every keyword, read through the
+ * organisation thesaurus ("RAN" also finds Radio Access Network; abbreviations
+ * match as written). Counts, how they split by CV language, and a few examples.
+ */
+export async function cvKeywordSearch(orgId: string, i: { keywords: string[] }) {
+  const keywords = i.keywords
+    .map((k) => k.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  const { expandKeyword, keywordSql } = await import("../thesaurus/thesaurus.server");
+  const expanded = await Promise.all(keywords.map((k) => expandKeyword(orgId, k)));
+  const where = and(
+    eq(candidates.orgId, orgId),
+    isNull(candidates.mergedIntoId),
+    ...expanded.map(keywordSql),
+  );
+  const split = await db
+    .select({ lang: candidates.cvLanguage, n: sql<number>`count(*)::int` })
+    .from(candidates)
+    .where(where)
+    .groupBy(candidates.cvLanguage);
+  const examples = await db
+    .select({
+      candidateId: candidates.id,
+      name: candidates.fullName,
+      location: candidates.location,
+      experienceYears: candidates.experienceYears,
+    })
+    .from(candidates)
+    .where(where)
+    .orderBy(sql`${candidates.experienceYears} desc nulls last`)
+    .limit(10);
+  return {
+    searchedAs: expanded.map((k) => ({
+      keyword: k.asked,
+      means: k.concept,
+      forms: [...k.exact, ...k.texts].slice(0, 8),
+    })),
+    cvs: split.reduce((s, x) => s + x.n, 0),
+    byCvLanguage: Object.fromEntries(
+      split.map((s) => [s.lang ? (CV_LANGUAGE_NAMES[s.lang] ?? s.lang) : "unclear", s.n]),
+    ),
+    examples,
   };
 }

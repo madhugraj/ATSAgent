@@ -36,7 +36,9 @@ export function registerPhase1Agents(): void {
     // 1.3.2: shown to people as "Aditi", one name with the HR copilot that hands it work. No
     // behaviour change.
     // 1.3.3: start_agent refuses in a workflows-only organisation (platform setting); no instruction change.
-    version: "1.3.3",
+    // 1.3.4: check_talent_availability reads skills through the organisation thesaurus
+    // (abbreviations match as written, RAN finds Radio Access Network); same contract.
+    version: "1.3.4",
     owner: "hr_head",
     responsibility:
       "Turns a person's request into work for the specialist agents and starts them only after the person confirms.",
@@ -112,7 +114,9 @@ export function registerPhase1Agents(): void {
     // full path (draft, pay terms, research, weights, submit, approval) is ~13 turns.
     // The role lookup no longer matches on a generic word alone ("Gen AI specialist" found
     // "Warehouse Specialist").
-    version: "1.13.0",
+    // 1.13.1: check_talent_availability reads skills through the organisation thesaurus;
+    // same contract.
+    version: "1.13.1",
     // 1.12.0: short reasoning per turn (thinking: low) and fewer turns — independent
     // calls batched — so a person waiting on the draft is not kept for minutes.
     // 1.13.0: when the organisation has a scoring template, suggest_weights returns it
@@ -349,7 +353,8 @@ export function registerPhase2Agents(): void {
     // alternatives listed together ("Django, Flask") count as met by either; when
     // nearly everyone would be rejected it flags the requisition as too narrow
     // instead of proposing a batch that rejects the whole pipeline.
-    version: "1.8.0",
+    // 1.8.1: search_talent_pool reads skills through the organisation thesaurus; same contract.
+    version: "1.8.1",
     owner: "hr_head",
     responsibility:
       "Keeps an approved requisition's pipeline scored, reviewed and full; proposes rejections for a person to decide.",

@@ -35,6 +35,7 @@ import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import {
+  aiUsageEvents,
   applications,
   candidateClaims,
   candidateCvVersions,
@@ -50,6 +51,7 @@ import {
   type MatchRequirement,
 } from "@db/schema";
 import type { RequirementProfile } from "@/lib/jd-requirements";
+import { exactHit, normTerm, termHit } from "@/lib/term-norm";
 import { db } from "../db";
 import { log } from "../log";
 
@@ -125,6 +127,94 @@ export function dimensionsStamp(dimensions: Dimension[]): string {
     .digest("hex")
     .slice(0, 12);
 }
+/** Stamp of a requisition's whole split — changes whenever any weight or dimension does. */
+export function weightsStamp(r: RequisitionWeights): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        r.skills,
+        r.experience,
+        r.career,
+        r.impact,
+        r.education,
+        r.social,
+        r.custom.map((d) => [d.key, d.label, d.hint, d.weight]),
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
+
+/** A finished ranking scored with different weights than the role has now. */
+export function weightsStale(
+  run: { status: string; weightsStamp: string },
+  current: Omit<RequisitionWeights, "custom"> & { custom: RequisitionWeights["custom"] | null },
+): boolean {
+  if (!run.weightsStamp || run.status === "queued" || run.status === "running") return false;
+  return run.weightsStamp !== weightsStamp({ ...current, custom: current.custom ?? [] });
+}
+
+/** Seconds one AI review takes when the organisation has no history yet. */
+const DEFAULT_REVIEW_SECONDS = 8;
+
+/**
+ * What re-ranking a role with `next` weights would take. Reviewed people are
+ * re-scored from their saved verdicts (no AI); only a change to what the judged
+ * dimensions are (added, removed, renamed, re-hinted) sends them back to review.
+ */
+export async function rerankEstimate(
+  orgId: string,
+  requisitionId: string,
+  next: RequisitionWeights,
+): Promise<{ pool: number; reviewed: number; aiReviews: number; minutes: number }> {
+  const [rq] = await db
+    .select({
+      skills: requisitions.weightSkills,
+      experience: requisitions.weightExperience,
+      career: requisitions.weightCareer,
+      impact: requisitions.weightImpact,
+      education: requisitions.weightEducation,
+      social: requisitions.weightSocial,
+      custom: requisitions.customWeights,
+    })
+    .from(requisitions)
+    .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)))
+    .limit(1);
+  if (!rq) throw new Error("Requisition not found.");
+  const [counts] = await db
+    .select({
+      pool: sql<number>`count(*)::int`,
+      reviewed: sql<number>`count(*) filter (where ${profileMatchScores.reviewStage} = 'judged')::int`,
+    })
+    .from(profileMatchScores)
+    .where(
+      and(eq(profileMatchScores.orgId, orgId), eq(profileMatchScores.requisitionId, requisitionId)),
+    );
+  const pool = counts?.pool ?? 0;
+  const reviewed = counts?.reviewed ?? 0;
+  const before = dimensionsStamp(
+    weightsFromRequisition({ ...rq, custom: rq.custom ?? [] }).dimensions,
+  );
+  const after = dimensionsStamp(weightsFromRequisition(next).dimensions);
+  const aiReviews = before === after ? 0 : reviewed;
+  const [lat] = await db
+    .select({ ms: sql<number | null>`avg(${aiUsageEvents.durationMs})` })
+    .from(aiUsageEvents)
+    .where(
+      and(
+        eq(aiUsageEvents.orgId, orgId),
+        eq(aiUsageEvents.feature, "profile_match"),
+        sql`${aiUsageEvents.createdAt} > now() - interval '14 days'`,
+      ),
+    );
+  const perReview = lat?.ms ? Number(lat.ms) / 1000 : DEFAULT_REVIEW_SECONDS;
+  // Three reviews run at a time; each batch of REVIEW_BATCH waits for the next tick.
+  const reviewSeconds = (aiReviews / 3) * perReview;
+  const batches = Math.max(1, Math.ceil(aiReviews / REVIEW_BATCH));
+  const minutes = Math.max(1, Math.ceil(reviewSeconds / 60 + batches));
+  return { pool, reviewed, aiReviews, minutes };
+}
+
 export const DEFAULT_WEIGHTS: Record<FactorKey, number> = {
   must: 0.55,
   nice: 0.15,
@@ -191,11 +281,25 @@ export type PoolCandidate = {
     key: string;
     passage: string;
     strength: keyof typeof STRENGTH_WEIGHT;
+    /** key + passage, normalised once for term matching. */
+    hay?: string;
   }[];
+  /** The CV's detected language (null = not detected). */
+  cvLanguage?: string | null;
+  /** CV text as written (for case-sensitive abbreviations). */
+  raw?: string;
   stamp: string;
 };
 
-export type Expansion = { requirement: string; kind: "must" | "nice"; terms: string[] };
+export type Expansion = {
+  requirement: string;
+  kind: "must" | "nice";
+  terms: string[];
+  /** Thesaurus translations, searched only in CVs written in that language. */
+  byLang?: Record<string, string[]>;
+  /** Abbreviations (RAN), matched case-sensitively as whole words in the raw text. */
+  exact?: string[];
+};
 
 /** Organisation default factor weights (used when a requisition has none of its own). */
 export function normaliseWeights(w?: Partial<Record<FactorKey, number>> | null): Weights {
@@ -241,12 +345,6 @@ export type CoarseResult = {
   knockouts: MatchKnockout[];
 };
 
-function termHit(hay: string, term: string): boolean {
-  if (term.length <= 3) return new RegExp(`\\b${escapeRe(term)}\\b`, "i").test(hay);
-  return hay.includes(term);
-}
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 export function coarseScore(
   c: PoolCandidate,
   req: RequirementProfile,
@@ -255,19 +353,29 @@ export function coarseScore(
   sectorTerms: string[],
 ): CoarseResult {
   const hits = expansions.map((e) => {
-    const terms = e.terms.map((t) => t.toLowerCase()).filter(Boolean);
+    const local = (c.cvLanguage && e.byLang?.[c.cvLanguage]) || [];
+    const terms = [...new Set([...e.terms, ...local].map(normTerm).filter(Boolean))];
+    const exact = e.exact ?? [];
     let best = 0;
     let ev: MatchEvidenceRef[] = [];
     for (const cl of c.claims) {
-      const hay = `${cl.key} ${cl.passage.toLowerCase()}`;
-      if (!terms.some((t) => termHit(hay, t))) continue;
+      const hay = cl.hay ?? normTerm(`${cl.key} ${cl.passage}`);
+      if (
+        !terms.some((t) => termHit(hay, t)) &&
+        !exact.some((a) => exactHit(`${cl.value ?? ""} ${cl.passage}`, a))
+      )
+        continue;
       const w = STRENGTH_WEIGHT[cl.strength];
       if (w > best) {
         best = w;
         ev = [{ claimId: cl.id, versionId: cl.versionId, passage: cl.passage }];
       }
     }
-    if (best === 0 && terms.some((t) => termHit(c.text, t))) best = TEXT_ONLY_WEIGHT;
+    if (
+      best === 0 &&
+      (terms.some((t) => termHit(c.text, t)) || exact.some((a) => exactHit(c.raw ?? "", a)))
+    )
+      best = TEXT_ONLY_WEIGHT;
     return { requirement: e.requirement, kind: e.kind, score: best, evidence: ev };
   });
   const avg = (k: "must" | "nice") => {
@@ -318,9 +426,9 @@ export function coarseScore(
     const terms = [
       s,
       ...sectorTerms.map((t) => t.toLowerCase()).filter((t) => t.includes(s) || s.includes(t)),
-    ];
+    ].map(normTerm);
     const claimHit = c.claims.some((cl) =>
-      terms.some((t) => termHit(`${cl.key} ${cl.passage.toLowerCase()}`, t)),
+      terms.some((t) => termHit(cl.hay ?? normTerm(`${cl.key} ${cl.passage}`), t)),
     );
     sector = claimHit ? 1 : terms.some((t) => termHit(c.text, t)) ? 0.7 : 0.1;
   }
@@ -625,7 +733,63 @@ async function latestRequirementProfile(
   return row?.profile ?? null;
 }
 
+/**
+ * Search terms per requirement: the role's AI expansion (cached per profile)
+ * merged with the organisation thesaurus — the concepts each requirement names,
+ * with their abbreviations (case-sensitive), synonyms and translations. A
+ * thesaurus failure never stops ranking.
+ */
 async function expansionsFor(
+  orgId: string,
+  requisitionId: string,
+  req: RequirementProfile,
+): Promise<Expansion[]> {
+  const base = await aiExpansionsFor(orgId, requisitionId, req);
+  try {
+    return await withThesaurus(orgId, requisitionId, req.title, base);
+  } catch (e) {
+    log.warn("profile_match.thesaurus_failed", { org_id: orgId, error: e as Error });
+    return base;
+  }
+}
+
+/** Most case-insensitive terms searched per requirement once the thesaurus is merged in. */
+const MAX_TERMS = 40;
+
+export async function withThesaurus(
+  orgId: string,
+  requisitionId: string,
+  title: string,
+  base: Expansion[],
+): Promise<Expansion[]> {
+  const t = await import("../thesaurus/thesaurus.server");
+  await t.linkRequirements(
+    orgId,
+    requisitionId,
+    title,
+    base.map((e) => e.requirement),
+  );
+  const resolved = await t.resolveRequirements(orgId, requisitionId);
+  const langs = await t.poolLanguages(orgId);
+  if (langs.length)
+    await t.ensureTranslations(
+      orgId,
+      [...new Set([...resolved.values()].flatMap((r) => r.concepts))],
+      langs,
+    );
+  const final = langs.length ? await t.resolveRequirements(orgId, requisitionId) : resolved;
+  return base.map((e) => {
+    const r = final.get(e.requirement);
+    if (!r) return e;
+    // An abbreviation is searched only as written ("RAN"): drop its lower-case
+    // twin from the AI word list, which also matched the verb "ran".
+    const abbr = new Set(r.exact.map((a) => normTerm(a)));
+    const terms = [...new Set([...r.terms, ...e.terms.map(normTerm).filter((x) => !abbr.has(x))])];
+    return { ...e, terms: terms.slice(0, MAX_TERMS), exact: r.exact, byLang: r.byLang };
+  });
+}
+
+async function aiExpansionsFor(
   orgId: string,
   requisitionId: string,
   req: RequirementProfile,
@@ -693,6 +857,7 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       location: candidates.location,
       resumeText: candidates.resumeText,
       skills: candidates.skills,
+      cvLanguage: candidates.cvLanguage,
     })
     .from(candidates)
     .where(
@@ -733,7 +898,9 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       id: r.id,
       experienceYears: Number(r.experienceYears) || 0,
       location: r.location,
-      text: `${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`.toLowerCase(),
+      text: normTerm(`${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`),
+      raw: `${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`,
+      cvLanguage: r.cvLanguage,
       claims: cl.map((c) => ({
         id: c.id,
         versionId: c.versionId,
@@ -742,6 +909,7 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
         key: c.normalisedValue,
         passage: c.passage,
         strength: c.evidenceStrength,
+        hay: normTerm(`${c.normalisedValue} ${c.passage}`),
       })),
       stamp: `${cl.length}:${latest}:${r.experienceYears}:${r.location ?? ""}`,
     };
@@ -753,6 +921,32 @@ export type RunOutcome = {
   pool: number;
   judged: number;
 };
+
+/** Strong-on-review CVs per run whose wording the thesaurus learns from. */
+const MISS_LEARN_CAP = 20;
+
+/** The language most of the pool is written in (default English). */
+export function homeLanguage(pool: { cvLanguage?: string | null }[]): string {
+  const n = new Map<string, number>();
+  for (const c of pool) if (c.cvLanguage) n.set(c.cvLanguage, (n.get(c.cvLanguage) ?? 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "en";
+}
+
+/** A CV written in another language than the pool's main one, with any sign of the role. */
+export function otherLanguageSignal(
+  c: { cvLanguage?: string | null },
+  r: CoarseResult,
+  home: string,
+): boolean {
+  if (!c.cvLanguage || c.cvLanguage === home) return false;
+  // At least half the must-haves found (translations included), or the
+  // sector named plus one must-have — one stray hit is not enough.
+  const musts = r.requirementHits.filter((h) => h.kind === "must");
+  const met = musts.filter((h) => h.score > 0).length;
+  if (!musts.length) return false;
+  const sector = r.factors.some((f) => f.key === "sector" && f.score >= 0.7);
+  return met >= Math.ceil(musts.length / 2) || (sector && met >= 1);
+}
 
 /** Rank the whole pool for one requisition; review the top K. Idempotent. */
 export async function runRequisitionMatch(
@@ -853,8 +1047,12 @@ export async function runRequisitionMatch(
     if (p && p.stage === "judged" && p.stamp === stampOf(c)) current.set(c.id, p.overall);
   }
   const reach = reviewReach(rankedIds, current, topK, batch);
+  // Safety net: a CV not in the pool's main language that shows any sign of the
+  // role is reviewed even when the keyword pass ranks it low — the AI reads it
+  // in its own language; the keyword pass may not.
+  const home = homeLanguage(pool);
   const due = coarse.filter(({ c, r }, i) => {
-    if (i >= reach && !isLikelyMatch(r)) return false;
+    if (i >= reach && !isLikelyMatch(r) && !otherLanguageSignal(c, r, home)) return false;
     return !current.has(c.id);
   });
   const top = due.slice(0, batch);
@@ -923,6 +1121,49 @@ export async function runRequisitionMatch(
   };
   await Promise.all(Array.from({ length: 3 }, worker));
 
+  // Learn from misses: strong on review but ranked low by the keyword pass — the
+  // words that CV uses are labels the thesaurus lacks (kept as suggestions).
+  if (!deferred) {
+    const rankOf = new Map(coarse.map(({ c }, i) => [c.id, i]));
+    const misses = top
+      .filter(({ c, r }) => {
+        const o = current.get(c.id);
+        return (
+          o != null && o >= STRONG_FIT && ((rankOf.get(c.id) ?? 0) >= topK || !isLikelyMatch(r))
+        );
+      })
+      .slice(0, MISS_LEARN_CAP);
+    if (misses.length) {
+      const known = new Map(expansions.map((e) => [e.requirement, e.terms]));
+      const judgedRows = await db
+        .select({
+          candidateId: profileMatchScores.candidateId,
+          requirements: profileMatchScores.requirements,
+        })
+        .from(profileMatchScores)
+        .where(
+          and(
+            eq(profileMatchScores.orgId, orgId),
+            eq(profileMatchScores.requisitionId, requisitionId),
+            inArray(
+              profileMatchScores.candidateId,
+              misses.map(({ c }) => c.id),
+            ),
+          ),
+        );
+      const { learnFromMiss } = await import("../thesaurus/thesaurus.server");
+      for (const row of judgedRows) {
+        const c = misses.find((m) => m.c.id === row.candidateId)!.c;
+        const met = row.requirements
+          .filter((q) => (q.kind === "must" || q.kind === "nice") && q.verdict === "met")
+          .map((q) => ({ requirement: q.requirement, passages: q.evidence.map((e) => e.passage) }));
+        await learnFromMiss(orgId, requisitionId, c.cvLanguage ?? null, met, known).catch(
+          (e: Error) => log.warn("profile_match.learn_failed", { org_id: orgId, error: e }),
+        );
+      }
+    }
+  }
+
   // More to review: what this batch left, or a reach that grew because the
   // stretch just reviewed still held a strong fit.
   const nextReach = reviewReach(rankedIds, current, topK, batch);
@@ -932,6 +1173,7 @@ export async function runRequisitionMatch(
     .update(profileMatchRuns)
     .set({
       reviewReach: nextReach,
+      weightsStamp: weightsStamp(opts.weights ?? { ...rq, custom: rq.custom ?? [] }),
       // Still candidates to review: stay queued, the next tick continues.
       status: deferred || more ? "queued" : "idle",
       // Continuing goes to the back of the queue so other roles get their turn.

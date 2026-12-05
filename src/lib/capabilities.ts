@@ -194,6 +194,7 @@ export const NAV_EXEMPT_PREFIXES = [
   "/org-profile",
   "/integrations",
   "/masters",
+  "/glossary",
   "/templates",
   "/brain",
   "/platform",

@@ -8,6 +8,8 @@
  * location break ties. The AI scoring that follows (score_new_applications)
  * judges real fit; this only decides who is worth scoring.
  */
+import { exactHit } from "@/lib/term-norm";
+import { keywordSql } from "../thesaurus/thesaurus.server";
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
@@ -86,6 +88,33 @@ export async function expandSkills(
   });
 }
 
+/**
+ * Fold the organisation thesaurus into each skill's terms: the concept's labels
+ * join the AI's equivalents, and abbreviations ("RAN") are searched only as
+ * written so the verb "ran" never counts. Falls back to the AI terms alone.
+ */
+export async function withThesaurusTerms(
+  orgId: string,
+  groups: { skill: string; terms: string[] }[],
+): Promise<{ skill: string; terms: string[]; exact: string[] }[]> {
+  const { expandKeyword, isAbbreviation } = await import("../thesaurus/thesaurus.server");
+  return Promise.all(
+    groups.map(async (g) => {
+      const k = await expandKeyword(orgId, g.skill);
+      const all = [...g.terms, ...k.texts];
+      const exact = [...new Set([...k.exact, ...all.filter((t) => isAbbreviation(t.trim()))])];
+      const lower = new Set(exact.map((a) => a.toLowerCase()));
+      const terms = all.filter(
+        (t, i) =>
+          !isAbbreviation(t.trim()) &&
+          !lower.has(t.toLowerCase()) &&
+          all.findIndex((x) => x.toLowerCase() === t.toLowerCase()) === i,
+      );
+      return { skill: g.skill, terms, exact };
+    }),
+  );
+}
+
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 /** Whole-word, case-insensitive test (so "Go" does not match "good"). */
 const mentions = (text: string, term: string) =>
@@ -105,7 +134,7 @@ export function rankPool(
     resumeText: string | null;
     currentEmployer: string | null;
   }[],
-  groups: { skill: string; terms: string[] }[],
+  groups: { skill: string; terms: string[]; exact?: string[] }[],
   req: { experienceMin: number; experienceMax: number; location: string | null },
 ): PoolMatch[] {
   const locWords = (req.location ?? "")
@@ -121,8 +150,14 @@ export function rankPool(
         const skillHits: string[] = [];
         const textHits: string[] = [];
         for (const g of groups) {
-          if (g.terms.some((t) => mentions(skillsText, t))) skillHits.push(g.skill);
-          else if (g.terms.some((t) => mentions(cv, t))) textHits.push(g.skill);
+          const exact = g.exact ?? [];
+          if (
+            g.terms.some((t) => mentions(skillsText, t)) ||
+            exact.some((a) => exactHit(skillsText, a))
+          )
+            skillHits.push(g.skill);
+          else if (g.terms.some((t) => mentions(cv, t)) || exact.some((a) => exactHit(cv, a)))
+            textHits.push(g.skill);
         }
         const exp = c.experienceYears;
         // The band is literal: a max of 0 is a fresher-only role (3-year grace on
@@ -213,12 +248,16 @@ export async function searchPoolBySkills(
   limit = 10,
   exclude?: SQL,
 ): Promise<{ searchedFor: { skill: string; terms: string[] }[]; matches: PoolMatch[] }> {
-  const groups = await expandSkills(orgId, want.title, want.mustHave);
+  const groups = await withThesaurusTerms(
+    orgId,
+    await expandSkills(orgId, want.title, want.mustHave),
+  );
   const terms = [...new Set(groups.flatMap((g) => g.terms).map((t) => t.toLowerCase()))].slice(
     0,
     60,
   );
-  if (!terms.length) return { searchedFor: groups, matches: [] };
+  const exact = [...new Set(groups.flatMap((g) => g.exact))];
+  if (!terms.length && !exact.length) return { searchedFor: groups, matches: [] };
   // Coarse database filter (any term in skills or CV text); exact ranking below.
   const pool = await db
     .select({
@@ -240,10 +279,13 @@ export async function searchPoolBySkills(
         eq(candidates.poolUse, "pool"),
         ...(exclude ? [exclude] : []),
         sql`(${sql.join(
-          terms.map(
-            (t) =>
-              sql`(exists (select 1 from unnest(${candidates.skills}) s where s ilike ${`%${escapeLike(t)}%`}) or ${candidates.resumeText} ilike ${`%${escapeLike(t)}%`})`,
-          ),
+          [
+            ...terms.map(
+              (t) =>
+                sql`(exists (select 1 from unnest(${candidates.skills}) s where s ilike ${`%${escapeLike(t)}%`}) or ${candidates.resumeText} ilike ${`%${escapeLike(t)}%`})`,
+            ),
+            ...(exact.length ? [keywordSql({ asked: "", concept: null, exact, texts: [] })] : []),
+          ],
           sql` or `,
         )})`,
       ),

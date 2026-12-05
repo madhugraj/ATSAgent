@@ -111,6 +111,8 @@ export type RankedRequisition = {
   code: string;
   status: string;
   runStatus: string | null;
+  /** Scores predate the role's current weights. */
+  weightsStale: boolean;
   lastRunAt: string | null;
   funnel: MatchFunnel;
 };
@@ -127,6 +129,14 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
         runStatus: profileMatchRuns.status,
         lastRunAt: profileMatchRuns.lastRunAt,
         pool: profileMatchRuns.poolSize,
+        weightsStamp: profileMatchRuns.weightsStamp,
+        skills: requisitions.weightSkills,
+        experience: requisitions.weightExperience,
+        career: requisitions.weightCareer,
+        impact: requisitions.weightImpact,
+        education: requisitions.weightEducation,
+        social: requisitions.weightSocial,
+        custom: requisitions.customWeights,
       })
       .from(profileMatchRuns)
       .innerJoin(requisitions, eq(requisitions.id, profileMatchRuns.requisitionId))
@@ -137,12 +147,14 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
       context.orgId,
       rows.map((r) => r.id),
     );
+    const { weightsStale } = await import("../server/candidates/profile-match.server");
     return rows.map((r) => ({
       id: r.id,
       title: r.title,
       code: r.code,
       status: r.status,
       runStatus: r.runStatus,
+      weightsStale: weightsStale({ status: r.runStatus, weightsStamp: r.weightsStamp }, r),
       lastRunAt: r.lastRunAt?.toISOString() ?? null,
       funnel: funnels.get(r.id) ?? { ...EMPTY_FUNNEL, scanned: r.pool },
     }));
@@ -179,7 +191,18 @@ export async function loadShortlist(
   minScore?: number,
 ) {
   const [req] = await db
-    .select({ id: requisitions.id, title: requisitions.title, code: requisitions.code })
+    .select({
+      id: requisitions.id,
+      title: requisitions.title,
+      code: requisitions.code,
+      skills: requisitions.weightSkills,
+      experience: requisitions.weightExperience,
+      career: requisitions.weightCareer,
+      impact: requisitions.weightImpact,
+      education: requisitions.weightEducation,
+      social: requisitions.weightSocial,
+      custom: requisitions.customWeights,
+    })
     .from(requisitions)
     .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)));
   const [run] = await db
@@ -245,13 +268,25 @@ export async function loadShortlist(
           and(eq(candidateCvVersions.orgId, orgId), inArray(candidateCvVersions.id, versionIds)),
         )
     : [];
+  const { weightsStale } = await import("../server/candidates/profile-match.server");
+  const { skills, experience, career, impact, education, social, custom, ...requisition } = req!;
   return {
-    requisition: req!,
+    requisition,
     run: run
       ? {
           status: run.status,
           pool: run.poolSize,
           lastRunAt: run.lastRunAt?.toISOString() ?? null,
+          /** Scored with earlier weights than the role has now (and not re-ranking yet). */
+          weightsStale: weightsStale(run, {
+            skills,
+            experience,
+            career,
+            impact,
+            education,
+            social,
+            custom,
+          }),
         }
       : null,
     versionNames: Object.fromEntries(versions.map((v) => [v.id, v.fileName ?? "CV"])),

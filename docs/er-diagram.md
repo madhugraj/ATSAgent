@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-142 tables across 9 domains.
+146 tables across 9 domains.
 
 ## Identity & access
 
@@ -1455,6 +1455,9 @@ erDiagram
 | `profile_match_scores` | `candidate_id` | `candidates` | cascade |
 | `profile_match_scores` | `org_id` | `organizations` | cascade |
 | `profile_match_scores` | `requisition_id` | `requisitions` | cascade |
+| `requirement_concepts` | `concept_id` | `thesaurus_concepts` | cascade |
+| `requirement_concepts` | `org_id` | `organizations` | cascade |
+| `requirement_concepts` | `requisition_id` | `requisitions` | cascade |
 | `requisition_board_postings` | `org_id` | `organizations` | cascade |
 | `requisition_board_postings` | `requisition_id` | `requisitions` | cascade |
 | `requisitions` | `created_by` | `users` | no action |
@@ -1525,6 +1528,15 @@ erDiagram
 | `talent_request_suggestions` | `request_id` | `talent_requests` | cascade |
 | `talent_requests` | `org_id` | `organizations` | no action |
 | `talent_requests` | `requisition_id` | `requisitions` | no action |
+| `thesaurus_concepts` | `client_id` | `master_items` | cascade |
+| `thesaurus_concepts` | `org_id` | `organizations` | cascade |
+| `thesaurus_labels` | `client_id` | `master_items` | cascade |
+| `thesaurus_labels` | `concept_id` | `thesaurus_concepts` | cascade |
+| `thesaurus_labels` | `decided_by` | `users` | no action |
+| `thesaurus_labels` | `org_id` | `organizations` | cascade |
+| `thesaurus_relations` | `from_concept` | `thesaurus_concepts` | cascade |
+| `thesaurus_relations` | `org_id` | `organizations` | cascade |
+| `thesaurus_relations` | `to_concept` | `thesaurus_concepts` | cascade |
 | `training_feedback` | `actor_user_id` | `users` | no action |
 | `training_feedback` | `agent_run_id` | `agent_runs` | no action |
 | `training_feedback` | `agent_task_id` | `agent_tasks` | no action |
@@ -1660,9 +1672,10 @@ erDiagram
 | `policy_sources` | — | 12 | (orgId+url) |
 | `pooling_regions` | — | 5 | (orgId+name) |
 | `product_catalogue_commercials` | Organisations & masters | 8 | — |
-| `profile_match_runs` | — | 12 | — |
+| `profile_match_runs` | — | 13 | — |
 | `profile_match_scores` | — | 20 | (requisitionId+candidateId) |
 | `rate_limit_hits` | — | 3 | — |
+| `requirement_concepts` | — | 6 | — |
 | `requisition_board_postings` | — | 16 | (requisitionId+provider) |
 | `requisitions` | Requisitions & job content | 57 | (orgId+code) |
 | `role_panels` | — | 9 | (requisitionId+level) |
@@ -1687,6 +1700,9 @@ erDiagram
 | `studio_agent_versions` | — | 11 | (blueprintId+version) |
 | `talent_request_suggestions` | Candidates & pipeline | 8 | (requestId+candidateId) |
 | `talent_requests` | Candidates & pipeline | 10 | — |
+| `thesaurus_concepts` | — | 8 | — |
+| `thesaurus_labels` | — | 16 | — |
+| `thesaurus_relations` | — | 6 | — |
 | `training_eval_results` | — | 13 | — |
 | `training_feedback` | — | 17 | — |
 | `training_inferences` | — | 22 | — |

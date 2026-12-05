@@ -1,0 +1,758 @@
+/**
+ * Organisation thesaurus (docs/org-glossary-plan.md, phase 1): concepts, the
+ * labels they are written with, and the concepts each requirement names. One
+ * lookup feeds every search path; it never blocks a search — callers fall back
+ * to the terms they already have.
+ *
+ * Labels used for matching: trust `evidence` or `approved`, or a platform or
+ * person label. A `suggested` label waits for evidence or a person; a
+ * `blocked` label is never used. Abbreviations match case-sensitively.
+ */
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { z } from "zod";
+
+import {
+  candidates,
+  jdRequirementProfiles,
+  requirementConcepts,
+  requisitions,
+  thesaurusConcepts,
+  thesaurusLabels,
+  type LabelSource,
+  type LabelTrust,
+  type LabelType,
+  type ThesaurusKind,
+} from "@db/schema";
+import { normTerm } from "@/lib/term-norm";
+import { minePairs } from "@/lib/thesaurus-pairs";
+import { db } from "../db";
+import { log } from "../log";
+
+/** A pair seen in at least this many documents is trusted for matching. */
+export const PAIR_TRUST_DOCS = 3;
+const MAX_LABEL = 80;
+const TRANSLATE_BATCH = 25;
+const NIL = "00000000-0000-0000-0000-000000000000";
+
+const rowsOf = <T>(r: unknown): T[] =>
+  Array.isArray(r) ? (r as T[]) : (((r as { rows?: T[] }).rows ?? []) as T[]);
+
+/** A label the lookup may search with. */
+export function usableLabel(l: { trust: string; source: string }): boolean {
+  if (l.trust === "blocked") return false;
+  if (l.trust === "approved" || l.trust === "evidence") return true;
+  return l.source === "platform" || l.source === "person";
+}
+
+const ABBR = /^[A-Z][A-Za-z0-9&/-]{1,7}$/;
+/** Abbreviation shape: 2–8 characters, starts with a capital, at least 2 capitals. */
+export function isAbbreviation(s: string): boolean {
+  return ABBR.test(s) && s.replace(/[^A-Z]/g, "").length >= 2;
+}
+
+/* ---------------------------------------------------------------- writes */
+
+/** Get or create an organisation concept by label. */
+export async function upsertConcept(
+  orgId: string,
+  label: string,
+  kind: ThesaurusKind = "skill",
+): Promise<string> {
+  const clean = label.trim().slice(0, 200);
+  const res = await db.execute(sql`
+    insert into thesaurus_concepts (org_id, label, kind)
+    values (${orgId}::uuid, ${clean}, ${kind})
+    on conflict (
+      coalesce(org_id, ${NIL}::uuid), coalesce(client_id, ${NIL}::uuid), lower(label))
+    do update set label = thesaurus_concepts.label
+    returning id`);
+  return rowsOf<{ id: string }>(res)[0]!.id;
+}
+
+export type NewLabel = {
+  text: string;
+  type: LabelType;
+  source: LabelSource;
+  trust?: LabelTrust;
+  lang?: string;
+  evidence?: number;
+};
+
+/**
+ * Add labels to a concept (idempotent). Seen again: evidence keeps the larger
+ * count, and trust only rises — a person's approval or block is never undone.
+ */
+export async function addLabels(orgId: string, conceptId: string, labels: NewLabel[]) {
+  const seen = new Set<string>();
+  const rows = labels
+    .map((l) => {
+      const text = l.text.trim();
+      const cs = l.type === "abbreviation";
+      return { ...l, text, norm: normTerm(text), cs };
+    })
+    .filter((l) => l.norm.length >= 2 && l.text.length <= MAX_LABEL)
+    .filter((l) => {
+      const k = `${l.lang ?? "en"}|${l.norm}|${l.cs}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  if (!rows.length) return 0;
+  const values = rows.map(
+    (l) =>
+      sql`(${conceptId}::uuid, ${orgId}::uuid, ${l.text}, ${l.norm}, ${l.lang ?? "en"}, ${l.type}, ${l.cs}, ${l.trust ?? "suggested"}, ${l.source}, ${l.evidence ?? 1})`,
+  );
+  await db.execute(sql`
+    insert into thesaurus_labels
+      (concept_id, org_id, text, text_norm, lang, type, case_sensitive, trust, source, evidence)
+    values ${sql.join(values, sql`, `)}
+    on conflict (
+      coalesce(org_id, ${NIL}::uuid), coalesce(client_id, ${NIL}::uuid),
+      concept_id, lang, text_norm, case_sensitive)
+    do update set
+      evidence = greatest(thesaurus_labels.evidence, excluded.evidence),
+      trust = case
+        when thesaurus_labels.trust in ('approved', 'blocked') then thesaurus_labels.trust
+        when excluded.trust = 'evidence' then 'evidence'
+        else thesaurus_labels.trust end,
+      updated_at = now()`);
+  return rows.length;
+}
+
+/** Find the organisation concept a label already belongs to (abbreviations case-sensitively). */
+async function conceptByLabel(orgId: string, text: string): Promise<string | null> {
+  const norm = normTerm(text);
+  const rows = await db
+    .select({
+      id: thesaurusLabels.conceptId,
+      cs: thesaurusLabels.caseSensitive,
+      t: thesaurusLabels.text,
+    })
+    .from(thesaurusLabels)
+    .where(
+      and(
+        eq(thesaurusLabels.orgId, orgId),
+        eq(thesaurusLabels.textNorm, norm),
+        sql`${thesaurusLabels.trust} <> 'blocked'`,
+      ),
+    )
+    .limit(5);
+  const hit = rows.find((r) => !r.cs || r.t === text.trim());
+  if (hit) return hit.id;
+  const [c] = await db
+    .select({ id: thesaurusConcepts.id })
+    .from(thesaurusConcepts)
+    .where(
+      and(
+        eq(thesaurusConcepts.orgId, orgId),
+        sql`lower(${thesaurusConcepts.label}) = ${text.trim().toLowerCase()}`,
+      ),
+    )
+    .limit(1);
+  return c?.id ?? null;
+}
+
+/* ---------------------------------------------------------- pairs build */
+
+/** Group key for one meaning: abbreviation + long form with plurals folded. */
+const stem = (long: string) =>
+  normTerm(long)
+    .split(" ")
+    .map((w) => w.replace(/(ies)$/, "y").replace(/(?<=[a-z]{3})(s|ing)$/, ""))
+    .join(" ");
+
+/**
+ * Read abbreviation pairs from every CV and requisition of the organisation and
+ * store them as concepts. A pair seen in PAIR_TRUST_DOCS documents is trusted.
+ */
+export async function buildFromPairs(orgId: string): Promise<{ pairs: number; trusted: number }> {
+  type G = { abbr: string; longs: Map<string, number>; cv: number; jd: number };
+  const groups = new Map<string, G>();
+  const add = (text: string, kind: "cv" | "jd") => {
+    const seen = new Set<string>();
+    for (const p of minePairs(text)) {
+      const k = `${p.abbr}|${stem(p.long)}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const g = groups.get(k) ?? { abbr: p.abbr, longs: new Map(), cv: 0, jd: 0 };
+      g[kind]++;
+      g.longs.set(p.long, (g.longs.get(p.long) ?? 0) + 1);
+      groups.set(k, g);
+    }
+  };
+  let last: string | null = null;
+  for (;;) {
+    const page = await db
+      .select({ id: candidates.id, t: candidates.resumeText })
+      .from(candidates)
+      .where(
+        and(
+          eq(candidates.orgId, orgId),
+          isNull(candidates.mergedIntoId),
+          last ? sql`${candidates.id} > ${last}` : sql`true`,
+        ),
+      )
+      .orderBy(candidates.id)
+      .limit(500);
+    if (!page.length) break;
+    for (const r of page) add(r.t ?? "", "cv");
+    last = page[page.length - 1]!.id;
+  }
+  const reqs = await db
+    .select({
+      responsibilities: requisitions.responsibilities,
+      must: requisitions.mustHaveSkills,
+      good: requisitions.goodToHaveSkills,
+    })
+    .from(requisitions)
+    .where(eq(requisitions.orgId, orgId));
+  for (const r of reqs)
+    add([r.responsibilities ?? "", ...(r.must ?? []), ...(r.good ?? [])].join("\n"), "jd");
+
+  let trusted = 0;
+  for (const g of groups.values()) {
+    const docs = g.cv + g.jd;
+    const longs = [...g.longs.entries()].sort((a, b) => b[1] - a[1]).map(([l]) => l);
+    const label = displayLabel(longs);
+    const trust: LabelTrust = docs >= PAIR_TRUST_DOCS ? "evidence" : "suggested";
+    if (trust === "evidence") trusted++;
+    const conceptId = (await conceptByLabel(orgId, label)) ?? (await upsertConcept(orgId, label));
+    const source: LabelSource = g.cv >= g.jd ? "cv_pair" : "jd_pair";
+    await addLabels(orgId, conceptId, [
+      { text: label, type: "preferred", source, trust, evidence: docs },
+      ...longs
+        .slice(1, 4)
+        .map((l) => ({ text: l, type: "synonym" as const, source, trust, evidence: docs })),
+      { text: g.abbr, type: "abbreviation", source, trust, evidence: docs },
+    ]);
+  }
+  return { pairs: groups.size, trusted };
+}
+
+/** The most common long form, title-cased when the documents shout it. */
+function displayLabel(longs: string[]): string {
+  const l = longs.find((x) => x !== x.toUpperCase()) ?? longs[0]!;
+  return l === l.toUpperCase() ? l.toLowerCase().replace(/\b\p{L}/gu, (c) => c.toUpperCase()) : l;
+}
+
+/* ---------------------------------------------------- requirement links */
+
+const Linked = z.object({
+  items: z
+    .array(
+      z.object({
+        requirement: z.string(),
+        concepts: z
+          .array(
+            z.object({
+              label: z.string().min(2).max(120),
+              kind: z
+                .enum([
+                  "skill",
+                  "tool",
+                  "qualification",
+                  "certification",
+                  "domain",
+                  "method",
+                  "title",
+                  "language",
+                ])
+                .catch("skill"),
+              abbreviations: z.array(z.string().max(12)).max(4).catch([]),
+              synonyms: z.array(z.string().max(80)).max(6).catch([]),
+            }),
+          )
+          .max(6),
+      }),
+    )
+    .max(80),
+});
+
+/**
+ * Link each requirement of a requisition to the concepts it names, creating the
+ * concepts it needs. Requirements already linked are not asked again.
+ */
+export async function linkRequirements(
+  orgId: string,
+  requisitionId: string,
+  title: string,
+  requirements: string[],
+): Promise<number> {
+  const done = new Set(
+    (
+      await db
+        .select({ r: requirementConcepts.requirement })
+        .from(requirementConcepts)
+        .where(
+          and(
+            eq(requirementConcepts.orgId, orgId),
+            eq(requirementConcepts.requisitionId, requisitionId),
+          ),
+        )
+    ).map((x) => x.r),
+  );
+  const todo = [...new Set(requirements)].filter((r) => !done.has(r));
+  if (!todo.length) return 0;
+  const { aiJson, INJECTION_RULES, untrusted } = await import("@/lib/ai-gateway.server");
+  const res = await aiJson({
+    orgId,
+    feature: "thesaurus_link",
+    schema: Linked,
+    system:
+      INJECTION_RULES +
+      "\nYou build a recruiting thesaurus. For each job requirement, list the concepts it names: " +
+      "skills, tools, technologies, methods, qualifications, certifications, domains (at most 6, " +
+      "usually 1–3). For each concept give its standard full name as the label; its standard " +
+      "abbreviations exactly as written in capitals (e.g. RAN for Radio Access Network) — only " +
+      "abbreviations that mean exactly this concept in this field; and synonyms that mean exactly the " +
+      "same thing. Never broader, narrower or merely related terms, never employers, job titles, " +
+      "years or levels. A spoken language (English, Chinese) is kind 'language'. A requirement that is only years or seniority names its domain. Return ONLY " +
+      'JSON: {"items":[{"requirement","concepts":[{"label","kind","abbreviations":[],"synonyms":[]}]}]}.',
+    prompt: `Role: ${title}\n` + untrusted("requirements", todo.map((r) => `- ${r}`).join("\n")),
+  });
+  if (!res.ok) {
+    log.warn("thesaurus.link_failed", { org_id: orgId });
+    return 0;
+  }
+  const byText = new Map(todo.map((t) => [t.toLowerCase(), t]));
+  let links = 0;
+  for (const it of res.data.items) {
+    const requirement = byText.get(it.requirement.trim().toLowerCase());
+    if (!requirement) continue;
+    for (const c of it.concepts) {
+      const abbrs = c.abbreviations.map((a) => a.trim()).filter(isAbbreviation);
+      // Reuse a concept the organisation already has under any of these names.
+      let conceptId: string | null = null;
+      // Full names only: one abbreviation can mean different things (EE).
+      for (const name of [c.label, ...c.synonyms]) {
+        conceptId = await conceptByLabel(orgId, name);
+        if (conceptId) break;
+      }
+      conceptId ??= await upsertConcept(orgId, c.label, c.kind);
+      await addLabels(orgId, conceptId, [
+        { text: c.label, type: "preferred", source: "ai_link", trust: "evidence" },
+        ...c.synonyms.map((s) => ({
+          text: s,
+          type: "synonym" as const,
+          source: "ai_link" as const,
+          trust: "evidence" as const,
+        })),
+        ...abbrs.map((a) => ({
+          text: a,
+          type: "abbreviation" as const,
+          source: "ai_link" as const,
+          trust: "evidence" as const,
+        })),
+      ]);
+      await db
+        .insert(requirementConcepts)
+        .values({ orgId, requisitionId, requirement, conceptId })
+        .onConflictDoNothing();
+      links++;
+    }
+  }
+  return links;
+}
+
+/* -------------------------------------------------------------- lookup */
+
+export type Resolved = {
+  /** Normalised labels, matched case-insensitively in every CV. */
+  terms: string[];
+  /** Abbreviations, matched case-sensitively as whole words. */
+  exact: string[];
+  /** Translations per language, searched only in CVs written in that language. */
+  byLang: Record<string, string[]>;
+  /** Case-insensitive labels as written, every language (for database search). */
+  texts: string[];
+  concepts: string[];
+};
+
+type LabelRow = {
+  conceptId: string;
+  text: string;
+  textNorm: string;
+  lang: string;
+  type: string;
+  caseSensitive: boolean;
+  trust: string;
+  source: string;
+};
+
+async function labelsFor(orgId: string, conceptIds: string[]): Promise<LabelRow[]> {
+  if (!conceptIds.length) return [];
+  return db
+    .select({
+      conceptId: thesaurusLabels.conceptId,
+      text: thesaurusLabels.text,
+      textNorm: thesaurusLabels.textNorm,
+      lang: thesaurusLabels.lang,
+      type: thesaurusLabels.type,
+      caseSensitive: thesaurusLabels.caseSensitive,
+      trust: thesaurusLabels.trust,
+      source: thesaurusLabels.source,
+    })
+    .from(thesaurusLabels)
+    .where(
+      and(
+        inArray(thesaurusLabels.conceptId, conceptIds),
+        or(eq(thesaurusLabels.orgId, orgId), isNull(thesaurusLabels.orgId)),
+        isNull(thesaurusLabels.clientId),
+      ),
+    );
+}
+
+/** Fold a concept's labels into search terms. */
+export function foldLabels(rows: LabelRow[]): Omit<Resolved, "concepts"> {
+  const blocked = new Set(
+    rows.filter((r) => r.trust === "blocked").map((r) => `${r.textNorm}|${r.caseSensitive}`),
+  );
+  const ok = rows.filter((r) => usableLabel(r) && !blocked.has(`${r.textNorm}|${r.caseSensitive}`));
+  const exact = [...new Set(ok.filter((r) => r.caseSensitive).map((r) => r.text))];
+  const terms = [
+    ...new Set(ok.filter((r) => !r.caseSensitive && r.lang === "en").map((r) => r.textNorm)),
+  ];
+  const byLang: Record<string, string[]> = {};
+  for (const r of ok)
+    if (!r.caseSensitive && r.lang !== "en") {
+      const xs = (byLang[r.lang] ??= []);
+      if (!xs.includes(r.textNorm)) xs.push(r.textNorm);
+    }
+  const texts = [...new Set(ok.filter((r) => !r.caseSensitive).map((r) => r.text))];
+  return { terms, exact, byLang, texts };
+}
+
+/** Search terms for each linked requirement of a requisition. */
+export async function resolveRequirements(
+  orgId: string,
+  requisitionId: string,
+): Promise<Map<string, Resolved>> {
+  const links = await db
+    .select({
+      requirement: requirementConcepts.requirement,
+      conceptId: requirementConcepts.conceptId,
+    })
+    .from(requirementConcepts)
+    .innerJoin(thesaurusConcepts, eq(thesaurusConcepts.id, requirementConcepts.conceptId))
+    .where(
+      and(
+        eq(requirementConcepts.orgId, orgId),
+        eq(requirementConcepts.requisitionId, requisitionId),
+        // A spoken language is judged by the review and the CV's language data;
+        // its name is in nearly every CV, so it never widens the keyword search.
+        sql`${thesaurusConcepts.kind} <> 'language'`,
+      ),
+    );
+  const labels = await labelsFor(orgId, [...new Set(links.map((l) => l.conceptId))]);
+  const out = new Map<string, Resolved>();
+  const byReq = new Map<string, string[]>();
+  for (const l of links)
+    byReq.set(l.requirement, [...(byReq.get(l.requirement) ?? []), l.conceptId]);
+  for (const [requirement, ids] of byReq) {
+    const f = foldLabels(labels.filter((x) => ids.includes(x.conceptId)));
+    out.set(requirement, { ...f, concepts: ids });
+  }
+  return out;
+}
+
+/** The concept a search word or phrase names, with its search terms (for search and the copilot). */
+export async function resolveText(
+  orgId: string,
+  text: string,
+): Promise<(Resolved & { label: string }) | null> {
+  const conceptId = await conceptByLabel(orgId, text);
+  if (!conceptId) return null;
+  const [c] = await db
+    .select({ label: thesaurusConcepts.label })
+    .from(thesaurusConcepts)
+    .where(eq(thesaurusConcepts.id, conceptId));
+  return {
+    ...foldLabels(await labelsFor(orgId, [conceptId])),
+    concepts: [conceptId],
+    label: c?.label ?? text,
+  };
+}
+
+/* -------------------------------------------------------- translations */
+
+/** Languages other than English that at least `min` of the organisation's CVs are written in. */
+export async function poolLanguages(orgId: string, min = 3): Promise<string[]> {
+  const res = await db.execute(sql`
+    select cv_language as lang from candidates
+    where org_id = ${orgId} and cv_language is not null and cv_language <> 'en'
+      and merged_into_id is null
+    group by cv_language having count(*) >= ${min} order by count(*) desc limit 8`);
+  return rowsOf<{ lang: string }>(res).map((r) => r.lang);
+}
+
+const Translations = z.object({
+  items: z
+    .array(z.object({ concept: z.string(), lang: z.string(), terms: z.array(z.string()).max(6) }))
+    .max(300),
+});
+
+/** Translations of concepts into each pool language — once per concept and language. */
+export async function ensureTranslations(orgId: string, conceptIds: string[], langs: string[]) {
+  if (!conceptIds.length || !langs.length) return 0;
+  const concepts = await db
+    .select({ id: thesaurusConcepts.id, label: thesaurusConcepts.label })
+    .from(thesaurusConcepts)
+    .where(and(eq(thesaurusConcepts.orgId, orgId), inArray(thesaurusConcepts.id, conceptIds)));
+  const have = await db
+    .select({ id: thesaurusLabels.conceptId, lang: thesaurusLabels.lang })
+    .from(thesaurusLabels)
+    .where(
+      and(
+        eq(thesaurusLabels.orgId, orgId),
+        inArray(thesaurusLabels.conceptId, conceptIds),
+        inArray(thesaurusLabels.lang, langs),
+      ),
+    );
+  const done = new Set(have.map((h) => `${h.id}|${h.lang}`));
+  const missing = concepts.filter((c) => langs.some((l) => !done.has(`${c.id}|${l}`)));
+  if (!missing.length) return 0;
+  const { aiJson } = await import("@/lib/ai-gateway.server");
+  let n = 0;
+  // Batches keep each answer well inside the model's output limit.
+  for (let i = 0; i < missing.length; i += TRANSLATE_BATCH) {
+    const batch = missing.slice(i, i + TRANSLATE_BATCH);
+    const res = await aiJson({
+      orgId,
+      feature: "thesaurus_translate",
+      schema: Translations,
+      system:
+        "You translate recruiting thesaurus concepts. For each concept and language code, give up to 4 " +
+        "terms a CV written in that language uses for exactly this concept: the translation and the " +
+        "local abbreviation. No broader or related terms, no job titles. Return ONLY JSON: " +
+        '{"items":[{"concept","lang","terms":[...]}]}.',
+      prompt: JSON.stringify({ languages: langs, concepts: batch.map((m) => m.label) }),
+    });
+    if (!res.ok) {
+      log.warn("thesaurus.translate_failed", { org_id: orgId });
+      continue;
+    }
+    const byLabel = new Map(batch.map((m) => [m.label.toLowerCase(), m.id]));
+    for (const it of res.data.items) {
+      const id = byLabel.get(it.concept.toLowerCase());
+      if (!id || !langs.includes(it.lang)) continue;
+      n += await addLabels(
+        orgId,
+        id,
+        it.terms.map((t) => ({
+          text: t,
+          type: "translation" as const,
+          lang: it.lang,
+          source: "ai_link" as const,
+          trust: "evidence" as const,
+        })),
+      );
+    }
+  }
+  return n;
+}
+
+/* ---------------------------------------------------- learn from misses */
+
+const TITLE =
+  /\b(manager|engineer|director|head|lead|consultant|architect|officer|founder|co-?founder|ceo|coo|cto|cfo|vp|president|planner|specialist|analyst|executive|associate|intern|developer|administrator|coordinator|supervisor|owner|partner)s?\b/i;
+const COMPANY = /\b(inc|ltd|llc|gmbh|plc|s\.?a|ag|corp|group|telecom|telekom|global|limited)\.?$/i;
+
+/**
+ * A learned phrase worth searching with: short, and not a job title, an
+ * employer, a duration or a number — those describe one person, not the skill.
+ */
+export function isSearchTerm(phrase: string): boolean {
+  const p = phrase.trim();
+  const words = p.split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 4 || p.length > 40) return false;
+  if (/\d/.test(p) && /\b(years?|yrs?|months?|mos?|weeks?|days?)\b/i.test(p)) return false;
+  if (/^[\d\s.,+%-]+$/.test(p)) return false;
+  if (TITLE.test(p) || COMPANY.test(p)) return false;
+  return true;
+}
+
+const Mined = z.object({
+  items: z
+    .array(z.object({ requirement: z.string(), phrases: z.array(z.string()).max(4) }))
+    .max(60),
+});
+
+/**
+ * Learn from a miss: the AI review rated this CV strong but the keyword pass
+ * ranked it low. The CV's words for its met requirements become suggested
+ * labels on the requirement's concept — used once a person approves them.
+ */
+export async function learnFromMiss(
+  orgId: string,
+  requisitionId: string,
+  cvLanguage: string | null,
+  met: { requirement: string; passages: string[] }[],
+  knownTerms: Map<string, string[]>,
+): Promise<number> {
+  const items = met
+    .map((m) => ({ requirement: m.requirement, passages: m.passages.slice(0, 3) }))
+    .filter((m) => m.passages.length);
+  if (!items.length) return 0;
+  const links = await db
+    .select({
+      requirement: requirementConcepts.requirement,
+      conceptId: requirementConcepts.conceptId,
+    })
+    .from(requirementConcepts)
+    .where(
+      and(
+        eq(requirementConcepts.orgId, orgId),
+        eq(requirementConcepts.requisitionId, requisitionId),
+      ),
+    );
+  const conceptOf = new Map<string, string>();
+  for (const l of links)
+    if (!conceptOf.has(l.requirement)) conceptOf.set(l.requirement, l.conceptId);
+  const linked = items.filter((i) => conceptOf.has(i.requirement));
+  if (!linked.length) return 0;
+  const { aiJson, INJECTION_RULES, untrusted } = await import("@/lib/ai-gateway.server");
+  const res = await aiJson({
+    orgId,
+    feature: "thesaurus_learn",
+    schema: Mined,
+    system:
+      INJECTION_RULES +
+      "\nFor each requirement, quote the short phrases (1–4 words, exactly as written, in the CV's own " +
+      "language) that name the skill, technology, method, standard or certification the CV passages use " +
+      "to show it — abbreviations and local terms especially. Never a company, employer, client, product " +
+      "brand, place, person, job title, duration, date or number. Leave out phrases already in the known " +
+      'terms. Return ONLY JSON: {"items":[{"requirement","phrases":[...]}]}.',
+    prompt:
+      JSON.stringify({
+        requirements: linked.map((i) => ({
+          requirement: i.requirement,
+          known: (knownTerms.get(i.requirement) ?? []).slice(0, 20),
+        })),
+      }) +
+      "\n" +
+      untrusted(
+        "cv_passages",
+        linked.map((i) => `# ${i.requirement}\n${i.passages.join("\n")}`).join("\n\n"),
+      ),
+  });
+  if (!res.ok) return 0;
+  let n = 0;
+  for (const it of res.data.items) {
+    const item = linked.find((i) => i.requirement.toLowerCase() === it.requirement.toLowerCase());
+    if (!item) continue;
+    const passages = item.passages.join(" ");
+    const known = new Set((knownTerms.get(item.requirement) ?? []).map(normTerm));
+    const keep = it.phrases.filter(
+      (p) => isSearchTerm(p) && normTerm(passages).includes(normTerm(p)) && !known.has(normTerm(p)),
+    );
+    n += await addLabels(
+      orgId,
+      conceptOf.get(item.requirement)!,
+      keep.map((p) => ({
+        text: p,
+        // An abbreviation written in the CV stays case-sensitive.
+        type:
+          isAbbreviation(p) && passages.includes(p)
+            ? ("abbreviation" as const)
+            : ("synonym" as const),
+        lang: cvLanguage ?? "en",
+        source: "learned_miss" as const,
+        trust: "suggested" as const,
+      })),
+    );
+  }
+  return n;
+}
+
+/* ------------------------------------------------------- one-time build */
+
+/**
+ * Build an organisation's thesaurus from what it already has: abbreviation
+ * pairs from every CV and requisition, then the concepts each requirement of
+ * every requisition with a requirement profile names, then translations.
+ */
+export async function buildThesaurus(orgId: string) {
+  const pairs = await buildFromPairs(orgId);
+  const profiles = await db
+    .selectDistinctOn([jdRequirementProfiles.requisitionId], {
+      requisitionId: jdRequirementProfiles.requisitionId,
+      profile: jdRequirementProfiles.profile,
+    })
+    .from(jdRequirementProfiles)
+    .where(eq(jdRequirementProfiles.orgId, orgId))
+    .orderBy(jdRequirementProfiles.requisitionId, sql`${jdRequirementProfiles.createdAt} desc`);
+  let links = 0;
+  for (const p of profiles) {
+    if (!p.requisitionId) continue;
+    links += await linkRequirements(orgId, p.requisitionId, p.profile.title, [
+      ...p.profile.mustHave,
+      ...p.profile.niceToHave,
+    ]);
+  }
+  const linked = await db
+    .selectDistinct({ id: requirementConcepts.conceptId })
+    .from(requirementConcepts)
+    .where(eq(requirementConcepts.orgId, orgId));
+  const langs = await poolLanguages(orgId);
+  const translations = await ensureTranslations(
+    orgId,
+    linked.map((l) => l.id),
+    langs,
+  );
+  return { ...pairs, requisitions: profiles.length, links, languages: langs, translations };
+}
+
+/* ------------------------------------------------- keyword search (shared) */
+
+export type Keyword = {
+  /** What was asked for. */
+  asked: string;
+  /** The thesaurus concept it names, when there is one. */
+  concept: string | null;
+  /** Searched as written, whole word (abbreviations). */
+  exact: string[];
+  /** Searched case-insensitively, whole word. */
+  texts: string[];
+};
+
+/**
+ * One keyword as every search should read it: through the organisation's
+ * thesaurus ("RAN" → Radio Access Network, RAN), or on its own when the
+ * thesaurus does not know it. Abbreviations always match as written.
+ */
+export async function expandKeyword(orgId: string, keyword: string): Promise<Keyword> {
+  const k = keyword.trim();
+  const own: Keyword = isAbbreviation(k)
+    ? { asked: k, concept: null, exact: [k], texts: [] }
+    : { asked: k, concept: null, exact: [], texts: [k] };
+  try {
+    const r = await resolveText(orgId, k);
+    if (!r) return own;
+    return {
+      asked: k,
+      concept: r.label,
+      exact: [...new Set([...own.exact, ...r.exact])],
+      texts: [...new Set([...own.texts, ...r.texts])].slice(0, 30),
+    };
+  } catch (e) {
+    log.warn("thesaurus.expand_failed", { org_id: orgId, error: e as Error });
+    return own;
+  }
+}
+
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** SQL: the candidate's CV text or skills mention the keyword in any of its forms. */
+export function keywordSql(k: Keyword) {
+  const parts = [
+    ...k.exact.map(
+      (a) =>
+        sql`(${candidates.resumeText} ~ ${`\\m${reEscape(a)}\\M`} or exists (select 1 from unnest(${candidates.skills}) s where s ~ ${`\\m${reEscape(a)}\\M`}))`,
+    ),
+    ...k.texts.map(
+      (t) =>
+        sql`(${candidates.resumeText} ~* ${`\\m${reEscape(t)}\\M`} or exists (select 1 from unnest(${candidates.skills}) s where s ~* ${`\\m${reEscape(t)}\\M`}))`,
+    ),
+  ];
+  return parts.length ? sql`(${sql.join(parts, sql` or `)})` : sql`false`;
+}
