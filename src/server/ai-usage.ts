@@ -43,6 +43,9 @@ export const AI_FEATURES = [
   // Copilot: market signal for the demand outlook (src/lib/demand-outlook.ts).
   "demand_outlook",
   "model_test",
+  // Organisation glossary: multilingual forms and terms learned from missed CVs.
+  "glossary_expand",
+  "glossary_mine",
   // Agent steps (docs/agentic-plan.md §4) — one slug per agent.
   "agent_copilot",
   "agent_requisition",

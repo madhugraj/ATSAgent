@@ -11,6 +11,7 @@ import {
   CalendarClock,
   Coins,
   Database,
+  Languages,
   FileSignature,
   Gauge,
   GitMerge,
@@ -381,6 +382,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       { to: "/integrations", label: "Integrations", icon: Plug, show: (c) => c.governance },
       { to: "/masters", label: "Master data", icon: Database, show: (c) => c.governance },
+      { to: "/glossary", label: "Glossary", icon: Languages, show: (c) => c.governance },
       {
         to: "/templates",
         label: "Content templates",

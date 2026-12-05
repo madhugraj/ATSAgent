@@ -178,7 +178,12 @@ function ShortlistPage() {
       </div>
       {q.data ? (
         <div className="panel flex flex-wrap items-center justify-end gap-3 p-4">
-          <MatchFunnelStatus funnel={q.data.funnel} runStatus={q.data.run?.status} />
+          <MatchFunnelStatus
+            funnel={q.data.funnel}
+            runStatus={q.data.run?.status}
+            weightsStale={q.data.run?.weightsStale}
+            lastRunAt={q.data.run?.lastRunAt}
+          />
           <MatchFunnelStats funnel={q.data.funnel} />
         </div>
       ) : null}

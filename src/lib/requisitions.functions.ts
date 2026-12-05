@@ -166,6 +166,8 @@ export const saveRequisitionWeights = createServerFn({ method: "POST" })
           )
           .max(4)
           .default([]),
+        /** Queue a re-rank of the whole pool with the new weights (approved roles). */
+        rerank: z.boolean().default(false),
       })
       .parse(data),
   )
@@ -177,7 +179,52 @@ export const saveRequisitionWeights = createServerFn({ method: "POST" })
       data.weights,
       data.custom,
     );
-    return { ok: true as const, ...out };
+    let reranking = false;
+    if (data.rerank && out.changed && out.status === "approved") {
+      const { requestRequisitionMatch } = await import("../server/candidates/profile-match.server");
+      await requestRequisitionMatch(context.orgId, data.id);
+      reranking = true;
+    }
+    return { ok: true as const, ...out, reranking };
+  });
+
+/**
+ * What re-ranking this role's pool with these weights would take — asked before
+ * saving, so the person chooses knowing the size and rough time.
+ */
+export const rerankEstimateFn = createServerFn({ method: "POST" })
+  .middleware([requireOrg, requireCapability("pipeline.requisitions")])
+  .validator((data: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        weights: z.object({
+          skills: z.number().int(),
+          experience: z.number().int(),
+          career: z.number().int(),
+          impact: z.number().int(),
+          education: z.number().int(),
+          social: z.number().int(),
+        }),
+        custom: z
+          .array(
+            z.object({
+              key: z.string().max(40),
+              label: z.string().max(60),
+              hint: z.string().max(300),
+              weight: z.number().int().min(0).max(100),
+            }),
+          )
+          .max(4)
+          .default([]),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context }) => {
+    const { assertRequisitionInOrg } = await import("../server/guards");
+    await assertRequisitionInOrg(data.id, context.orgId);
+    const { rerankEstimate } = await import("../server/candidates/profile-match.server");
+    return rerankEstimate(context.orgId, data.id, { ...data.weights, custom: data.custom });
   });
 
 /** Write budget CTC + band (e.g. chosen from a market benchmark) and the ladder level they came from. */
