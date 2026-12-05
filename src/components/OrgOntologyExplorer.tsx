@@ -6,12 +6,13 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { Maximize2, Minimize2, Pause, Play, Video } from "lucide-react";
+import { Maximize2, Minimize2, Pause, Play, Search, Video } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import type { OntologyFocus, OntologyRecorder } from "@/components/OrgOntology3D";
+import type { OntologyFocus, OntologyLayers, OntologyRecorder } from "@/components/OrgOntology3D";
+import { roleSkillNodes } from "@/lib/org-ontology";
 import {
   confirmEmergingRole,
   suggestRoleName,
@@ -103,7 +104,55 @@ export function OrgOntologyExplorer({
       setRecording(false);
     }
   };
-  const mapH = full ? "calc(100vh - 150px)" : 620;
+  // real full screen (browser Fullscreen API); the popup is the fallback
+  const wrap = useRef<HTMLDivElement | null>(null);
+  const [fs, setFs] = useState(false);
+  useEffect(() => {
+    const on = () => setFs(document.fullscreenElement === wrap.current && !!wrap.current);
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+  const toggleFull = () => {
+    if (full) return onClose?.();
+    if (fs) return void document.exitFullscreen();
+    // embedded frames and some browsers refuse; the full-window popup stands in
+    if (!wrap.current?.requestFullscreen) return setExpanded(true);
+    const popup = () => !document.fullscreenElement && setExpanded(true);
+    wrap.current.requestFullscreen().catch(popup);
+    // some hosts neither grant nor refuse
+    setTimeout(popup, 1000);
+  };
+  const big = full || fs;
+  const mapH = big ? "calc(100vh - 90px)" : 620;
+  const [layers, setLayers] = useState<OntologyLayers>({
+    roles: true,
+    skills: true,
+    emerging: true,
+  });
+  const [query, setQuery] = useState("");
+  const options = (() => {
+    const out: { label: string; kind: string; focus: OntologyFocus }[] = [];
+    for (const r of ont.roles)
+      out.push({ label: r.name, kind: "Role", focus: { kind: "role", id: r.id } });
+    for (const e of ont.emerging)
+      out.push({ label: e.name, kind: "Emerging", focus: { kind: "emerging", id: e.id } });
+    const skills = new Set<string>();
+    for (const r of ont.roles) for (const n of roleSkillNodes(r, ont.families)) skills.add(n);
+    for (const n of skills)
+      out.push({ label: n, kind: "Skill", focus: { kind: "skill", name: n } });
+    return out;
+  })();
+  const q = query.trim().toLowerCase();
+  const matches = q ? options.filter((o) => o.label.toLowerCase().includes(q)).slice(0, 8) : [];
+  const choose = (o: (typeof options)[number]) => {
+    const k = o.focus!.kind;
+    setLayers((l) => ({
+      ...l,
+      [k === "role" ? "roles" : k === "skill" ? "skills" : "emerging"]: true,
+    }));
+    setFocus(o.focus);
+    setQuery("");
+  };
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   useEffect(() => {
@@ -131,7 +180,10 @@ export function OrgOntologyExplorer({
   for (const e of visible) counts[statusAt(e, t)!] += 1;
 
   const body = (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+    <div
+      ref={wrap}
+      className={`grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_320px] ${fs ? "overflow-auto bg-background p-3" : ""}`}
+    >
       <div className="space-y-2">
         {mounted ? (
           <div className="relative">
@@ -156,17 +208,76 @@ export function OrgOntologyExplorer({
                   onSelect={setFocus}
                   height={mapH}
                   recorderRef={recorder}
+                  layers={layers}
+                  wheelZoom={big}
                 />
               </Suspense>
             )}
+            {!expanded && (
+              <div className="absolute left-3 top-3 w-[calc(100%-10rem)] max-w-64 space-y-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-white/60" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && matches[0]) choose(matches[0]);
+                      if (e.key === "Escape") setQuery("");
+                    }}
+                    placeholder="Find a role or skill"
+                    aria-label="Find a role or skill"
+                    className="w-full rounded-lg border border-white/15 bg-black/40 py-1.5 pl-8 pr-2 text-xs text-white placeholder:text-white/50 backdrop-blur focus:outline-none focus:ring-1 focus:ring-white/40"
+                  />
+                  {matches.length > 0 && (
+                    <ul className="absolute z-10 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-white/15 bg-slate-900/95 py-1 text-xs text-white shadow-lg backdrop-blur">
+                      {matches.map((o) => (
+                        <li key={o.kind + o.label}>
+                          <button
+                            type="button"
+                            onClick={() => choose(o)}
+                            className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-white/10"
+                          >
+                            <span className="truncate">{o.label}</span>
+                            <span className="shrink-0 text-[0.65rem] text-white/50">{o.kind}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="flex gap-1.5">
+                  {(
+                    [
+                      ["roles", "Roles"],
+                      ["skills", "Skills"],
+                      ["emerging", "Emerging"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={layers[k]}
+                      onClick={() => setLayers((l) => ({ ...l, [k]: !l[k] }))}
+                      className={`rounded-full border px-2.5 py-1 text-[0.7rem] font-medium backdrop-blur ${
+                        layers[k]
+                          ? "border-white/30 bg-white/20 text-white"
+                          : "border-white/10 bg-black/40 text-white/45 line-through"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <button
               type="button"
-              onClick={() => (full ? onClose?.() : setExpanded(true))}
+              onClick={toggleFull}
               className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/40 px-2.5 py-1.5 text-xs font-medium text-white backdrop-blur hover:bg-black/60"
-              aria-label={full ? "Close full screen" : "Expand to full screen"}
+              aria-label={big ? "Close full screen" : "Expand to full screen"}
             >
-              {full ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-              {full ? "Close" : "Full screen"}
+              {big ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              {big ? "Close" : "Full screen"}
             </button>
             {!expanded && (
               <button
@@ -224,7 +335,7 @@ export function OrgOntologyExplorer({
 
       <aside
         className="overflow-y-auto rounded-xl border border-border bg-card p-4 text-[0.8125rem]"
-        style={{ maxHeight: full ? "calc(100vh - 90px)" : 680 }}
+        style={{ maxHeight: big ? "calc(100vh - 30px)" : 680 }}
       >
         {focus?.kind === "emerging" ? (
           <EmergingDetail

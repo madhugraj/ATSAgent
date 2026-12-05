@@ -19,6 +19,9 @@ import {
   type OrgRole,
 } from "@/lib/org-ontology";
 
+/** Kinds of node the viewer can hide. */
+export type OntologyLayers = { roles: boolean; skills: boolean; emerging: boolean };
+
 export type OntologyFocus =
   | { kind: "emerging"; id: string }
   | { kind: "role"; id: string }
@@ -97,6 +100,8 @@ export function OrgOntology3D({
   onSelect,
   height = 620,
   recorderRef,
+  layers = { roles: true, skills: true, emerging: true },
+  wheelZoom = false,
 }: {
   ont: OrgOntology;
   time: number;
@@ -105,13 +110,21 @@ export function OrgOntology3D({
   height?: number | string;
   /** Exposes record(ms): the map with its labels as a WebM video. */
   recorderRef?: React.MutableRefObject<OntologyRecorder | null> | undefined;
+  /** Which kinds of node are shown. */
+  layers?: OntologyLayers;
+  /** Plain scrolling zooms (full screen); otherwise Ctrl/⌘ + scroll or a pinch. */
+  wheelZoom?: boolean;
 }) {
   const host = useRef<HTMLDivElement | null>(null);
   const timeRef = useRef(time);
   const focusRef = useRef(focus);
   const selectRef = useRef(onSelect);
   const flyRef = useRef<((f: OntologyFocus) => void) | null>(null);
+  const layersRef = useRef(layers);
+  const wheelRef = useRef(wheelZoom);
   timeRef.current = time;
+  layersRef.current = layers;
+  wheelRef.current = wheelZoom;
   selectRef.current = onSelect;
 
   useEffect(() => {
@@ -140,6 +153,7 @@ export function OrgOntology3D({
     labels.domElement.style.cssText = "position:absolute;inset:0;pointer-events:none";
     el.appendChild(labels.domElement);
 
+    let fly: { target: THREE.Vector3; dist: number } | null = null;
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x0a0b16, 0.0042);
     const camera = new THREE.PerspectiveCamera(48, W() / H(), 1, 2000);
@@ -147,15 +161,41 @@ export function OrgOntology3D({
     camera.position.set(0, 110, home());
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.06;
+    controls.dampingFactor = 0.08;
+    controls.rotateSpeed = 0.55;
+    controls.zoomSpeed = 0.8;
+    controls.panSpeed = 0.7;
+    controls.screenSpacePanning = true;
+    controls.zoomToCursor = true;
+    // never flip under the map or over the top
+    controls.minPolarAngle = 0.2;
+    controls.maxPolarAngle = 2.5;
     controls.autoRotate = true;
     controls.autoRotateSpeed = 0.35;
-    controls.minDistance = 60;
-    controls.maxDistance = 460;
+    controls.minDistance = 40;
+    controls.maxDistance = 520;
     controls.target.set(0, 24, 0);
-    // plain scrolling moves the page; Ctrl/⌘ + scroll (or a pinch) zooms the map
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    renderer.domElement.style.touchAction = "none";
+    // the hand wins: grabbing stops the spin and any camera glide; the spin
+    // resumes after a quiet spell when nothing is selected
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const onStart = () => {
+      fly = null;
+      controls.autoRotate = false;
+      clearTimeout(idle);
+    };
+    const onEnd = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        if (!focusRef.current) controls.autoRotate = true;
+      }, 8000);
+    };
+    controls.addEventListener("start", onStart);
+    controls.addEventListener("end", onEnd);
+    // inline, plain scrolling moves the page; Ctrl/⌘ + scroll (or a pinch) zooms
     const onWheel = (ev: WheelEvent) => {
-      if (!ev.ctrlKey && !ev.metaKey) ev.stopPropagation();
+      if (!wheelRef.current && !ev.ctrlKey && !ev.metaKey) ev.stopPropagation();
     };
     el.addEventListener("wheel", onWheel, { capture: true });
 
@@ -508,7 +548,6 @@ export function OrgOntology3D({
       }
       return !!ont.emerging.find((x) => x.id === u.id)?.skills.some((s) => lower(s) === name);
     };
-    let fly: { target: THREE.Vector3; dist: number } | null = null;
     flyRef.current = (f) => {
       if (!f) {
         fly = { target: new THREE.Vector3(0, 24, 0), dist: home() };
@@ -643,6 +682,26 @@ export function OrgOntology3D({
               : 0.12 * em.scale
             : 0;
       }
+      const lay = layersRef.current;
+      for (const m of pickables) {
+        const k = m.userData.kind;
+        if (k === "emerging") continue;
+        m.visible = k === "role" ? lay.roles : lay.skills;
+        if (!m.visible && m.userData.lbl) m.userData.lbl.element.style.opacity = "0";
+      }
+      if (!lay.roles || !lay.skills)
+        for (const l of roleLinks) (l.line.material as THREE.LineBasicMaterial).opacity = 0;
+      if (!lay.emerging)
+        for (const em of ems) {
+          em.mesh.visible = false;
+          em.glow.material.opacity = 0;
+          em.label.element.style.opacity = "0";
+          for (const s of em.streams) {
+            (s.line.material as THREE.LineBasicMaterial).opacity = 0;
+            for (const d of s.dots) d.s.material.opacity = 0;
+          }
+          for (const l of em.skillLines) (l.material as THREE.LineDashedMaterial).opacity = 0;
+        }
       controls.update();
       renderer.render(scene, camera);
       labels.render(scene, camera);
@@ -738,6 +797,9 @@ export function OrgOntology3D({
       if (recorderRef) recorderRef.current = null;
       ro.disconnect();
       el.removeEventListener("wheel", onWheel, { capture: true });
+      clearTimeout(idle);
+      controls.removeEventListener("start", onStart);
+      controls.removeEventListener("end", onEnd);
       flyRef.current = null;
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("pointerdown", onDown);
