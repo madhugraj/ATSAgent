@@ -5601,6 +5601,8 @@ export const profileMatchRuns = pgTable(
      * by a batch while the last stretch reviewed still held a strong fit.
      */
     reviewReach: integer("review_reach").notNull().default(0),
+    /** Stamp of the weights the last run scored with ("" = unknown). */
+    weightsStamp: text("weights_stamp").notNull().default(""),
     status: text("status")
       .$type<"idle" | "queued" | "running" | "failed">()
       .notNull()
