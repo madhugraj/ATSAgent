@@ -1,0 +1,24 @@
+{
+  "displayName": "ATSIQ — server function over 3 s",
+  "documentation": {
+    "content": "A server-function call took longer than 3 s (the app logs `http.request` at WARNING with `server_fn_name`). Open Logs Explorer with `jsonPayload.msg=\"http.request\" AND severity=WARNING AND jsonPayload.route_group=\"server_fn\"` and group by `jsonPayload.server_fn_name` to see which. Perf plan Phase 7 (docs/perf-fix-plan.md).",
+    "mimeType": "text/markdown"
+  },
+  "severity": "WARNING",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "slow server-function log line",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"k8s_container\" AND resource.labels.container_name=\"app\" AND jsonPayload.msg=\"http.request\" AND jsonPayload.route_group=\"server_fn\" AND severity=WARNING",
+        "labelExtractors": {
+          "server_fn": "EXTRACT(jsonPayload.server_fn_name)"
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": { "period": "1800s" },
+    "autoClose": "3600s"
+  }
+}

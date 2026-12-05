@@ -52,6 +52,10 @@ export const HEALTH = {
   /** AI request error rate over 24 h (with at least `minAiRequests`). */
   aiErrorRate: 0.2,
   minAiRequests: 5,
+  /** A tool step slower than this is slow (ms; perf plan Phase 7)… */
+  slowStepMs: 60_000,
+  /** …and an agent with this many slow steps in 24 h trips the rule. */
+  slowSteps24h: 3,
   /** AI p95 latency over 24 h (ms). */
   aiP95Ms: 60_000,
   /** Human decline rate over 7 days (with at least `minDecisions`). */
@@ -469,6 +473,36 @@ export const RULES: Rule[] = [
           title: `${x.errors} of ${x.calls} tool calls failed in 24 h${x.top ? ` (mostly ${x.top})` : ""}`,
           detail: { calls: x.calls, errors: x.errors, topFailingTool: x.top },
         }));
+    },
+  },
+  {
+    id: "tools.slow_steps",
+    element: "tools",
+    severity: "warning",
+    description: `An agent had ${HEALTH.slowSteps24h} or more tool steps that each took longer than ${HEALTH.slowStepMs / 1000} s in 24 hours — people wait on these.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{
+        agent_type: string;
+        slow: number;
+        worst: number;
+        top: string | null;
+      }>(sql`
+        with s as (
+          select r.agent_type, st.tool_name, st.duration_ms
+          from agent_steps st join agent_runs r on r.id = st.run_id
+          where st.org_id = ${orgId} and st.kind = 'tool'
+            and st.duration_ms > ${HEALTH.slowStepMs}
+            and st.created_at >= now() - interval '24 hours'
+        )
+        select agent_type, count(*)::int slow, max(duration_ms)::int worst,
+          (select tool_name from s s2 where s2.agent_type = s.agent_type
+            group by tool_name order by count(*) desc limit 1) top
+        from s group by agent_type having count(*) >= ${HEALTH.slowSteps24h}`);
+      return r.map((x) => ({
+        agentType: x.agent_type,
+        title: `${x.slow} tool steps over ${HEALTH.slowStepMs / 1000} s in 24 h${x.top ? ` (mostly ${x.top})` : ""}; slowest ${Math.round(x.worst / 1000)} s`,
+        detail: { slowSteps: x.slow, worstMs: x.worst, slowestTool: x.top },
+      }));
     },
   },
   {

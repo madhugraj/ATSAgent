@@ -284,4 +284,12 @@ Service level objectives are defined in `src/server/slo.ts`: server-function ava
 
 Cloud Monitoring dashboard and alert policies are kept as code in `infra/monitoring/` (log-based metrics, dashboard JSON, burn-rate / latency / scheduler-stalled / app-burn-alert policies, optional Managed Prometheus `PodMonitoring` for `/metrics`). Apply them with the steps in `infra/monitoring/README.md` after the first deploy, and register the notification channel for on-call. Metric labels are fixed and low-cardinality (`route_group`, `method`, `status_class`); never add route, id, org or user labels.
 
+Server-function calls slower than 3 s log `http.request` at WARNING, and every server-function line carries `server_fn_name` (for example `queries.listCandidates`), so Logs Explorer can group slow calls by function. `alert-policies/slow-server-fn.json` alerts on those lines and `alert-policies/probe-failures.json` on `Unhealthy` probe events.
+
+### Performance baseline and demo windows
+
+`node scripts/perf-baseline.ts` (with `PERF_BASE_URL`, `PERF_EMAIL`, `PERF_PASSWORD`) signs in, opens Home, Talent pool, Requisitions, Desk and Interviews in Chrome, and prints load time, server-function calls, kilobytes and the slowest functions per page. Run it before and after a performance change and keep the numbers in `docs/perf-fix-plan.md`.
+
+**No deploys during demo windows.** A rollout replaces pods one at a time, and the PodDisruptionBudget keeps one pod serving, but caches start cold and in-flight agent turns retry. Deploy at least an hour before a demo or after it.
+
 Each replica writes its per-minute request counts to `service_request_minutes` (migration `0053_service_slo.sql`, kept 35 days), so the SLO panel covers all replicas.
