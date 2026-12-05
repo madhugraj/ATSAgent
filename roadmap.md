@@ -1,9 +1,10 @@
-# Organisation glossary (2026-12-05)
+# Organisation thesaurus — phase 1 (2026-12-05)
 
-- [x] Each organisation keeps a glossary of the ways a requirement is written: abbreviations, synonyms and other-language terms (`glossary_concepts`, `glossary_forms`, migration 0117; `src/server/glossary/glossary.server.ts`). Every role's AI search terms are saved to it. Requirements also get translations for languages at least 3 of the organisation's CVs are written in; a translated term only counts in a CV written in that language.
-- [x] When the AI review rates a CV strong but the keyword pass ranked it low, the words that CV uses are saved as learned suggestions. They are used only after the HR head or CBO approves them on the new **Glossary** page (`/glossary`); blocked terms are never searched. Decisions are audited (`glossary.form_*`).
-- [x] A CV in another language than most of the pool is also reviewed when it matches at least half the must-haves, or names the sector and matches one.
-- [ ] Next: platform-wide terms shared by every organisation, client-specific terms, and terms mined from CVs as they are imported (docs/org-glossary-plan.md phases 3–4).
+- [x] Each organisation has a thesaurus (docs/org-glossary-plan.md): concepts with typed labels — abbreviation (matched case-sensitively, so "RAN" never matches the verb "ran"), synonyms and translations — plus relations and the concepts each requirement names (`thesaurus_*`, `requirement_concepts`, migration 0118; `src/server/thesaurus/thesaurus.server.ts`).
+- [x] Built once per organisation in the background (`scripts/thesaurus-build.ts`): abbreviation pairs written in CVs and requisitions ("Radio Access Network (RAN)", kept only when the letters are the words' initials; trusted once seen in 3 documents), each requirement linked to the concepts it names, translations for languages at least 3 CVs are written in.
+- [x] Profile matching searches each requirement's concepts alongside the role's AI terms; spoken languages are left to the review. Pilot tenant: RAN or Radio Access Network finds the same 115 CVs; good CVs reached by the keyword pass rose from 377 to 430 of 545 with a 27% longer review queue.
+- [x] Strong CVs the keyword pass missed suggest new labels, used once the HR head or CBO approves them on the Glossary page (`/glossary`); decisions are audited (`glossary.label_*`).
+- [ ] Next: the copilot and talent pool search use the same lookup (phase 2); new CVs and JDs grow it automatically (phase 3).
 
 # Workflow-only organisations and agent decision cards (2026-12-03)
 

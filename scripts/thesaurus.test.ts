@@ -1,11 +1,13 @@
 /** Organisation glossary — pure rules (docs/org-glossary-plan.md). */
 import { describe, expect, test } from "bun:test";
 
-import { normTerm, termHit } from "../src/lib/term-norm";
+import { exactHit, normTerm, termHit } from "../src/lib/term-norm";
+import { minePairs } from "../src/lib/thesaurus-pairs";
 
 process.env["DATABASE_URL"] ??= "postgres://localhost/unused";
 process.env["SECRET_ENCRYPTION_KEY"] ??= Buffer.alloc(32, 7).toString("base64");
-const { usable } = await import("../src/server/glossary/glossary.server");
+const { usableLabel, foldLabels, isAbbreviation } =
+  await import("../src/server/thesaurus/thesaurus.server");
 const pm = await import("../src/server/candidates/profile-match.server");
 
 describe("normalising terms", () => {
@@ -30,12 +32,91 @@ describe("term matching", () => {
   });
 });
 
-describe("which forms the search uses", () => {
-  test("blocked never; approved always; suggested only from the role's expansion or a person", () => {
-    expect(usable({ status: "blocked", source: "person" })).toBe(false);
-    expect(usable({ status: "approved", source: "learned_miss" })).toBe(true);
-    expect(usable({ status: "suggested", source: "ai_expansion" })).toBe(true);
-    expect(usable({ status: "suggested", source: "learned_miss" })).toBe(false);
+describe("which labels the search uses", () => {
+  test("blocked never; approved and evidence always; suggested only from a person or the platform", () => {
+    expect(usableLabel({ trust: "blocked", source: "person" })).toBe(false);
+    expect(usableLabel({ trust: "approved", source: "learned_miss" })).toBe(true);
+    expect(usableLabel({ trust: "evidence", source: "cv_pair" })).toBe(true);
+    expect(usableLabel({ trust: "suggested", source: "cv_pair" })).toBe(false);
+    expect(usableLabel({ trust: "suggested", source: "learned_miss" })).toBe(false);
+    expect(usableLabel({ trust: "suggested", source: "person" })).toBe(true);
+  });
+  test("abbreviations are kept as written; translations by language; blocks win", () => {
+    const row = (text: string, o: Partial<{ cs: boolean; lang: string; trust: string }> = {}) => ({
+      conceptId: "c",
+      text,
+      textNorm: normTerm(text),
+      lang: o.lang ?? "en",
+      type: o.cs ? "abbreviation" : "synonym",
+      caseSensitive: !!o.cs,
+      trust: o.trust ?? "evidence",
+      source: "cv_pair",
+    });
+    const f = foldLabels([
+      row("Radio Access Network"),
+      row("RAN", { cs: true }),
+      row("réseau d'accès radio", { lang: "fr" }),
+      row("radio network", { trust: "blocked" }),
+      row("radio network"),
+    ]);
+    expect(f.exact).toEqual(["RAN"]);
+    expect(f.terms).toEqual(["radio access network"]);
+    expect(f.byLang).toEqual({ fr: ["reseau d'acces radio"] });
+  });
+});
+
+describe("abbreviations", () => {
+  test("match as written, whole word only", () => {
+    expect(exactHit("Led the RAN rollout", "RAN")).toBe(true);
+    expect(exactHit("RAN/Core integration", "RAN")).toBe(true);
+    expect(exactHit("I ran the team", "RAN")).toBe(false);
+    expect(exactHit("GRAND", "RAN")).toBe(false);
+  });
+  test("shape", () => {
+    for (const a of ["RAN", "O&M", "CCNA", "GA4", "FP&A"]) expect(isAbbreviation(a)).toBe(true);
+    for (const a of ["ran", "Ran", "R", "Network"]) expect(isAbbreviation(a)).toBe(false);
+  });
+});
+
+describe("pairs written in documents", () => {
+  test("long form then abbreviation, and the other way round", () => {
+    expect(minePairs("Led Radio Access Network (RAN) rollout")).toEqual([
+      { abbr: "RAN", long: "Radio Access Network" },
+    ]);
+    expect(minePairs("RAN (Radio Access Network) swap")).toEqual([
+      { abbr: "RAN", long: "Radio Access Network" },
+    ]);
+    expect(minePairs("Operations and Maintenance (O&M)")).toEqual([
+      { abbr: "O&M", long: "Operations and Maintenance" },
+    ]);
+  });
+  test("letters must be the words' initials", () => {
+    expect(minePairs("worked in Frankfurt am Main (DE)")).toEqual([]);
+    expect(minePairs("English Advanced level (C1)")).toEqual([]);
+    expect(minePairs("ran the team (TL)")).toEqual([]);
+  });
+});
+
+describe("matching with abbreviations", () => {
+  const cv = (text: string) =>
+    ({
+      id: "c",
+      text: normTerm(text),
+      raw: text,
+      claims: [],
+      cvLanguage: "en",
+      experienceYears: 0,
+    }) as never;
+  const prof = { title: "t", mustHave: ["RAN"], niceToHave: [], location: {}, sector: "" } as never;
+  const exp = [
+    { requirement: "RAN", kind: "must" as const, terms: ["radio access network"], exact: ["RAN"] },
+  ];
+  const w = pm.normaliseWeights();
+  const score = (t: string) => pm.coarseScore(cv(t), prof, exp, w, []).requirementHits[0]!.score;
+  test("RAN or the full name is a hit; the verb is not", () => {
+    expect(score("5 years of RAN optimisation")).toBeGreaterThan(0);
+    expect(score("radio access network planning")).toBeGreaterThan(0);
+    expect(score("I ran the delivery team")).toBe(0);
   });
 });
 
@@ -110,12 +191,12 @@ describe("translations stay with their language", () => {
 
 describe("learned phrases", () => {
   test("skills and abbreviations are kept", async () => {
-    const { isSearchTerm } = await import("../src/server/glossary/glossary.server");
+    const { isSearchTerm } = await import("../src/server/thesaurus/thesaurus.server");
     for (const t of ["SDN", "RAN tender", "Telco cloud", "nómina", "IP/MPLS", "5G"])
       expect(isSearchTerm(t)).toBe(true);
   });
   test("titles, employers, durations and numbers are dropped", async () => {
-    const { isSearchTerm } = await import("../src/server/glossary/glossary.server");
+    const { isSearchTerm } = await import("../src/server/thesaurus/thesaurus.server");
     for (const t of [
       "Co-founder & COO",
       "Network Engineer",

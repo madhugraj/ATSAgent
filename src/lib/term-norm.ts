@@ -21,3 +21,19 @@ export function termHit(hay: string, term: string): boolean {
     return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(term)}($|[^\\p{L}\\p{N}])`, "u").test(hay);
   return hay.includes(term);
 }
+
+const exactCache = new Map<string, RegExp>();
+/**
+ * Case-sensitive whole-word hit on raw text — for abbreviations, so "RAN"
+ * matches "RAN rollout" but never "ran the team".
+ */
+export function exactHit(raw: string, abbr: string): boolean {
+  if (!abbr) return false;
+  let re = exactCache.get(abbr);
+  if (!re) {
+    re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(abbr)}($|[^\\p{L}\\p{N}])`, "u");
+    if (exactCache.size > 5000) exactCache.clear();
+    exactCache.set(abbr, re);
+  }
+  return re.test(raw);
+}

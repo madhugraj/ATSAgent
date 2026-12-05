@@ -8,29 +8,36 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/ats";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { addGlossaryFormFn, decideGlossaryFormFn, listGlossaryFn } from "@/lib/glossary.functions";
+import {
+  addGlossaryFormFn,
+  decideGlossaryFormFn,
+  listGlossaryFn,
+  type GlossaryLabel,
+  type GlossaryRow,
+} from "@/lib/glossary.functions";
 
 export const Route = createFileRoute("/glossary")({
-  head: () => ({ meta: [{ title: "Glossary — search terms, abbreviations and languages" }] }),
+  head: () => ({ meta: [{ title: "Glossary — terms, abbreviations and languages" }] }),
   component: Glossary,
 });
 
-type Status = "all" | "suggested" | "approved" | "blocked";
-type Source = "all" | "learned_miss" | "ai_expansion" | "person";
+type View = "review" | "all" | "approved" | "blocked";
+type Decision = "approved" | "blocked" | "suggested";
 
-const VIEWS: { label: string; status: Status; source: Source }[] = [
-  { label: "Learned from missed CVs", status: "suggested", source: "learned_miss" },
-  { label: "All", status: "all", source: "all" },
-  { label: "Approved", status: "approved", source: "all" },
-  { label: "Blocked", status: "blocked", source: "all" },
+const VIEWS: { label: string; view: View; trust?: string }[] = [
+  { label: "All", view: "all" },
+  { label: "To review", view: "review", trust: "suggested" },
+  { label: "Approved", view: "approved", trust: "approved" },
+  { label: "Blocked", view: "blocked", trust: "blocked" },
 ];
 
-const SOURCE_LABEL: Record<string, string> = {
-  ai_expansion: "AI",
-  learned_miss: "learned",
-  person: "added",
+const SOURCE: Record<string, string> = {
+  cv_pair: "written out in CVs",
+  jd_pair: "written out in job descriptions",
+  ai_link: "from a job requirement",
+  learned_miss: "learned from a missed CV",
+  person: "added by a person",
   platform: "platform",
-  ingest_mining: "mined",
 };
 
 function Glossary() {
@@ -38,25 +45,20 @@ function Glossary() {
   const list = useServerFn(listGlossaryFn);
   const decide = useServerFn(decideGlossaryFormFn);
   const add = useServerFn(addGlossaryFormFn);
-  const [view, setView] = useState(0);
+  const [view, setView] = useState<View>("all");
   const [q, setQ] = useState("");
   const [draft, setDraft] = useState({ label: "", term: "", lang: "en" });
-  const v = VIEWS[view]!;
   const data = useQuery({
-    queryKey: ["glossary", v.status, v.source, q],
-    queryFn: () => list({ data: { status: v.status, source: v.source, q } }),
+    queryKey: ["glossary", view, q],
+    queryFn: () => list({ data: { view, q } }),
     placeholderData: keepPreviousData,
   });
-  const count = (status: string, source?: string) =>
+  const count = (trust?: string) =>
     (data.data?.counts ?? [])
-      .filter(
-        (c) =>
-          (status === "all" || c.status === status) &&
-          (!source || source === "all" || c.source === source),
-      )
+      .filter((c) => !trust || c.trust === trust)
       .reduce((s, c) => s + c.n, 0);
 
-  async function setStatus(ids: string[], status: "approved" | "blocked" | "suggested") {
+  async function setStatus(ids: string[], status: Decision) {
     try {
       await decide({ data: { ids, status } });
       void qc.invalidateQueries({ queryKey: ["glossary"] });
@@ -65,7 +67,7 @@ function Glossary() {
     }
   }
 
-  async function addForm() {
+  async function addLabel() {
     try {
       await add({ data: draft });
       setDraft({ label: draft.label, term: "", lang: draft.lang });
@@ -84,24 +86,24 @@ function Glossary() {
       />
       <section className="panel space-y-4 p-5">
         <div className="flex flex-wrap items-center gap-2">
-          {VIEWS.map((x, i) => (
+          {VIEWS.map((x) => (
             <Button
-              key={x.label}
+              key={x.view}
               size="sm"
-              variant={i === view && !q.trim() ? "default" : "outline"}
+              variant={x.view === view && !q.trim() ? "default" : "outline"}
               onClick={() => {
-                setView(i);
+                setView(x.view);
                 setQ("");
               }}
             >
               {x.label}
-              <span className="num ml-1 opacity-70">{count(x.status, x.source)}</span>
+              <span className="num ml-1 opacity-70">{count(x.trust)}</span>
             </Button>
           ))}
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search a requirement or term"
+            placeholder="Search a term or abbreviation"
             className="ml-auto h-9 w-64"
           />
         </div>
@@ -110,13 +112,13 @@ function Glossary() {
           <Input
             value={draft.label}
             onChange={(e) => setDraft({ ...draft, label: e.target.value })}
-            placeholder="Requirement"
+            placeholder="Term (e.g. Radio Access Network)"
             className="h-9"
           />
           <Input
             value={draft.term}
             onChange={(e) => setDraft({ ...draft, term: e.target.value })}
-            placeholder="Term"
+            placeholder="Also written as (e.g. RAN)"
             className="h-9"
           />
           <Input
@@ -129,7 +131,7 @@ function Glossary() {
             size="sm"
             className="h-9"
             disabled={draft.label.trim().length < 2 || draft.term.trim().length < 2}
-            onClick={() => void addForm()}
+            onClick={() => void addLabel()}
           >
             Add
           </Button>
@@ -137,8 +139,7 @@ function Glossary() {
 
         {q.trim() && data.data ? (
           <p className="text-sm text-muted-foreground">
-            {data.data.rows.length} requirement{data.data.rows.length === 1 ? "" : "s"} with “
-            {q.trim()}”
+            {data.data.rows.length} term{data.data.rows.length === 1 ? "" : "s"} with “{q.trim()}”
           </p>
         ) : null}
         <ul className="divide-y divide-border rounded-md border border-border">
@@ -169,28 +170,36 @@ const langName = (code: string) => {
 };
 const SHOWN = 8;
 
-type Row = Awaited<ReturnType<typeof listGlossaryFn>>["rows"][number];
-type Form = Row["forms"][number];
+/** Group a concept's labels: abbreviations, other names, then one group per other language. */
+function groups(labels: GlossaryLabel[]): { name: string; labels: GlossaryLabel[] }[] {
+  const abbr = labels.filter((l) => l.type === "abbreviation");
+  const names = labels.filter((l) => l.type !== "abbreviation" && l.lang === "en");
+  const langs = [...new Set(labels.filter((l) => l.lang !== "en").map((l) => l.lang))].sort();
+  return [
+    { name: "Abbreviation", labels: abbr },
+    { name: "Also called", labels: names },
+    ...langs.map((l) => ({
+      name: langName(l),
+      labels: labels.filter((x) => x.lang === l && x.type !== "abbreviation"),
+    })),
+  ].filter((g) => g.labels.length);
+}
 
 function ConceptRow({
   row,
   searching,
   onStatus,
 }: {
-  row: Row;
+  row: GlossaryRow;
   searching: boolean;
-  onStatus: (ids: string[], status: "approved" | "blocked" | "suggested") => void;
+  onStatus: (ids: string[], status: Decision) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const pending = row.forms.filter((f) => f.status === "suggested" && f.source === "learned_miss");
-  const order = (f: Form) =>
-    (f.match ? 0 : 4) + (f.status === "approved" ? 0 : f.status === "blocked" ? 3 : 1);
-  const langs = [...new Set(row.forms.map((f) => f.lang))].sort((a, b) =>
-    a === "en" ? -1 : b === "en" ? 1 : a.localeCompare(b),
-  );
-  const hidden =
-    row.forms.length -
-    langs.reduce((n, l) => n + Math.min(SHOWN, row.forms.filter((f) => f.lang === l).length), 0);
+  const pending = row.labels.filter((l) => l.trust === "suggested");
+  const order = (l: GlossaryLabel) =>
+    (l.match ? 0 : 4) + (l.trust === "approved" ? 0 : l.trust === "blocked" ? 3 : 1);
+  const gs = groups(row.labels);
+  const hidden = gs.reduce((n, g) => n + Math.max(0, g.labels.length - SHOWN), 0);
   return (
     <li className="space-y-2 p-3">
       <div className="flex items-start justify-between gap-3">
@@ -201,26 +210,23 @@ function ConceptRow({
             variant="outline"
             onClick={() =>
               onStatus(
-                pending.map((f) => f.id),
+                pending.map((l) => l.id),
                 "approved",
               )
             }
           >
-            Approve {pending.length} learned
+            Approve {pending.length}
           </Button>
         ) : null}
       </div>
-      {langs.map((l) => {
-        const forms = row.forms
-          .filter((f) => f.lang === l)
-          .sort((a, b) => order(a) - order(b) || b.evidence - a.evidence);
-        const shown = open ? forms : forms.slice(0, SHOWN);
-        if (searching && !open && !forms.some((f) => f.match)) return null;
+      {gs.map((g) => {
+        const labels = [...g.labels].sort((a, b) => order(a) - order(b) || b.evidence - a.evidence);
+        if (searching && !open && !labels.some((l) => l.match)) return null;
         return (
-          <div key={l} className="flex flex-wrap items-center gap-1.5">
-            <span className="w-16 shrink-0 text-[11px] text-muted-foreground">{langName(l)}</span>
-            {shown.map((f) => (
-              <Chip key={f.id} f={f} onStatus={onStatus} />
+          <div key={g.name} className="flex flex-wrap items-center gap-1.5">
+            <span className="w-24 shrink-0 text-[11px] text-muted-foreground">{g.name}</span>
+            {(open ? labels : labels.slice(0, SHOWN)).map((l) => (
+              <Chip key={l.id} l={l} onStatus={onStatus} />
             ))}
           </div>
         );
@@ -231,7 +237,7 @@ function ConceptRow({
           className="text-xs text-muted-foreground hover:text-foreground"
           onClick={() => setOpen(!open)}
         >
-          {open ? "Show less" : `Show all ${row.forms.length}`}
+          {open ? "Show less" : `Show all ${row.labels.length}`}
         </button>
       ) : null}
     </li>
@@ -239,45 +245,44 @@ function ConceptRow({
 }
 
 function Chip({
-  f,
+  l,
   onStatus,
 }: {
-  f: Form;
-  onStatus: (ids: string[], status: "approved" | "blocked" | "suggested") => void;
+  l: GlossaryLabel;
+  onStatus: (ids: string[], status: Decision) => void;
 }) {
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
-        f.match ? "border-primary bg-primary/10 font-medium" : ""
+        l.match ? "border-primary bg-primary/10 font-medium" : ""
       } ${
-        f.status === "blocked"
+        l.trust === "blocked"
           ? "border-destructive/40 text-muted-foreground line-through"
-          : f.status === "approved"
+          : l.trust === "approved"
             ? "border-primary/50"
-            : "border-border"
+            : l.trust === "suggested"
+              ? "border-dashed border-border"
+              : "border-border"
       }`}
-      title={`${SOURCE_LABEL[f.source] ?? f.source} · ${f.status} · seen ${f.evidence}×`}
+      title={`${SOURCE[l.source] ?? l.source}${l.evidence > 1 ? ` · ${l.evidence} documents` : ""}`}
     >
-      {f.term}
-      {f.source === "learned_miss" && f.status === "suggested" ? (
-        <span className="text-[10px] text-amber-700">learned</span>
-      ) : null}
-      {f.status !== "approved" ? (
+      {l.text}
+      {l.trust !== "approved" ? (
         <button
           type="button"
-          aria-label={`Approve ${f.term}`}
+          aria-label={`Approve ${l.text}`}
           className="text-muted-foreground hover:text-primary"
-          onClick={() => onStatus([f.id], "approved")}
+          onClick={() => onStatus([l.id], "approved")}
         >
           <Check className="size-3" />
         </button>
       ) : null}
-      {f.status !== "blocked" ? (
+      {l.trust !== "blocked" ? (
         <button
           type="button"
-          aria-label={`Block ${f.term}`}
+          aria-label={`Block ${l.text}`}
           className="text-muted-foreground hover:text-destructive"
-          onClick={() => onStatus([f.id], "blocked")}
+          onClick={() => onStatus([l.id], "blocked")}
         >
           <Ban className="size-3" />
         </button>

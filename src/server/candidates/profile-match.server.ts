@@ -51,7 +51,7 @@ import {
   type MatchRequirement,
 } from "@db/schema";
 import type { RequirementProfile } from "@/lib/jd-requirements";
-import { normTerm, termHit } from "@/lib/term-norm";
+import { exactHit, normTerm, termHit } from "@/lib/term-norm";
 import { db } from "../db";
 import { log } from "../log";
 
@@ -286,6 +286,8 @@ export type PoolCandidate = {
   }[];
   /** The CV's detected language (null = not detected). */
   cvLanguage?: string | null;
+  /** CV text as written (for case-sensitive abbreviations). */
+  raw?: string;
   stamp: string;
 };
 
@@ -293,8 +295,10 @@ export type Expansion = {
   requirement: string;
   kind: "must" | "nice";
   terms: string[];
-  /** Glossary translations, searched only in CVs written in that language. */
+  /** Thesaurus translations, searched only in CVs written in that language. */
   byLang?: Record<string, string[]>;
+  /** Abbreviations (RAN), matched case-sensitively as whole words in the raw text. */
+  exact?: string[];
 };
 
 /** Organisation default factor weights (used when a requisition has none of its own). */
@@ -351,18 +355,27 @@ export function coarseScore(
   const hits = expansions.map((e) => {
     const local = (c.cvLanguage && e.byLang?.[c.cvLanguage]) || [];
     const terms = [...new Set([...e.terms, ...local].map(normTerm).filter(Boolean))];
+    const exact = e.exact ?? [];
     let best = 0;
     let ev: MatchEvidenceRef[] = [];
     for (const cl of c.claims) {
       const hay = cl.hay ?? normTerm(`${cl.key} ${cl.passage}`);
-      if (!terms.some((t) => termHit(hay, t))) continue;
+      if (
+        !terms.some((t) => termHit(hay, t)) &&
+        !exact.some((a) => exactHit(`${cl.value ?? ""} ${cl.passage}`, a))
+      )
+        continue;
       const w = STRENGTH_WEIGHT[cl.strength];
       if (w > best) {
         best = w;
         ev = [{ claimId: cl.id, versionId: cl.versionId, passage: cl.passage }];
       }
     }
-    if (best === 0 && terms.some((t) => termHit(c.text, t))) best = TEXT_ONLY_WEIGHT;
+    if (
+      best === 0 &&
+      (terms.some((t) => termHit(c.text, t)) || exact.some((a) => exactHit(c.raw ?? "", a)))
+    )
+      best = TEXT_ONLY_WEIGHT;
     return { requirement: e.requirement, kind: e.kind, score: best, evidence: ev };
   });
   const avg = (k: "must" | "nice") => {
@@ -722,8 +735,9 @@ async function latestRequirementProfile(
 
 /**
  * Search terms per requirement: the role's AI expansion (cached per profile)
- * merged with the organisation glossary — its approved terms, multilingual forms
- * for the pool's languages, and blocks. A glossary failure never stops ranking.
+ * merged with the organisation thesaurus — the concepts each requirement names,
+ * with their abbreviations (case-sensitive), synonyms and translations. A
+ * thesaurus failure never stops ranking.
  */
 async function expansionsFor(
   orgId: string,
@@ -732,41 +746,46 @@ async function expansionsFor(
 ): Promise<Expansion[]> {
   const base = await aiExpansionsFor(orgId, requisitionId, req);
   try {
-    return await withGlossary(orgId, req.title, base);
+    return await withThesaurus(orgId, requisitionId, req.title, base);
   } catch (e) {
-    log.warn("profile_match.glossary_failed", { org_id: orgId, error: e as Error });
+    log.warn("profile_match.thesaurus_failed", { org_id: orgId, error: e as Error });
     return base;
   }
 }
 
-/** Most terms searched per requirement once the glossary is merged in. */
+/** Most case-insensitive terms searched per requirement once the thesaurus is merged in. */
 const MAX_TERMS = 40;
 
-export async function withGlossary(
+export async function withThesaurus(
   orgId: string,
+  requisitionId: string,
   title: string,
   base: Expansion[],
 ): Promise<Expansion[]> {
-  const g = await import("../glossary/glossary.server");
-  // The role's expansion becomes organisation glossary forms (kept, reused, editable).
-  await g.recordForms(
+  const t = await import("../thesaurus/thesaurus.server");
+  await t.linkRequirements(
     orgId,
-    base.flatMap((e) =>
-      e.terms.map((term) => ({ label: e.requirement, term, source: "ai_expansion" as const })),
-    ),
-    { bump: false },
+    requisitionId,
+    title,
+    base.map((e) => e.requirement),
   );
-  const labels = base.map((e) => e.requirement);
-  const langs = await g.poolLanguages(orgId);
-  if (langs.length) await g.ensureTranslations(orgId, title, labels, langs);
-  const resolved = await g.resolveTerms(orgId, labels);
-  return base.map((e) => {
-    const r = resolved.get(e.requirement);
-    if (!r) return e;
-    const terms = [...new Set([...e.terms.map(normTerm), ...r.terms])].filter(
-      (t) => !r.blocked.has(t),
+  const resolved = await t.resolveRequirements(orgId, requisitionId);
+  const langs = await t.poolLanguages(orgId);
+  if (langs.length)
+    await t.ensureTranslations(
+      orgId,
+      [...new Set([...resolved.values()].flatMap((r) => r.concepts))],
+      langs,
     );
-    return { ...e, terms: terms.slice(0, MAX_TERMS), byLang: r.byLang };
+  const final = langs.length ? await t.resolveRequirements(orgId, requisitionId) : resolved;
+  return base.map((e) => {
+    const r = final.get(e.requirement);
+    if (!r) return e;
+    // An abbreviation is searched only as written ("RAN"): drop its lower-case
+    // twin from the AI word list, which also matched the verb "ran".
+    const abbr = new Set(r.exact.map((a) => normTerm(a)));
+    const terms = [...new Set([...r.terms, ...e.terms.map(normTerm).filter((x) => !abbr.has(x))])];
+    return { ...e, terms: terms.slice(0, MAX_TERMS), exact: r.exact, byLang: r.byLang };
   });
 }
 
@@ -880,6 +899,7 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       experienceYears: Number(r.experienceYears) || 0,
       location: r.location,
       text: normTerm(`${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`),
+      raw: `${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`,
       cvLanguage: r.cvLanguage,
       claims: cl.map((c) => ({
         id: c.id,
@@ -902,7 +922,7 @@ export type RunOutcome = {
   judged: number;
 };
 
-/** Strong-on-review CVs per run whose wording the glossary learns from. */
+/** Strong-on-review CVs per run whose wording the thesaurus learns from. */
 const MISS_LEARN_CAP = 20;
 
 /** The language most of the pool is written in (default English). */
@@ -1102,7 +1122,7 @@ export async function runRequisitionMatch(
   await Promise.all(Array.from({ length: 3 }, worker));
 
   // Learn from misses: strong on review but ranked low by the keyword pass — the
-  // words that CV uses are forms the glossary lacks (kept as suggestions).
+  // words that CV uses are labels the thesaurus lacks (kept as suggestions).
   if (!deferred) {
     const rankOf = new Map(coarse.map(({ c }, i) => [c.id, i]));
     const misses = top
@@ -1131,14 +1151,14 @@ export async function runRequisitionMatch(
             ),
           ),
         );
-      const { learnFromMiss } = await import("../glossary/glossary.server");
+      const { learnFromMiss } = await import("../thesaurus/thesaurus.server");
       for (const row of judgedRows) {
         const c = misses.find((m) => m.c.id === row.candidateId)!.c;
         const met = row.requirements
           .filter((q) => (q.kind === "must" || q.kind === "nice") && q.verdict === "met")
           .map((q) => ({ requirement: q.requirement, passages: q.evidence.map((e) => e.passage) }));
-        await learnFromMiss(orgId, c.cvLanguage ?? null, met, known).catch((e: Error) =>
-          log.warn("profile_match.learn_failed", { org_id: orgId, error: e }),
+        await learnFromMiss(orgId, requisitionId, c.cvLanguage ?? null, met, known).catch(
+          (e: Error) => log.warn("profile_match.learn_failed", { org_id: orgId, error: e }),
         );
       }
     }
