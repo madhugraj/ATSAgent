@@ -25,7 +25,6 @@ import {
 import {
   allScreeningRunsQuery,
   applicationsQuery,
-  candidateDirectoryQuery,
   departmentsQuery,
   interviewsQuery,
   latestScores,
@@ -33,12 +32,9 @@ import {
   offersQuery,
   requisitionsQuery,
   screeningQueueCountsQuery,
-  type Candidate,
   type Requisition,
 } from "@/lib/data";
 import { canonical, stalledDays, STAGE_LABEL, type Stage } from "@/lib/lifecycle";
-import { findDuplicateGroups, freshness } from "@/lib/dedupe";
-import { rankPool } from "@/lib/shortlist";
 import { ScoreChip, StageBadge, StatusBadge, inr } from "@/components/ats";
 import { RolePeek } from "@/components/RolePeek";
 import { RequisitionPipelines, pipelineRows } from "@/components/home/RequisitionPipelines";
@@ -49,7 +45,7 @@ import { Bot, Brain } from "lucide-react";
 import { usePlatform } from "@/hooks/usePlatform";
 import { listAgentTasks } from "@/lib/agents.functions";
 import { myNotifications } from "@/lib/notifications.functions";
-import { attachApplication } from "@/lib/candidates.functions";
+import { homePoolSummary } from "@/lib/pool.functions";
 import { getHrPerformance } from "@/lib/hr-performance.functions";
 import { readReturnOnIndividual } from "@/lib/roi.functions";
 import { listAllOrganizations } from "@/lib/platform.functions";
@@ -186,10 +182,14 @@ function Dashboard() {
   const reqs = useQuery(requisitionsQuery);
   const apps = useQuery(applicationsQuery);
   const scores = useQuery(matchScoreSummariesQuery);
-  // The whole talent pool (~3 MB for a large org) and departments feed only the
-  // platform analytics below, which only super users see. Organisation users
-  // never download them (2026-12-04 RCA).
-  const cands = useQuery({ ...candidateDirectoryQuery, enabled: isSuperUser });
+  // Pool analytics and departments feed only the platform analytics below, which
+  // only super users see. The pool is summarised on the server; the browser no
+  // longer downloads the candidate directory (2026-12-04 RCA).
+  const pool = useQuery({
+    queryKey: ["candidates", "home-summary"],
+    queryFn: () => homePoolSummary(),
+    enabled: isSuperUser,
+  });
   const depts = useQuery({ ...departmentsQuery, enabled: isSuperUser });
   const offers = useQuery(offersQuery);
   const interviews = useQuery(interviewsQuery);
@@ -197,7 +197,8 @@ function Dashboard() {
 
   const requisitions = reqs.data ?? [];
   const applications = apps.data ?? [];
-  const candidates = cands.data ?? [];
+  const poolTotal = pool.data?.total ?? 0;
+  const people = useMemo(() => pool.data?.people ?? {}, [pool.data]);
   const scoreMap = latestScores(scores.data ?? []);
 
   const open = requisitions.filter((r) => r.status === "approved");
@@ -229,59 +230,17 @@ function Dashboard() {
   }, [stageCount]);
   const funnelTop = funnel[0]?.reached ?? 0;
 
-  /* ---------- pool health ---------- */
-  const poolHealth = useMemo(() => {
-    let fresh = 0;
-    let aging = 0;
-    let stale = 0;
-    for (const c of candidates) {
-      const t = freshness(c).tier;
-      if (t === "fresh") fresh++;
-      else if (t === "aging") aging++;
-      else stale++;
-    }
-    const groups = findDuplicateGroups(candidates);
-    const dupRows = groups.reduce((s, g) => s + g.members.length, 0);
-    const noEmail = candidates.filter((c) => !c.email || c.email.endsWith("@import.local")).length;
-    const noSkills = candidates.filter((c) => (c.skills ?? []).length === 0).length;
-    const pooledIds = new Set(applications.map((a) => a.candidate_id));
-    const untapped = candidates.filter((c) => !pooledIds.has(c.id)).length;
-    return { fresh, aging, stale, groups: groups.length, dupRows, noEmail, noSkills, untapped };
-  }, [candidates, applications]);
-
-  /* ---------- historic matching: who in the pool fits an open requisition ---------- */
-  const [addingKey, setAddingKey] = useState<string | null>(null);
-  const addToPipeline = useMutation({
-    mutationFn: async (v: { requisitionId: string; candidateId: string }) => {
-      await attachApplication({ data: { ...v, source: "talent_pool" } });
-    },
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["applications"] });
-      toast.success("Added to the requisition pipeline");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
-  const suggestions = useMemo(() => {
-    if (open.length === 0 || candidates.length === 0) return [];
-    const appliedTo = new Map<string, Set<string>>();
-    for (const a of applications) {
-      const set = appliedTo.get(a.requisition_id) ?? new Set<string>();
-      set.add(a.candidate_id);
-      appliedTo.set(a.requisition_id, set);
-    }
-    return open
-      .slice(0, 4)
-      .map((req) => {
-        const taken = appliedTo.get(req.id) ?? new Set<string>();
-        const pool = candidates.filter((c) => !taken.has(c.id));
-        // Always show the best three the history has; weak fits are labelled
-        // rather than hidden, so the recruiter knows the pool was checked.
-        const ranked = rankPool(pool, req).slice(0, 3);
-        return { req, ranked };
-      })
-      .filter((row) => row.ranked.length > 0);
-  }, [open, candidates, applications]);
+  /* ---------- pool health, sources, queue names: computed on the server ---------- */
+  const poolHealth = pool.data?.health ?? {
+    fresh: 0,
+    aging: 0,
+    stale: 0,
+    groups: 0,
+    dupRows: 0,
+    noEmail: 0,
+    noSkills: 0,
+    untapped: 0,
+  };
 
   /* ---------- offers & attention ---------- */
   const offerRows = offers.data ?? [];
@@ -360,11 +319,7 @@ function Dashboard() {
   ).length;
   const toCall = countsQ.data?.to_call ?? 0;
 
-  const sourceMix = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const c of candidates) m.set(c.source, (m.get(c.source) ?? 0) + 1);
-    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
-  }, [candidates]);
+  const sourceMix = pool.data?.sourceMix ?? [];
 
   const scarceSkills = useMemo(() => {
     const m = new Map<string, number>();
@@ -373,19 +328,12 @@ function Dashboard() {
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
   }, [scores.data]);
 
-  const topCandidates = applications
-    .map((a) => ({ app: a, score: scoreMap.get(a.id) }))
-    .filter((row) => row.score)
-    .sort((a, b) => (b.score!.overall_score ?? 0) - (a.score!.overall_score ?? 0))
-    .slice(0, 5);
-
-  const candidateName = (id: string) => candidates.find((c) => c.id === id)?.full_name ?? "Unknown";
   const reqTitle = (id: string) => requisitions.find((r) => r.id === id)?.title ?? "—";
 
   const queueRows = useMemo(() => {
     const rows = applications
       .map((app) => {
-        const candidate = candidates.find((c) => c.id === app.candidate_id);
+        const candidate = people[app.candidate_id];
         const requisition = requisitions.find((r) => r.id === app.requisition_id);
         const score = scoreMap.get(app.id)?.overall_score ?? 0;
         return candidate && requisition ? { app, candidate, requisition, score } : null;
@@ -415,7 +363,7 @@ function Dashboard() {
         return b.score - a.score;
       })
       .slice(0, 8);
-  }, [applications, candidates, requisitions, scoreMap, queueSearch, queueView]);
+  }, [applications, people, requisitions, scoreMap, queueSearch, queueView]);
 
   /* ---------- executive analytics: drop-off, coverage, prescriptions ---------- */
 
@@ -552,9 +500,9 @@ function Dashboard() {
       });
     }
 
-    if (candidates.length && poolHealth.stale / candidates.length > 0.3) {
+    if (poolTotal && poolHealth.stale / poolTotal > 0.3) {
       out.push({
-        title: `${Math.round((poolHealth.stale / candidates.length) * 100)}% of the talent pool is stale`,
+        title: `${Math.round((poolHealth.stale / poolTotal) * 100)}% of the talent pool is stale`,
         evidence: `${poolHealth.stale} profiles are over a year old and ${poolHealth.groups} duplicate sets are still unmerged.`,
         action: "Run a refresh campaign and merge duplicates before the next sourcing push.",
         cta: "Talent pool",
@@ -617,7 +565,7 @@ function Dashboard() {
     avgMatch,
     scarceSkills,
     canBrain,
-    candidates.length,
+    poolTotal,
     poolHealth,
     budgeted,
     committed,
@@ -843,7 +791,7 @@ function Dashboard() {
                 value: applications.filter(
                   (a) => !["joined", "rejected", "withdrawn"].includes(canonical(a.stage as Stage)),
                 ).length,
-                note: `${candidates.length} in talent pool`,
+                note: `${poolTotal} in talent pool`,
                 to: "/candidates",
               },
               {
@@ -1229,11 +1177,7 @@ function Dashboard() {
                 />
                 <Signal
                   label="Pool freshness"
-                  value={
-                    candidates.length
-                      ? `${Math.round((poolHealth.fresh / candidates.length) * 100)}%`
-                      : "—"
-                  }
+                  value={poolTotal ? `${Math.round((poolHealth.fresh / poolTotal) * 100)}%` : "—"}
                   note={`${poolHealth.stale} stale profiles`}
                 />
                 <Signal
@@ -1552,6 +1496,3 @@ function Signal({ label, value, note }: { label: string; value: string | number;
     </div>
   );
 }
-
-/** Kept for type-narrowing of the pool candidates in suggestions. */
-export type PoolCandidate = Candidate;
