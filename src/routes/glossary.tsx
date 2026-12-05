@@ -6,7 +6,6 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ats";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { addGlossaryFormFn, decideGlossaryFormFn, listGlossaryFn } from "@/lib/glossary.functions";
@@ -89,8 +88,11 @@ function Glossary() {
             <Button
               key={x.label}
               size="sm"
-              variant={i === view ? "default" : "outline"}
-              onClick={() => setView(i)}
+              variant={i === view && !q.trim() ? "default" : "outline"}
+              onClick={() => {
+                setView(i);
+                setQ("");
+              }}
             >
               {x.label}
               <span className="num ml-1 opacity-70">{count(x.status, x.source)}</span>
@@ -133,83 +135,153 @@ function Glossary() {
           </Button>
         </div>
 
+        {q.trim() && data.data ? (
+          <p className="text-sm text-muted-foreground">
+            {data.data.rows.length} requirement{data.data.rows.length === 1 ? "" : "s"} with “
+            {q.trim()}”
+          </p>
+        ) : null}
         <ul className="divide-y divide-border rounded-md border border-border">
-          {(data.data?.rows ?? []).map((row) => {
-            const pending = row.forms.filter(
-              (f) => f.status === "suggested" && f.source === "learned_miss",
-            );
-            return (
-              <li key={row.conceptId} className="space-y-2 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="text-sm font-medium">{row.label}</span>
-                  {pending.length > 1 ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        void setStatus(
-                          pending.map((f) => f.id),
-                          "approved",
-                        )
-                      }
-                    >
-                      Approve {pending.length}
-                    </Button>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {row.forms.map((f) => (
-                    <span
-                      key={f.id}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
-                        f.status === "blocked"
-                          ? "border-destructive/40 text-muted-foreground line-through"
-                          : f.status === "approved"
-                            ? "border-primary/50"
-                            : "border-border"
-                      }`}
-                      title={`${SOURCE_LABEL[f.source] ?? f.source} · seen ${f.evidence}×`}
-                    >
-                      {f.term}
-                      {f.lang !== "en" ? (
-                        <Badge variant="secondary" className="px-1 py-0 text-[10px] uppercase">
-                          {f.lang}
-                        </Badge>
-                      ) : null}
-                      {f.source === "learned_miss" ? (
-                        <span className="text-[10px] text-amber-700">learned</span>
-                      ) : null}
-                      {f.status !== "approved" ? (
-                        <button
-                          type="button"
-                          aria-label={`Approve ${f.term}`}
-                          className="text-muted-foreground hover:text-primary"
-                          onClick={() => void setStatus([f.id], "approved")}
-                        >
-                          <Check className="size-3" />
-                        </button>
-                      ) : null}
-                      {f.status !== "blocked" ? (
-                        <button
-                          type="button"
-                          aria-label={`Block ${f.term}`}
-                          className="text-muted-foreground hover:text-destructive"
-                          onClick={() => void setStatus([f.id], "blocked")}
-                        >
-                          <Ban className="size-3" />
-                        </button>
-                      ) : null}
-                    </span>
-                  ))}
-                </div>
-              </li>
-            );
-          })}
+          {(data.data?.rows ?? []).map((row) => (
+            <ConceptRow
+              key={row.conceptId}
+              row={row}
+              searching={!!q.trim()}
+              onStatus={(ids, s) => void setStatus(ids, s)}
+            />
+          ))}
           {data.data && !data.data.rows.length ? (
             <li className="p-5 text-sm text-muted-foreground">Nothing here.</li>
           ) : null}
         </ul>
       </section>
     </>
+  );
+}
+
+const LANG = new Intl.DisplayNames(["en"], { type: "language" });
+const langName = (code: string) => {
+  try {
+    return LANG.of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+const SHOWN = 8;
+
+type Row = Awaited<ReturnType<typeof listGlossaryFn>>["rows"][number];
+type Form = Row["forms"][number];
+
+function ConceptRow({
+  row,
+  searching,
+  onStatus,
+}: {
+  row: Row;
+  searching: boolean;
+  onStatus: (ids: string[], status: "approved" | "blocked" | "suggested") => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const pending = row.forms.filter((f) => f.status === "suggested" && f.source === "learned_miss");
+  const order = (f: Form) =>
+    (f.match ? 0 : 4) + (f.status === "approved" ? 0 : f.status === "blocked" ? 3 : 1);
+  const langs = [...new Set(row.forms.map((f) => f.lang))].sort((a, b) =>
+    a === "en" ? -1 : b === "en" ? 1 : a.localeCompare(b),
+  );
+  const hidden =
+    row.forms.length -
+    langs.reduce((n, l) => n + Math.min(SHOWN, row.forms.filter((f) => f.lang === l).length), 0);
+  return (
+    <li className="space-y-2 p-3">
+      <div className="flex items-start justify-between gap-3">
+        <span className="text-sm font-medium">{row.label}</span>
+        {pending.length > 1 ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              onStatus(
+                pending.map((f) => f.id),
+                "approved",
+              )
+            }
+          >
+            Approve {pending.length} learned
+          </Button>
+        ) : null}
+      </div>
+      {langs.map((l) => {
+        const forms = row.forms
+          .filter((f) => f.lang === l)
+          .sort((a, b) => order(a) - order(b) || b.evidence - a.evidence);
+        const shown = open ? forms : forms.slice(0, SHOWN);
+        if (searching && !open && !forms.some((f) => f.match)) return null;
+        return (
+          <div key={l} className="flex flex-wrap items-center gap-1.5">
+            <span className="w-16 shrink-0 text-[11px] text-muted-foreground">{langName(l)}</span>
+            {shown.map((f) => (
+              <Chip key={f.id} f={f} onStatus={onStatus} />
+            ))}
+          </div>
+        );
+      })}
+      {hidden > 0 || searching ? (
+        <button
+          type="button"
+          className="text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Show less" : `Show all ${row.forms.length}`}
+        </button>
+      ) : null}
+    </li>
+  );
+}
+
+function Chip({
+  f,
+  onStatus,
+}: {
+  f: Form;
+  onStatus: (ids: string[], status: "approved" | "blocked" | "suggested") => void;
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+        f.match ? "border-primary bg-primary/10 font-medium" : ""
+      } ${
+        f.status === "blocked"
+          ? "border-destructive/40 text-muted-foreground line-through"
+          : f.status === "approved"
+            ? "border-primary/50"
+            : "border-border"
+      }`}
+      title={`${SOURCE_LABEL[f.source] ?? f.source} · ${f.status} · seen ${f.evidence}×`}
+    >
+      {f.term}
+      {f.source === "learned_miss" && f.status === "suggested" ? (
+        <span className="text-[10px] text-amber-700">learned</span>
+      ) : null}
+      {f.status !== "approved" ? (
+        <button
+          type="button"
+          aria-label={`Approve ${f.term}`}
+          className="text-muted-foreground hover:text-primary"
+          onClick={() => onStatus([f.id], "approved")}
+        >
+          <Check className="size-3" />
+        </button>
+      ) : null}
+      {f.status !== "blocked" ? (
+        <button
+          type="button"
+          aria-label={`Block ${f.term}`}
+          className="text-muted-foreground hover:text-destructive"
+          onClick={() => onStatus([f.id], "blocked")}
+        >
+          <Ban className="size-3" />
+        </button>
+      ) : null}
+    </span>
   );
 }
