@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-146 tables across 9 domains.
+147 tables across 9 domains.
 
 ## Identity & access
 
@@ -1530,6 +1530,7 @@ erDiagram
 | `talent_requests` | `requisition_id` | `requisitions` | no action |
 | `thesaurus_concepts` | `client_id` | `master_items` | cascade |
 | `thesaurus_concepts` | `org_id` | `organizations` | cascade |
+| `thesaurus_documents` | `org_id` | `organizations` | cascade |
 | `thesaurus_labels` | `client_id` | `master_items` | cascade |
 | `thesaurus_labels` | `concept_id` | `thesaurus_concepts` | cascade |
 | `thesaurus_labels` | `decided_by` | `users` | no action |
@@ -1701,6 +1702,7 @@ erDiagram
 | `talent_request_suggestions` | Candidates & pipeline | 8 | (requestId+candidateId) |
 | `talent_requests` | Candidates & pipeline | 10 | — |
 | `thesaurus_concepts` | — | 8 | — |
+| `thesaurus_documents` | — | 4 | — |
 | `thesaurus_labels` | — | 16 | — |
 | `thesaurus_relations` | — | 6 | — |
 | `training_eval_results` | — | 13 | — |

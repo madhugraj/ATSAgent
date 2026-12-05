@@ -2309,6 +2309,23 @@ export const thesaurusRelations = pgTable(
   ],
 );
 
+/** Documents the thesaurus has read — each CV or requisition counts once. Ids only. */
+export const thesaurusDocuments = pgTable(
+  "thesaurus_documents",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"cv" | "jd" | "link">().notNull(),
+    docId: uuid("doc_id").notNull(),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.kind, t.docId] }),
+    index("thesaurus_documents_org_idx").on(t.orgId, t.kind),
+  ],
+);
+
 /** The concepts a requisition requirement names; matching searches their labels. */
 export const requirementConcepts = pgTable(
   "requirement_concepts",
