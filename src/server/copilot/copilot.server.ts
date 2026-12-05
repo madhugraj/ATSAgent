@@ -271,6 +271,7 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
     "FORMAT AND LENGTH:",
     "- Lead with the answer in one sentence. Then at most 3–5 bullets of one line each. Stay under about 120 words unless the person asks for detail.",
     "- When comparing several items (requisitions, roles, agents, months), use a small markdown table (up to 5 rows and 4 columns) instead of bullets.",
+    "- Never write HTML tags (no <br>, <b>, <p>): the chat renders markdown only. In a table, keep each cell on one line; separate items with commas or a middle dot.",
     "- Markdown allowed: **bold** for the key number or action, `-` bullets, numbered steps, tables, and links to pages as [Page name](/path) using only the page list. No headings, no code blocks.",
     "- One list only: when the bullets already say what to do, do not repeat them as a separate recommendations list. At most 3 actions, most important first, each one line: the action and the page — no background explanation.",
     "- Name only settings the USER MANUAL or a tool result names; if you are unsure a setting exists, name just the page.",
@@ -278,6 +279,17 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
 }
 
 /** Prior turns as agent messages, oldest first, starting with the person. */
+/**
+ * The chat renders markdown only: turn stray HTML line breaks into a middle
+ * dot (keeps table rows on one line) and drop other simple tags.
+ */
+export function plainMarkdown(text: string): string {
+  return text
+    .replace(/\s*<br\s*\/?>\s*/gi, " · ")
+    .replace(/<\/?(?:b|strong|i|em|p|span|div)\b[^>]*>/gi, "")
+    .trim();
+}
+
 export function historyMessages(prior: { role: string; content: string }[]): AgentMessage[] {
   const msgs: AgentMessage[] = prior.map((m) =>
     m.role === "user"
@@ -319,7 +331,7 @@ export async function runCopilotTurn(input: {
     });
     if (!res.ok) return { answer: "", handoff: null, failed: res.message };
     if (!res.toolCalls.length || last) {
-      const answer = res.text.trim();
+      const answer = plainMarkdown(res.text);
       if (!answer)
         return {
           answer: "",

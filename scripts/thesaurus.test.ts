@@ -422,3 +422,12 @@ describe("concept index terms", () => {
     expect(out).toEqual([{ termNorm: "vran", strength: "demonstrated" }]);
   });
 });
+
+describe("copilot answers are plain markdown", () => {
+  test("<br> becomes a middle dot, simple tags drop", async () => {
+    const { plainMarkdown } = await import("../src/server/copilot/copilot.server");
+    expect(plainMarkdown("| 42.8 yrs<br>Swindon, UK | <b>RAN</b> |")).toBe(
+      "| 42.8 yrs · Swindon, UK | RAN |",
+    );
+  });
+});
