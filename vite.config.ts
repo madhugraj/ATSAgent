@@ -97,6 +97,10 @@ export default defineConfig(({ command }) => ({
             // safe-fetch imports undici directly; nitro's trace leaves it out of
             // .output (the image's bundle check fails), so it is bundled in.
             noExternals: ["undici"],
+            // Pre-compressed .br/.gz copies of the JS/CSS bundles, served by
+            // Nitro's static handler to browsers that accept them (lossless;
+            // ~7 MB of JavaScript → ~2 MB gzip).
+            compressPublicAssets: { gzip: true, brotli: true },
           }),
         ]
       : []),

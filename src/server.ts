@@ -1,5 +1,6 @@
 import "./lib/error-capture";
 
+import { compressResponse } from "./server/compress";
 import { timingSafeEqual } from "node:crypto";
 
 import { consumeLastCapturedError, isClientAbort } from "./lib/error-capture";
@@ -506,7 +507,7 @@ export default {
         else if (durationMs > 10_000) log.warn("http.request", fields);
         else log.info("http.request", fields);
       }
-      return withTraceHeaders(response, trace);
+      return withTraceHeaders(compressResponse(request, response), trace);
     });
   },
 };
