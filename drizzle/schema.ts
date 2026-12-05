@@ -2213,51 +2213,58 @@ export const skillEvidence = pgTable(
   (t) => [index("skill_evidence_org_slug_idx").on(t.orgId, t.slug)],
 );
 
-/* ------------------------------------------------ organisation glossary (0117) */
+/* ------------------------------------------------ organisation thesaurus (0118) */
 
-/** A capability the glossary knows ways of writing (docs/org-glossary-plan.md). org_id null = platform pack. */
-export const glossaryConcepts = pgTable(
-  "glossary_concepts",
+export type ThesaurusKind =
+  "skill" | "tool" | "qualification" | "certification" | "domain" | "method" | "title" | "language";
+export type LabelType = "preferred" | "abbreviation" | "synonym" | "translation" | "hidden";
+export type LabelTrust = "suggested" | "evidence" | "approved" | "blocked";
+export type LabelSource =
+  "platform" | "cv_pair" | "jd_pair" | "ai_link" | "learned_miss" | "person";
+
+/** One idea the thesaurus knows (docs/org-glossary-plan.md). org_id null = platform layer. */
+export const thesaurusConcepts = pgTable(
+  "thesaurus_concepts",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
+    /** A client of the organisation (master_items kind 'client'); null = organisation-wide. */
+    clientId: uuid("client_id").references(() => masterItems.id, { onDelete: "cascade" }),
     label: text("label").notNull(),
-    domain: text("domain"),
+    kind: text("kind").$type<ThesaurusKind>().notNull().default("skill"),
+    sector: text("sector"),
+    /** Client vocabulary kept inside the organisation (the HR head's choice). */
+    private: boolean("private").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("glossary_concepts_org_label_unique").on(
+    uniqueIndex("thesaurus_concepts_unique").on(
       sql`coalesce(${t.orgId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(${t.clientId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
       sql`lower(${t.label})`,
     ),
   ],
 );
 
-export type GlossaryForm =
-  "abbreviation" | "synonym" | "translation" | "local_title" | "product" | "spelling";
-export type GlossarySource =
-  "platform" | "ai_expansion" | "learned_miss" | "ingest_mining" | "person";
-export type GlossaryStatus = "suggested" | "approved" | "blocked";
-
-/** One way a concept is written: a term in a language, with where it came from and its status. */
-export const glossaryForms = pgTable(
-  "glossary_forms",
+/** One way a concept is written. Abbreviations match case-sensitively. */
+export const thesaurusLabels = pgTable(
+  "thesaurus_labels",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     conceptId: uuid("concept_id")
       .notNull()
-      .references(() => glossaryConcepts.id, { onDelete: "cascade" }),
+      .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
     orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
-    /** A client of the organisation (master_items kind 'client'); null = organisation-wide. */
     clientId: uuid("client_id").references(() => masterItems.id, { onDelete: "cascade" }),
-    /** Normalised: lower-case, accents folded, single spaces. */
-    term: text("term").notNull(),
-    termDisplay: text("term_display").notNull(),
+    text: text("text").notNull(),
+    /** Lower-case, accents folded, single spaces. */
+    textNorm: text("text_norm").notNull(),
     lang: text("lang").notNull().default("en"),
-    form: text("form").$type<GlossaryForm>().notNull().default("synonym"),
-    contexts: text("contexts").array().notNull().default([]),
-    source: text("source").$type<GlossarySource>().notNull(),
-    status: text("status").$type<GlossaryStatus>().notNull().default("suggested"),
+    type: text("type").$type<LabelType>().notNull().default("synonym"),
+    caseSensitive: boolean("case_sensitive").notNull().default(false),
+    trust: text("trust").$type<LabelTrust>().notNull().default("suggested"),
+    source: text("source").$type<LabelSource>().notNull(),
+    /** Documents (or AI reviews) the label was seen in. */
     evidence: integer("evidence").notNull().default(1),
     decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
@@ -2265,14 +2272,63 @@ export const glossaryForms = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("glossary_forms_unique").on(
+    uniqueIndex("thesaurus_labels_unique").on(
       sql`coalesce(${t.orgId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
       sql`coalesce(${t.clientId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
       t.conceptId,
       t.lang,
-      t.term,
+      t.textNorm,
+      t.caseSensitive,
     ),
-    index("glossary_forms_org_status_idx").on(t.orgId, t.status),
+    index("thesaurus_labels_org_norm_idx").on(t.orgId, t.textNorm),
+  ],
+);
+
+/** narrower: from is part of to (eNodeB → RAN). related: context only. not_same: blocks a match. */
+export const thesaurusRelations = pgTable(
+  "thesaurus_relations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
+    fromConcept: uuid("from_concept")
+      .notNull()
+      .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
+    toConcept: uuid("to_concept")
+      .notNull()
+      .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
+    type: text("type").$type<"narrower" | "related" | "not_same">().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("thesaurus_relations_unique").on(
+      sql`coalesce(${t.orgId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      t.fromConcept,
+      t.toConcept,
+      t.type,
+    ),
+  ],
+);
+
+/** The concepts a requisition requirement names; matching searches their labels. */
+export const requirementConcepts = pgTable(
+  "requirement_concepts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    requisitionId: uuid("requisition_id")
+      .notNull()
+      .references(() => requisitions.id, { onDelete: "cascade" }),
+    requirement: text("requirement").notNull(),
+    conceptId: uuid("concept_id")
+      .notNull()
+      .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("requirement_concepts_unique").on(t.requisitionId, t.requirement, t.conceptId),
+    index("requirement_concepts_org_idx").on(t.orgId, t.requisitionId),
   ],
 );
 
