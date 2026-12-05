@@ -13,6 +13,7 @@ import { db } from "../server/db";
 import { requireOrg } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 import type { Application, CandidateVerification, MatchScore } from "./data";
+import { findDuplicateGroups, freshness } from "./dedupe";
 import { loadPoolCandidates } from "./pool-list.server";
 import {
   buildPoolRows,
@@ -100,5 +101,82 @@ export const poolPage = createServerFn({ method: "POST" })
         r.candidate.created_at,
       ]),
       options: poolColumnOptions(rows),
+    };
+  });
+
+export type HomePoolSummary = {
+  total: number;
+  health: {
+    fresh: number;
+    aging: number;
+    stale: number;
+    groups: number;
+    dupRows: number;
+    noEmail: number;
+    noSkills: number;
+    untapped: number;
+  };
+  /** Top six sources as [source, count]. */
+  sourceMix: [string, number][];
+  /** Name and employer of every candidate with an application (Home's queue). */
+  people: Record<
+    string,
+    { id: string; full_name: string; current_employer: string | null; location: string | null }
+  >;
+};
+
+/**
+ * Home's pool analytics, computed on the server. Home used to download the
+ * whole candidate directory (~1.9 MB for 1,500 candidates) to count these.
+ */
+export const homePoolSummary = createServerFn({ method: "POST" })
+  .middleware([requireOrg, requireCapability("matching.pool")])
+  .handler(async ({ context }): Promise<HomePoolSummary> => {
+    const orgId = context.orgId;
+    const [cands, apps] = await Promise.all([
+      loadPoolCandidates(orgId),
+      db
+        .select({ candidateId: applications.candidateId })
+        .from(applications)
+        .where(eq(applications.orgId, orgId)),
+    ]);
+    const pool = cands.map((c) => snake<PoolCandidate>(c));
+    const pooled = new Set(apps.map((a) => a.candidateId));
+
+    const health = {
+      fresh: 0,
+      aging: 0,
+      stale: 0,
+      groups: 0,
+      dupRows: 0,
+      noEmail: 0,
+      noSkills: 0,
+      untapped: 0,
+    };
+    const sources = new Map<string, number>();
+    const people: HomePoolSummary["people"] = {};
+    for (const c of pool) {
+      health[freshness(c).tier]++;
+      if (!c.email || c.email.endsWith("@import.local")) health.noEmail++;
+      if ((c.skills ?? []).length === 0) health.noSkills++;
+      if (pooled.has(c.id))
+        people[c.id] = {
+          id: c.id,
+          full_name: c.full_name,
+          current_employer: c.current_employer ?? null,
+          location: c.location ?? null,
+        };
+      else health.untapped++;
+      sources.set(c.source, (sources.get(c.source) ?? 0) + 1);
+    }
+    const groups = findDuplicateGroups(pool);
+    health.groups = groups.length;
+    health.dupRows = groups.reduce((s, g) => s + g.members.length, 0);
+
+    return {
+      total: pool.length,
+      health,
+      sourceMix: [...sources.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6),
+      people,
     };
   });

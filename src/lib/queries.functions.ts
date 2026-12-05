@@ -369,6 +369,8 @@ export const listMatchScores = createServerFn({ method: "POST" })
           overallScore: matchScores.overallScore,
           recommendation: matchScores.recommendation,
           recruiterOverride: matchScores.recruiterOverride,
+          // Short skill names; Home's "scarce skills" panel counts them.
+          missingSkills: matchScores.missingSkills,
           computedAt: matchScores.computedAt,
         }
       : all;
