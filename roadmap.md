@@ -4,7 +4,8 @@
 - [x] Built once per organisation in the background (`scripts/thesaurus-build.ts`): abbreviation pairs written in CVs and requisitions ("Radio Access Network (RAN)", kept only when the letters are the words' initials; trusted once seen in 3 documents), each requirement linked to the concepts it names, translations for languages at least 3 CVs are written in.
 - [x] Profile matching searches each requirement's concepts alongside the role's AI terms; spoken languages are left to the review. Pilot tenant: RAN or Radio Access Network finds the same 115 CVs; good CVs reached by the keyword pass rose from 377 to 430 of 545 with a 27% longer review queue.
 - [x] Strong CVs the keyword pass missed suggest new labels, used once the HR head or CBO approves them on the Glossary page (`/glossary`); decisions are audited (`glossary.label_*`).
-- [ ] Next: the copilot and talent pool search use the same lookup (phase 2); new CVs and JDs grow it automatically (phase 3).
+- [x] Phase 2: the copilot and talent search read keywords through the same lookup — new copilot tool `cv_keyword_search`; `cv_document_language`, `check_talent_availability` and `search_talent_pool` expand each keyword through the thesaurus with abbreviations matched as written (copilot agent 1.3.4, requisition 1.13.1, intake 1.8.1); the Talent pool search finds CVs that mention a glossary term in any form (branch `feat/pool-thesaurus-search`, on the server-paged pool). Pilot tenant: RAN → 113 CVs in the copilot and the Talent pool (the copilot had answered 20).
+- [ ] Next: new CVs and JDs grow the thesaurus automatically (phase 3).
 
 # Workflow-only organisations and agent decision cards (2026-12-03)
 
