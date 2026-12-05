@@ -2167,9 +2167,30 @@ async function driveRun(run: AgentRun): Promise<"done" | "awaiting" | "yielded" 
     }
 
     const pending: PendingCall[] = [];
-    for (const shownCall of res.toolCalls) {
-      const call = { ...shownCall, name: toReal.get(shownCall.name) ?? shownCall.name };
-      const outcome = await handleCall(run, ctx, policy, allowed, caps, call, seq++);
+    // Consecutive read-only lookups in one turn run together (a requisition
+    // turn of four lookups no longer waits on each in turn — 2026-12-04 RCA).
+    // Writes, proposals and person-in-the-loop calls still run one at a time,
+    // in the model's order; outcomes are applied in that order either way.
+    const calls = res.toolCalls.map((shownCall) => ({
+      call: { ...shownCall, name: toReal.get(shownCall.name) ?? shownCall.name },
+      seq: seq++,
+    }));
+    // A run of reads starts together only once every earlier call in the turn
+    // has finished, so a read never overtakes a write the model put before it.
+    const outcomes = new Map<number, Promise<CallOutcome>>();
+    for (let i = 0; i < calls.length; i++) {
+      const { call, seq: callSeq } = calls[i]!;
+      if (!outcomes.has(callSeq) && isParallelRead(call.name, allowed)) {
+        let j = i;
+        while (j < calls.length && isParallelRead(calls[j]!.call.name, allowed)) j++;
+        await mapWithLimit(calls.slice(i, j), PARALLEL_READS, async (c) => {
+          const p = handleCall(run, ctx, policy, allowed, caps, c.call, c.seq);
+          outcomes.set(c.seq, p);
+          await p.catch(() => undefined);
+        });
+      }
+      const outcome = await (outcomes.get(callSeq) ??
+        handleCall(run, ctx, policy, allowed, caps, call, callSeq));
       if (outcome.kind === "message") transcript.push(shownAs(outcome.message));
       else if (outcome.kind === "pending") pending.push({ taskId: outcome.taskId, call });
       else {
@@ -2209,6 +2230,24 @@ type CallOutcome =
   | { kind: "message"; message: AgentMessage }
   | { kind: "pending"; taskId: string }
   | { kind: "handoff"; reason: string };
+
+/** How many read-only tool calls from one turn may run at once. */
+const PARALLEL_READS = 4;
+
+/** A registered read-risk tool that needs no person and proposes nothing. */
+function isParallelRead(name: string, allowed: Set<string>): boolean {
+  if (isHitl(name) || !allowed.has(name)) return false;
+  const tool = getTool(name);
+  return Boolean(tool && tool.risk === "read" && !tool.proposes);
+}
+
+async function mapWithLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await fn(items[next++]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
 
 async function handleCall(
   run: AgentRun,
