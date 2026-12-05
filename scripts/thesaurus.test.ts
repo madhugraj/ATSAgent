@@ -74,7 +74,9 @@ describe("abbreviations", () => {
   });
   test("shape", () => {
     for (const a of ["RAN", "O&M", "CCNA", "GA4", "FP&A"]) expect(isAbbreviation(a)).toBe(true);
-    for (const a of ["ran", "Ran", "R", "Network"]) expect(isAbbreviation(a)).toBe(false);
+    for (const a of ["ran", "Ran", "R", "Network", "MySQL", "GitHub", "PyTorch", "IoT"])
+      expect(isAbbreviation(a)).toBe(false);
+    for (const a of ["KPIs", "SLDs", "K8S"]) expect(isAbbreviation(a)).toBe(true);
   });
 });
 
