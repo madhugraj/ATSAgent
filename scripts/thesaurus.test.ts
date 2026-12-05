@@ -378,3 +378,35 @@ describe("label confidence", () => {
       expect(c.reasons.reduce((n, r) => n + r.points, 0)).toBe(c.score);
   });
 });
+
+describe("competencies", () => {
+  test("a competency lands on the requirement's own concept, any case", async () => {
+    const { pickConcept } = await import("../src/server/candidates/competencies.server");
+    const vocab = new Map([["business-to-business sales", "c1"]]);
+    expect(pickConcept("Business-to-Business Sales", vocab)).toEqual({ id: "c1" });
+    expect(pickConcept("Channel Partnerships", vocab)).toEqual({ create: "Channel Partnerships" });
+  });
+});
+
+describe("competencies count as partial must-have evidence", () => {
+  const hit = (score: number, derived?: boolean) => ({
+    requirement: "r",
+    kind: "must" as const,
+    score,
+    evidence: [],
+    ...(derived ? { derived: true } : {}),
+  });
+  const res = (hits: ReturnType<typeof hit>[]) =>
+    ({ candidateId: "c", score: 0, factors: [], requirementHits: hits, knockouts: [] }) as never;
+  test("a competency-only hit is half a hit", async () => {
+    const { isLikelyMatch, DERIVED } =
+      await import("../src/server/candidates/profile-match.server");
+    expect(DERIVED.mustCredit).toBe(0.5);
+    // 1 of 2 real hits clears the half bar.
+    expect(isLikelyMatch(res([hit(1), hit(0)]))).toBe(true);
+    // 1 competency-only hit of 2 does not.
+    expect(isLikelyMatch(res([hit(0.6, true), hit(0)]))).toBe(false);
+    // 1 real + 2 competency-only of 4 does (2 credits of 4).
+    expect(isLikelyMatch(res([hit(1), hit(0.6, true), hit(0.6, true), hit(0)]))).toBe(true);
+  });
+});

@@ -136,9 +136,12 @@ export async function measureRecall(
         byLang: r?.byLang ?? {},
       },
     ];
-    const matching = pool.filter(
-      (c) => pm.coarseScore(c, profile as never, exp, weights, []).requirementHits[0]!.score > 0,
-    ).length;
+    // Words only: a competency read from the work is the meaning layer, not
+    // the lookup the two paths must agree on.
+    const matching = pool.filter((c) => {
+      const h = pm.coarseScore(c, profile as never, exp, weights, []).requirementHits[0]!;
+      return h.score > 0 && !h.derived;
+    }).length;
     searches.push({ term, search, matching });
   }
 

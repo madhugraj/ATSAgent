@@ -260,8 +260,19 @@ export function reviewReach(
 export function isLikelyMatch(r: CoarseResult): boolean {
   const must = r.requirementHits.filter((h) => h.kind === "must");
   if (!must.length) return r.score >= LIKELY.noMustFloor;
-  return must.filter((h) => h.score > 0).length / must.length >= LIKELY.mustShare;
+  const credit = must.reduce(
+    (n, h) => n + (h.score <= 0 ? 0 : h.derived ? DERIVED.mustCredit : 1),
+    0,
+  );
+  return credit / must.length >= LIKELY.mustShare;
 }
+/**
+ * Competencies (src/server/candidates/competencies.server.ts) count as partial
+ * evidence: a must-have met only by one counts `mustCredit` of a hit toward
+ * the review bar, and ranks at `weight` of a claim of the same strength.
+ * Tuned on the recall gate (docs/search-meaning-study.md §6).
+ */
+export const DERIVED = { weight: 0.6, mustCredit: 0.5 } as const;
 const STRENGTH_WEIGHT = { demonstrated: 1, listed: 0.6, inferred: 0.4 } as const;
 const TEXT_ONLY_WEIGHT = 0.35;
 const JUDGE_CLAIMS_CAP = 120;
@@ -283,6 +294,8 @@ export type PoolCandidate = {
     strength: keyof typeof STRENGTH_WEIGHT;
     /** key + passage, normalised once for term matching. */
     hay?: string;
+    /** A competency derived from the claims, not a claim of its own (kept out of the AI review). */
+    derived?: boolean;
   }[];
   /** The CV's detected language (null = not detected). */
   cvLanguage?: string | null;
@@ -341,6 +354,8 @@ export type CoarseResult = {
     kind: "must" | "nice";
     score: number;
     evidence: MatchEvidenceRef[];
+    /** Met only by a competency read from the work, not by the CV's own words. */
+    derived?: boolean;
   }[];
   knockouts: MatchKnockout[];
 };
@@ -357,6 +372,7 @@ export function coarseScore(
     const terms = [...new Set([...e.terms, ...local].map(normTerm).filter(Boolean))];
     const exact = e.exact ?? [];
     let best = 0;
+    let literal = false;
     let ev: MatchEvidenceRef[] = [];
     for (const cl of c.claims) {
       const hay = cl.hay ?? normTerm(`${cl.key} ${cl.passage}`);
@@ -365,18 +381,28 @@ export function coarseScore(
         !exact.some((a) => exactHit(`${cl.value ?? ""} ${cl.passage}`, a))
       )
         continue;
-      const w = STRENGTH_WEIGHT[cl.strength];
+      // A competency read from the work is weaker than the CV saying it.
+      if (!cl.derived) literal = true;
+      const w = STRENGTH_WEIGHT[cl.strength] * (cl.derived ? DERIVED.weight : 1);
       if (w > best) {
         best = w;
         ev = [{ claimId: cl.id, versionId: cl.versionId, passage: cl.passage }];
       }
     }
     if (
-      best === 0 &&
+      !literal &&
       (terms.some((t) => termHit(c.text, t)) || exact.some((a) => exactHit(c.raw ?? "", a)))
-    )
-      best = TEXT_ONLY_WEIGHT;
-    return { requirement: e.requirement, kind: e.kind, score: best, evidence: ev };
+    ) {
+      best = Math.max(best, TEXT_ONLY_WEIGHT);
+      literal = true;
+    }
+    return {
+      requirement: e.requirement,
+      kind: e.kind,
+      score: best,
+      evidence: ev,
+      ...(best > 0 && !literal ? { derived: true } : {}),
+    };
   });
   const avg = (k: "must" | "nice") => {
     const xs = hits.filter((h) => h.kind === k);
@@ -624,7 +650,8 @@ async function judgeCandidate(
     ...req.niceToHave.map((r) => ({ text: r, kind: "nice" as const })),
   ];
   if (!reqList.length) return null;
-  const claims = [...c.claims]
+  const claims = c.claims
+    .filter((cl) => !cl.derived)
     .sort((a, b) => STRENGTH_WEIGHT[b.strength] - STRENGTH_WEIGHT[a.strength])
     .slice(0, JUDGE_CLAIMS_CAP);
   const job = [
@@ -885,6 +912,15 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       );
     for (const p of part) claimRows.push({ ...p.c, vAt: p.vAt });
   }
+  // Competencies the work shows (docs/search-meaning-study.md §3B) are evidence
+  // like claims: each cites the claim that shows it.
+  const { competenciesFor } = await import("./competencies.server");
+  const comps = new Map<string, Awaited<ReturnType<typeof competenciesFor>>>();
+  for (const k of await competenciesFor(orgId, ids)) {
+    const g = comps.get(k.candidateId);
+    if (g) g.push(k);
+    else comps.set(k.candidateId, [k]);
+  }
   const byCand = new Map<string, typeof claimRows>();
   for (const c of claimRows) {
     const g = byCand.get(c.candidateId);
@@ -901,16 +937,31 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       text: normTerm(`${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`),
       raw: `${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`,
       cvLanguage: r.cvLanguage,
-      claims: cl.map((c) => ({
-        id: c.id,
-        versionId: c.versionId,
-        type: c.claimType,
-        value: c.rawValue,
-        key: c.normalisedValue,
-        passage: c.passage,
-        strength: c.evidenceStrength,
-        hay: normTerm(`${c.normalisedValue} ${c.passage}`),
-      })),
+      claims: cl
+        .map((c) => ({
+          id: c.id,
+          versionId: c.versionId,
+          type: c.claimType,
+          value: c.rawValue,
+          key: c.normalisedValue,
+          passage: c.passage,
+          strength: c.evidenceStrength,
+          hay: normTerm(`${c.normalisedValue} ${c.passage}`),
+        }))
+        .concat(
+          (comps.get(r.id) ?? []).map((k) => ({
+            id: k.claimId,
+            versionId: k.versionId,
+            type: "skill" as const,
+            // Abbreviations of the concept match as written against the value.
+            value: k.labels.join(" "),
+            key: k.label,
+            passage: k.passage,
+            strength: k.strength,
+            hay: normTerm(`${k.label} ${k.labels.join(" ")}`),
+            derived: true,
+          })),
+        ),
       stamp: `${cl.length}:${latest}:${r.experienceYears}:${r.location ?? ""}`,
     };
   });
