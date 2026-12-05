@@ -235,3 +235,12 @@ describe("talent search with abbreviations", () => {
     expect(out.map((m) => m.candidateId).sort()).toEqual(["a", "c"]);
   });
 });
+
+describe("spellsAbbreviation", () => {
+  test("initials spell the abbreviation", async () => {
+    const { spellsAbbreviation } = await import("../src/lib/thesaurus-pairs");
+    expect(spellsAbbreviation("Network Operations Center", "NOC")).toBe(true);
+    expect(spellsAbbreviation("NOC Operations", "NOC")).toBe(false);
+    expect(spellsAbbreviation("GitLab CI/CD", "CI/CD")).toBe(false);
+  });
+});

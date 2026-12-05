@@ -2220,7 +2220,7 @@ export type ThesaurusKind =
 export type LabelType = "preferred" | "abbreviation" | "synonym" | "translation" | "hidden";
 export type LabelTrust = "suggested" | "evidence" | "approved" | "blocked";
 export type LabelSource =
-  "platform" | "cv_pair" | "jd_pair" | "ai_link" | "learned_miss" | "person";
+  "platform" | "cv_pair" | "jd_pair" | "cv_skill" | "ai_link" | "learned_miss" | "person";
 
 /** One idea the thesaurus knows (docs/org-glossary-plan.md). org_id null = platform layer. */
 export const thesaurusConcepts = pgTable(
@@ -2316,7 +2316,7 @@ export const thesaurusDocuments = pgTable(
     orgId: uuid("org_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
-    kind: text("kind").$type<"cv" | "jd" | "link">().notNull(),
+    kind: text("kind").$type<"cv" | "jd" | "link" | "skill">().notNull(),
     docId: uuid("doc_id").notNull(),
     seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
   },

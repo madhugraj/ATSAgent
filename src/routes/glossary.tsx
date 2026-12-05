@@ -35,6 +35,7 @@ const SOURCE: Record<string, string> = {
   cv_pair: "written out in CVs",
   jd_pair: "written out in job descriptions",
   ai_link: "from a job requirement",
+  cv_skill: "grouped from CV skills",
   learned_miss: "learned from a missed CV",
   person: "added by a person",
   platform: "platform",

@@ -100,3 +100,9 @@ export function minePairs(text: string): Pair[] {
   }
   return out.filter((p) => p.long.split(" ").length >= 2 && p.long.length <= 80);
 }
+
+/** Do the abbreviation's letters spell the initials of `long` ("Network Operations Center" → NOC)? */
+export function spellsAbbreviation(long: string, abbr: string): boolean {
+  const want = letters(abbr);
+  return want.length >= 2 && initials(long.trim().split(/\s+/)) === want;
+}

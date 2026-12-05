@@ -8,6 +8,8 @@
  * person label. A `suggested` label waits for evidence or a person; a
  * `blocked` label is never used. Abbreviations match case-sensitively.
  */
+import { createHash } from "node:crypto";
+
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
@@ -24,7 +26,7 @@ import {
   type ThesaurusKind,
 } from "@db/schema";
 import { normTerm } from "@/lib/term-norm";
-import { minePairs } from "@/lib/thesaurus-pairs";
+import { minePairs, spellsAbbreviation } from "@/lib/thesaurus-pairs";
 import { db } from "../db";
 import { log } from "../log";
 
@@ -694,6 +696,333 @@ export async function learnFromMiss(
   return n;
 }
 
+/* ------------------------------------------------------ skills from CVs */
+
+/** A CV skill spelling is grouped once it appears in this many CVs. */
+export const SKILL_MIN_CVS = 2;
+/** Small enough that the grouped answer fits the model's output limit. */
+const SKILL_BATCH = 80;
+
+const Grouped = z.object({
+  groups: z
+    .array(
+      z.object({
+        label: z.string().min(1).max(120),
+        kind: z
+          .enum([
+            "skill",
+            "tool",
+            "qualification",
+            "certification",
+            "domain",
+            "method",
+            "title",
+            "language",
+          ])
+          .catch("skill"),
+        members: z.array(z.number().int().nonnegative()).min(1).max(60),
+        /** Members that are ordinary words on their own (Word, Excel, Go, Access). */
+        ambiguous: z.array(z.number().int().nonnegative()).max(60).catch([]),
+        abbreviations: z.array(z.string().max(12)).max(4).catch([]),
+      }),
+    )
+    .max(SKILL_BATCH),
+});
+
+type SkillRow = { key: string; display: string; cvs: number };
+
+/**
+ * Skill spellings the organisation's CVs share (at least SKILL_MIN_CVS) that the
+ * thesaurus has not judged yet. Each is judged once (thesaurus_documents kind
+ * 'skill', keyed by a hash of organisation and spelling).
+ */
+async function unjudgedSkills(orgId: string, limit: number): Promise<SkillRow[]> {
+  return rowsOf<SkillRow>(
+    await db.execute(sql`
+      with s as (
+        select c.id, lower(trim(x)) as key, trim(x) as raw
+        from candidates c, unnest(c.skills) x
+        where c.org_id = ${orgId}::uuid and c.merged_into_id is null
+          and length(trim(x)) between 1 and 60
+      )
+      select key, mode() within group (order by raw) as display, count(distinct id)::int as cvs
+      from s
+      where not exists (
+        select 1 from thesaurus_documents d
+        where d.kind = 'skill' and d.doc_id = md5(${orgId}::text || '|' || s.key)::uuid)
+      group by key
+      having count(distinct id) >= ${SKILL_MIN_CVS}
+      order by key
+      limit ${limit}`),
+  );
+}
+
+/** A stable uuid from text (the same as Postgres md5(text)::uuid). */
+function md5Uuid(text: string): string {
+  const h = createHash("md5").update(text).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/**
+ * Group CV skill spellings into concepts (AI, validated): every spelling that
+ * means exactly the same thing joins one concept under its standard name, so
+ * "ms office", "msoffice" and "Microsoft Office" are one entry. Batches that
+ * name the same standard label land on the same concept. Ordinary words on
+ * their own ("Word", "Excel") are kept but never searched.
+ */
+export async function groupSkills(orgId: string, opts: { batches?: number } = {}) {
+  let skills = 0;
+  let concepts = 0;
+  const { aiJson, INJECTION_RULES, untrusted } = await import("@/lib/ai-gateway.server");
+  for (let b = 0; b < (opts.batches ?? Infinity); b++) {
+    const rows = await unjudgedSkills(orgId, SKILL_BATCH);
+    if (!rows.length) break;
+    // Mark first: a failed batch is not retried every tick.
+    await db
+      .insert(thesaurusDocuments)
+      .values(
+        rows.map((r) => ({ orgId, kind: "skill" as const, docId: md5Uuid(`${orgId}|${r.key}`) })),
+      )
+      .onConflictDoNothing();
+    skills += rows.length;
+    const res = await aiJson({
+      orgId,
+      feature: "thesaurus_link",
+      schema: Grouped,
+      system:
+        INJECTION_RULES +
+        "\nYou build a recruiting thesaurus from skills written in CVs. Group the numbered skill " +
+        "spellings that mean exactly the same thing (spelling variants, abbreviation and full name, " +
+        "product renames such as Office 365 / Microsoft 365) under one standard full name. Never " +
+        "group broader with narrower (Java is not Java EE, AWS is not AWS Lambda) or merely related " +
+        "skills. A spelling may stand alone as its own group. Kind: skill, tool, qualification, " +
+        "certification, domain, method, title or language (spoken languages). List in ambiguous the " +
+        "members that are an ordinary English word on their own (Word, Excel, Go, Access, Teams, R). " +
+        "Give the standard abbreviations, in capitals. Leave out anything that is not a skill (a " +
+        'company, a place, a sentence). Return ONLY JSON: {"groups":[{"label","kind",' +
+        '"members":[numbers],"ambiguous":[numbers],"abbreviations":[]}]}.',
+      prompt: untrusted("cv_skills", rows.map((r, i) => `${i}. ${r.display}`).join("\n")),
+    });
+    if (!res.ok) {
+      // Unmark so a later run tries these again, and stop this run.
+      await db.delete(thesaurusDocuments).where(
+        and(
+          eq(thesaurusDocuments.kind, "skill"),
+          inArray(
+            thesaurusDocuments.docId,
+            rows.map((r) => md5Uuid(`${orgId}|${r.key}`)),
+          ),
+        ),
+      );
+      log.warn("thesaurus.group_failed", { org_id: orgId });
+      break;
+    }
+    for (const g of res.data.groups) {
+      const members = [...new Set(g.members)].filter((i) => i < rows.length).map((i) => rows[i]!);
+      if (!members.length) continue;
+      const amb = new Set(g.ambiguous.filter((i) => i < rows.length).map((i) => rows[i]!.key));
+      const label = g.label.trim();
+      let conceptId = await conceptByLabel(orgId, label);
+      for (const m of members) {
+        if (conceptId) break;
+        if (!amb.has(m.key)) conceptId = await conceptByLabel(orgId, m.display);
+      }
+      conceptId ??= await upsertConcept(orgId, label, g.kind);
+      const abbrs = g.abbreviations.map((a) => a.trim()).filter(isAbbreviation);
+      // An abbreviation the thesaurus already gives to a concept that spells it
+      // stays there (CI/CD is not GitLab CI/CD).
+      const ownedElsewhere = async (text: string) => {
+        if (!isAbbreviation(text)) return false;
+        const owner = await conceptByLabel(orgId, text);
+        if (!owner || owner === conceptId) return false;
+        const [c] = await db
+          .select({ label: thesaurusConcepts.label })
+          .from(thesaurusConcepts)
+          .where(eq(thesaurusConcepts.id, owner));
+        return !!c && spellsAbbreviation(c.label, text) && !spellsAbbreviation(label, text);
+      };
+      const keep = [];
+      for (const m of members) if (!(await ownedElsewhere(m.display))) keep.push(m);
+      const keepAbbrs = [];
+      for (const a of abbrs) if (!(await ownedElsewhere(a))) keepAbbrs.push(a);
+      await addLabels(orgId, conceptId, [
+        { text: label, type: "preferred", source: "cv_skill", trust: "evidence" },
+        ...keep.map((m) => ({
+          text: m.display,
+          type: isAbbreviation(m.display)
+            ? ("abbreviation" as const)
+            : amb.has(m.key)
+              ? ("hidden" as const)
+              : ("synonym" as const),
+          source: "cv_skill" as const,
+          // An ordinary word on its own is kept for the record but never searched.
+          trust: amb.has(m.key) ? ("suggested" as const) : ("evidence" as const),
+          evidence: m.cvs,
+        })),
+        ...keepAbbrs.map((a) => ({
+          text: a,
+          type: "abbreviation" as const,
+          source: "cv_skill" as const,
+          trust: "evidence" as const,
+        })),
+      ]);
+      concepts++;
+    }
+  }
+  const tidy = skills ? await tidyConcepts(orgId) : null;
+  return { skills, concepts, tidy };
+}
+
+/* ---------------------------------------------------------------- tidy */
+
+const SPOKEN_LANGUAGES = (() => {
+  const names = new Intl.DisplayNames(["en"], { type: "language" });
+  const codes =
+    "ar bn cs da de el en es et fa fi fr he hi hr hu id it ja ko lt lv ms nl no pl pt ro ru sk sl sr sv sw ta te th tl tr uk ur vi zh".split(
+      " ",
+    );
+  return codes.map((c) => names.of(c) ?? c);
+})();
+
+/** A single word in more than this share of the organisation's CVs is too common to search alone. */
+const COMMON_WORD_SHARE = 0.1;
+
+/**
+ * Deterministic tidy-up after grouping (no AI):
+ *  1. One abbreviation, one concept: when several concepts claim it, the one
+ *     whose name spells it wins ("Network Operations Center" → NOC), else the
+ *     best evidenced. A concept named after the abbreviation ("NOC Operations")
+ *     is merged into the winner; elsewhere the stray abbreviation is dropped.
+ *  2. A one-word spelling found in more than COMMON_WORD_SHARE of CVs ("office")
+ *     is kept on record but never searched.
+ * A person's approved or added labels are never touched.
+ */
+export async function tidyConcepts(orgId: string) {
+  let merged = 0;
+  let dropped = 0;
+  let common = 0;
+  const abbr = rowsOf<{
+    text: string;
+    concept_id: string;
+    label: string;
+    evidence: number;
+    id: string;
+    trust: string;
+    source: string;
+  }>(
+    await db.execute(sql`
+      select l.id, l.text, l.concept_id, c.label, l.evidence, l.trust, l.source
+      from thesaurus_labels l join thesaurus_concepts c on c.id = l.concept_id
+      where l.org_id = ${orgId}::uuid and l.case_sensitive and l.trust in ('evidence', 'approved')
+        and l.text in (
+          select text from thesaurus_labels
+          where org_id = ${orgId}::uuid and case_sensitive and trust in ('evidence', 'approved')
+          group by text having count(distinct concept_id) > 1)`),
+  );
+  const byText = new Map<string, typeof abbr>();
+  for (const r of abbr) byText.set(r.text, [...(byText.get(r.text) ?? []), r]);
+  for (const [text, owners] of byText) {
+    const ranked = [...owners].sort(
+      (a, b) =>
+        Number(spellsAbbreviation(b.label, text)) - Number(spellsAbbreviation(a.label, text)) ||
+        b.evidence - a.evidence,
+    );
+    const win = ranked[0]!;
+    for (const o of ranked.slice(1)) {
+      if (o.concept_id === win.concept_id) continue;
+      if (o.trust === "approved" || o.source === "person") continue;
+      const namedAfter = new RegExp(
+        `(^|[^\\p{L}\\p{N}])${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`,
+        "u",
+      ).test(o.label);
+      if (namedAfter) {
+        await mergeConcept(orgId, o.concept_id, win.concept_id);
+        merged++;
+      } else {
+        await db
+          .delete(thesaurusLabels)
+          .where(and(eq(thesaurusLabels.orgId, orgId), eq(thesaurusLabels.id, o.id)));
+        dropped++;
+      }
+    }
+  }
+  // Spoken languages grouped from CV skills ("German: Deutsch, German (C1)") are
+  // languages, never search terms.
+  const languageNames = SPOKEN_LANGUAGES.map((l) => l.toLowerCase());
+  await db
+    .update(thesaurusConcepts)
+    .set({ kind: "language" })
+    .where(
+      and(
+        eq(thesaurusConcepts.orgId, orgId),
+        inArray(sql`lower(${thesaurusConcepts.label})`, languageNames),
+      ),
+    );
+  // Common one-word spellings.
+  const singles = rowsOf<{ id: string; text_norm: string }>(
+    await db.execute(sql`
+      select id, text_norm from thesaurus_labels
+      where org_id = ${orgId}::uuid and not case_sensitive and trust = 'evidence'
+        and source in ('cv_skill', 'ai_link', 'cv_pair', 'jd_pair') and text_norm !~ ' ' and length(text_norm) >= 2`),
+  );
+  if (singles.length) {
+    const texts = rowsOf<{ t: string }>(
+      await db.execute(sql`select lower(coalesce(resume_text, '')) as t from candidates
+        where org_id = ${orgId}::uuid and merged_into_id is null and resume_text is not null`),
+    ).map((r) => normTerm(r.t));
+    const cut = Math.max(3, texts.length * COMMON_WORD_SHARE);
+    const tooCommon: string[] = [];
+    for (const s of singles) {
+      let n = 0;
+      for (const t of texts) if (termHitWord(t, s.text_norm) && ++n > cut) break;
+      if (n > cut) tooCommon.push(s.id);
+    }
+    for (let i = 0; i < tooCommon.length; i += 500)
+      await db
+        .update(thesaurusLabels)
+        .set({ trust: "suggested", type: "hidden", updatedAt: new Date() })
+        .where(
+          and(
+            eq(thesaurusLabels.orgId, orgId),
+            inArray(thesaurusLabels.id, tooCommon.slice(i, i + 500)),
+          ),
+        );
+    common = tooCommon.length;
+  }
+  return { merged, dropped, common };
+}
+
+/** Whole-word test on normalised text. */
+function termHitWord(hay: string, word: string): boolean {
+  let i = hay.indexOf(word);
+  while (i >= 0) {
+    const before = i === 0 ? "" : hay[i - 1]!;
+    const after = hay[i + word.length] ?? "";
+    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
+    i = hay.indexOf(word, i + 1);
+  }
+  return false;
+}
+
+/** Move every label and requirement link of one concept onto another, then drop it. */
+async function mergeConcept(orgId: string, from: string, to: string) {
+  await db.execute(sql`
+    insert into thesaurus_labels (concept_id, org_id, text, text_norm, lang, type, case_sensitive, trust, source, evidence)
+    select ${to}::uuid, org_id, text, text_norm, lang,
+      case when type = 'preferred' then 'synonym' else type end,
+      case_sensitive, trust, source, evidence
+    from thesaurus_labels where concept_id = ${from}::uuid and org_id = ${orgId}::uuid
+    on conflict do nothing`);
+  await db.execute(sql`
+    insert into requirement_concepts (org_id, requisition_id, requirement, concept_id)
+    select org_id, requisition_id, requirement, ${to}::uuid from requirement_concepts
+    where concept_id = ${from}::uuid and org_id = ${orgId}::uuid
+    on conflict do nothing`);
+  await db
+    .delete(thesaurusConcepts)
+    .where(and(eq(thesaurusConcepts.orgId, orgId), eq(thesaurusConcepts.id, from)));
+}
+
 /* ------------------------------------------- build and continuous growth */
 
 /** Link every requisition's latest requirement profile that has no links yet. */
@@ -754,13 +1083,18 @@ export async function drainThesaurus(opts: { limit?: number } = {}) {
     const docs = await readNewDocuments({ limit: opts.limit ?? 300 });
     const linked = await linkUnlinked({ limit: 3 });
     let translations = 0;
-    for (const org of new Set([...docs.orgs, ...linked.orgs]))
+    let skills = 0;
+    for (const org of new Set([...docs.orgs, ...linked.orgs])) {
+      // New CVs may bring spellings that now reach SKILL_MIN_CVS: one batch per tick.
+      skills += (await groupSkills(org, { batches: 1 })).skills;
       translations += await translateOrg(org);
+    }
     return {
       cvs: docs.cvs,
       jds: docs.jds,
       pairs: docs.pairs,
       linkedRequisitions: linked.requisitions,
+      skills,
       translations,
     };
   } catch (e) {
@@ -793,8 +1127,18 @@ export async function buildThesaurus(orgId: string) {
     requisitions += r.requisitions;
     if (!r.requisitions) break;
   }
+  const grouped = await groupSkills(orgId);
   const translations = await translateOrg(orgId);
-  return { cvs, jds, pairs, requisitions, links, translations };
+  return {
+    cvs,
+    jds,
+    pairs,
+    requisitions,
+    links,
+    skills: grouped.skills,
+    skillConcepts: grouped.concepts,
+    translations,
+  };
 }
 
 /* ------------------------------------------------- keyword search (shared) */
