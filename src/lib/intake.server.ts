@@ -3,6 +3,7 @@
  * automatic careers-inbox import: parse a CV, upsert the talent-pool record by
  * email, and raise the application against a requisition.
  */
+import { CV_PARSE_TIMEOUT_MS } from "./ai-timeouts";
 import { poolUseFor } from "./job-channels";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { createHash } from "crypto";
@@ -117,6 +118,7 @@ export async function parseCv(
     prompt: untrusted("resume", resumeText.slice(0, 20000)),
     orgId,
     feature: "resume_parse",
+    timeoutMs: CV_PARSE_TIMEOUT_MS,
     schema: ParsedCvSchema,
   });
   if (!parsed.ok) return null;

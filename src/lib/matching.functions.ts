@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { CV_PARSE_TIMEOUT_MS } from "./ai-timeouts";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
@@ -647,6 +648,7 @@ export const parseResume = createServerFn({ method: "POST" })
     }>({
       orgId: context.orgId,
       feature: "resume_parse",
+      timeoutMs: CV_PARSE_TIMEOUT_MS,
       system:
         "Extract structured candidate data from a resume. Return ONLY JSON with keys: full_name, email, phone, " +
         "location, experience_years (number), education, skills (string array), linkedin_url, github_url, website_url. " +

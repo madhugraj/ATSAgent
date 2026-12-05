@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { spanLabel } from "@/lib/agent-run-time";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -281,7 +282,11 @@ function RunSteps({ runId }: { runId: string }) {
     <div className="mt-3 rounded-md border border-border bg-muted/30 p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="num text-[0.6875rem] text-muted-foreground">
-          Trace {q.data.traceId.replace(/-/g, "")}
+          Working {spanLabel(q.data.time.workingMs)}
+          {q.data.time.waitingMs
+            ? ` · waiting on people ${spanLabel(q.data.time.waitingMs)}`
+            : ""}{" "}
+          · trace {q.data.traceId.replace(/-/g, "")}
         </p>
         <Button size="sm" variant="outline" onClick={() => downloadTrail(runId)}>
           Export trail (JSON)
