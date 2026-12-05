@@ -2266,7 +2266,13 @@ export async function onTaskOpened(
                         : (task.proposedAction as { args?: { subject?: { type?: string } } } | null)
                               ?.args?.subject?.type === "round_addition"
                           ? "Another interview round, drafted from the earlier rounds' feedback — edit it and approve, or decline."
-                          : "This needs a decision."
+                          : (
+                                task.proposedAction as {
+                                  args?: { subject?: { type?: string } };
+                                } | null
+                              )?.args?.subject?.type === "shortlist"
+                            ? "Here is the final shortlist, best match first — untick anyone to leave them off."
+                            : "This needs a decision."
           : revision
             ? `Revised as you asked ("${revision.reason}")${
                 revision.changes.length

@@ -1315,13 +1315,13 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
           n: number;
         }[];
         const topUp = held?.n
-          ? `do not add candidates from the talent pool — ${held.n} held candidate(s) are still waiting for a person to decide`
+          ? `do not add candidates from the talent pool — rank the ${held.n} candidate(s) scored below the bar with the rest`
           : "top up from the talent pool if the shortlist is thin";
         await startRun({
           orgId,
           agentType: "intake",
           principalUserId: principal,
-          goal: `Review the pipeline for ${r.code} "${r.title}": score new applications, review held candidates, propose rejections for a person to confirm, and ${topUp}.\n\nRequisition id: ${r.id}`,
+          goal: `Review the pipeline for ${r.code} "${r.title}": score new applications, ${topUp}, and propose the final shortlist for a person to approve.\n\nRequisition id: ${r.id}`,
           subjectType: "requisition",
           subjectId: r.id,
         });

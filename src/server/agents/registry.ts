@@ -83,6 +83,7 @@ export type GateKind =
   | "requisition"
   | "jd"
   | "rejection"
+  | "shortlist"
   | "screening_decision"
   | "hiring_decision"
   | "panel_approval"
