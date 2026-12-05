@@ -27,6 +27,25 @@ export const getCandidateCost = createServerFn({ method: "GET" })
     return candidateCost(context.orgId, data.applicationId);
   });
 
+/** Several applications' costs in one round trip (candidate page). Same checks as getCandidateCost. */
+export const getCandidateCosts = createServerFn({ method: "POST" })
+  .middleware([requireOrg, requireCapability("insights.reports")])
+  .validator((d: unknown) =>
+    z.object({ applicationIds: z.array(z.string().uuid()).min(1).max(50) }).parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const { candidateCost } = await import("../server/agents/hiring-cost.server");
+    const ids = [...new Set(data.applicationIds)];
+    // One unknown or foreign id answers null for that id, not an error for all.
+    const costs = await Promise.allSettled(ids.map((id) => candidateCost(context.orgId, id)));
+    return Object.fromEntries(
+      ids.map((id, i) => {
+        const r = costs[i]!;
+        return [id, r.status === "fulfilled" ? r.value : null];
+      }),
+    );
+  });
+
 /** Hiring cost across every role, month by month — HR head, CBO or owner. */
 export const getOrgHiringCost = createServerFn({ method: "GET" })
   .middleware([requireOrg, requireCapability("insights.reports")])

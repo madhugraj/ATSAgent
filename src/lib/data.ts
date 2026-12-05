@@ -142,7 +142,17 @@ export const jdQuery = (requisitionId: string) =>
 
 export const candidatesQuery = queryOptions({
   queryKey: ["candidates"],
-  queryFn: async () => (await listCandidates()) as Candidate[],
+  queryFn: async () => (await listCandidates({ data: {} })) as Candidate[],
+});
+
+/**
+ * The pool as a directory: name, contact, location, experience, employer,
+ * skills, source, owner — no CV text, pay or links. Shares the "candidates" key
+ * prefix so every candidates invalidation refreshes it.
+ */
+export const candidateDirectoryQuery = queryOptions({
+  queryKey: ["candidates", "directory"],
+  queryFn: async () => (await listCandidates({ data: { view: "directory" } })) as Candidate[],
 });
 
 export const candidateQuery = (id: string) =>
@@ -158,7 +168,17 @@ export const applicationsQuery = queryOptions({
 
 export const matchScoresQuery = queryOptions({
   queryKey: ["match_scores"],
-  queryFn: async () => (await listMatchScores()) as MatchScore[],
+  queryFn: async () => (await listMatchScores({ data: {} })) as MatchScore[],
+});
+
+/**
+ * Latest score per application, numbers only (no rationale, skills lists or
+ * weights). For pages that rank or count; shares the "match_scores" key prefix
+ * so every invalidation of scores refreshes it too.
+ */
+export const matchScoreSummariesQuery = queryOptions({
+  queryKey: ["match_scores", "summary"],
+  queryFn: async () => (await listMatchScores({ data: { slim: true } })) as MatchScore[],
 });
 
 export const socialProfilesQuery = queryOptions({

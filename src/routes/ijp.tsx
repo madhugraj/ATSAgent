@@ -6,7 +6,7 @@ import { Building2 } from "lucide-react";
 
 import {
   applicationsQuery,
-  candidatesQuery,
+  candidateDirectoryQuery,
   departmentsQuery,
   requisitionsQuery,
 } from "@/lib/data";
@@ -54,7 +54,7 @@ function Ijp() {
   const reqs = useQuery(requisitionsQuery);
   const depts = useQuery(departmentsQuery);
   const apps = useQuery(applicationsQuery);
-  const cands = useQuery(candidatesQuery);
+  const cands = useQuery(candidateDirectoryQuery);
 
   const [openReq, setOpenReq] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

@@ -1,6 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { getCandidateCost, getRoleCost } from "@/lib/hiring-cost.functions";
+import { getCandidateCosts, getRoleCost } from "@/lib/hiring-cost.functions";
+import { batchLoader } from "@/lib/batch-loader";
+
+const loadCandidateCost = batchLoader((applicationIds) =>
+  getCandidateCosts({ data: { applicationIds } }),
+);
 import { fmtMoney, fmtTokens } from "@/lib/cost-format";
 
 type Line = { tokens: number; cost: number | null; unpricedTokens?: number };
@@ -117,7 +122,7 @@ export function RoleCostCard({ requisitionId }: { requisitionId: string }) {
 export function CandidateCostLine({ applicationId }: { applicationId: string }) {
   const q = useQuery({
     queryKey: ["candidate_cost", applicationId],
-    queryFn: () => getCandidateCost({ data: { applicationId } }),
+    queryFn: () => loadCandidateCost(applicationId),
   });
   if (!q.data) return null;
   const { candidate: x, role } = q.data;

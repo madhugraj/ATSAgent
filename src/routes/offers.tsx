@@ -4,7 +4,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { requireRouteCapability } from "@/lib/route-guard";
-import { applicationsQuery, candidatesQuery, offersQuery, requisitionsQuery } from "@/lib/data";
+import {
+  applicationsQuery,
+  candidateDirectoryQuery,
+  offersQuery,
+  requisitionsQuery,
+} from "@/lib/data";
 import { advanceOffer, createOffer, sendBackOffer } from "@/lib/offers.functions";
 import { withStepUp } from "@/lib/step-up-client";
 import { EmptyState, PageHeader, StatusBadge, inr } from "@/components/ats";
@@ -62,7 +67,7 @@ function Offers() {
   const qc = useQueryClient();
   const offers = useQuery(offersQuery);
   const apps = useQuery(applicationsQuery);
-  const cands = useQuery(candidatesQuery);
+  const cands = useQuery(candidateDirectoryQuery);
   const reqs = useQuery(requisitionsQuery);
 
   const [appId, setAppId] = useState("");
