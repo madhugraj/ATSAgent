@@ -15,7 +15,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 
 import { offerNegotiations, screeningCalls } from "@db/schema";
-import { rupees } from "@/lib/money";
+import { money } from "@/lib/money";
 import { db } from "../db";
 import {
   applyNegotiationTool,
@@ -164,7 +164,7 @@ export function registerNegotiationCallTools(): void {
     describe: (i) =>
       i.improvedCtc == null
         ? "Phone the candidate about pay (hold at the proposal)"
-        : `Phone the candidate about pay (may move once, to ${rupees(i.improvedCtc)})`,
+        : `Phone the candidate about pay (may move once, to ${i.improvedCtc.toLocaleString("en")} in the role's pay currency)`,
     precheck: async (ctx, i) => {
       const { checkNegotiationCall } = await import("../voice/negotiation-request.server");
       const c = await checkNegotiationCall(ctx.orgId, i.negotiationId, {
@@ -180,9 +180,12 @@ export function registerNegotiationCallTools(): void {
       if (!c.ok) return "";
       const n = c.negotiation;
       const { leverSentence } = await import("../voice/negotiation-call-tools");
+      const { negotiationCurrency } = await import("@/lib/negotiation.server");
+      const currency = await negotiationCurrency(ctx.orgId, n.applicationId);
+      const rupees = (v: number | null | undefined) => money(v, currency);
       return [
         "The AI assistant phones the candidate, says it is an AI, and talks through the pay:",
-        `• The proposal: ${rupees(Number(n.proposedCtc))} a year.${leverSentence(n.levers ?? {})}`,
+        `• The proposal: ${rupees(Number(n.proposedCtc))} a year.${leverSentence(n.levers ?? {}, currency)}`,
         i.improvedCtc == null
           ? "• It holds there: if they want more, their words come back to the team."
           : `• If they turn it down, it may offer ${rupees(i.improvedCtc)} once — nothing else.`,

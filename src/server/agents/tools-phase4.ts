@@ -354,7 +354,7 @@ export function registerPhase4Tools(): void {
   registerTool({
     name: "propose_negotiation",
     description:
-      "When the candidate's expected CTC is above what the HR head will pay: prepare a pay discussion — the approved ceiling, the figure you propose (at or under it), levers that cost less than base pay (joiningBonus in rupees, reviewMonths for an early pay review, other: fixed / variable split, ESOPs, title or scope), a talkTrack for a recruiter's call (her numbers, the gap, what to offer first, the walk-away), and a warm, personal message to the candidate (plain text, no amounts beyond the proposal and levers, no pressure). The ceiling must come from the HR head's answer in this run; above the band also from the CBO's. Contacts nobody: then send_negotiation_message.",
+      "When the candidate's expected CTC is above what the HR head will pay: prepare a pay discussion — the approved ceiling, the figure you propose (at or under it), levers that cost less than base pay (joiningBonus in the role's pay currency, reviewMonths for an early pay review, other: fixed / variable split, ESOPs, title or scope), a talkTrack for a recruiter's call (her numbers, the gap, what to offer first, the walk-away), and a warm, personal message to the candidate (plain text, no amounts beyond the proposal and levers, no pressure). The ceiling must come from the HR head's answer in this run; above the band also from the CBO's. Contacts nobody: then send_negotiation_message.",
     input: z.object({
       applicationId: z.string().uuid(),
       ceiling: z.number().positive(),

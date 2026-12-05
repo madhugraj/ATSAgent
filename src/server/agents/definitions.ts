@@ -1322,7 +1322,8 @@ export function registerPhase4Agents(): void {
     // after the letter — the letter and terms against the approved labour rules for the
     // role's pay zone; a "fix needed" blocks the offer from approval unless the HR head
     // overrides it with a reason, and the result is on the approval card.
-    version: "1.8.0",
+    // 1.8.1: prepare_negotiation names joiningBonus in the role's pay currency, not rupees.
+    version: "1.8.1",
     owner: "hr_head",
     responsibility:
       "Turns a hiring decision into a draft offer inside the approved band — built on the candidate's stated expectation and notice period — with its letter and an approval brief, and walks it through HR head and CBO approval.",
