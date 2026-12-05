@@ -2276,6 +2276,12 @@ export const thesaurusLabels = pgTable(
     evidence: integer("evidence").notNull().default(1),
     decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** Low-confidence check (src/server/thesaurus/verify.server.ts): when, and why. */
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    checkNote: text("check_note"),
+    /** The evidence the check saw (src/lib/thesaurus-confidence.ts scores it). */
+    checkSignals:
+      jsonb("check_signals").$type<import("../src/lib/thesaurus-confidence").CheckSignals>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

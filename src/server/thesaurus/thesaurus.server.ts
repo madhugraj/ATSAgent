@@ -1301,6 +1301,8 @@ export async function drainThesaurus(opts: { limit?: number } = {}) {
       // New CVs may bring spellings that now reach SKILL_MIN_CVS: one batch per tick.
       skills += (await groupSkills(org, { batches: 1 })).skills;
       await screenConcepts(org, { batches: 1 });
+      const { verifyLabels } = await import("./verify.server");
+      await verifyLabels(org, { batches: 1 });
       translations += await translateOrg(org);
     }
     return {
@@ -1345,6 +1347,8 @@ export async function buildThesaurus(orgId: string) {
   // Labels filed before the grouping named languages are refiled once here.
   const relabelled = await relabelLanguages(orgId);
   const screened = await screenConcepts(orgId);
+  const { verifyLabels } = await import("./verify.server");
+  const verified = await verifyLabels(orgId);
   const translations = await translateOrg(orgId);
   return {
     cvs,
@@ -1356,6 +1360,7 @@ export async function buildThesaurus(orgId: string) {
     skillConcepts: grouped.concepts,
     relabelled: relabelled.moved,
     organisations: screened.flagged,
+    verified,
     translations,
   };
 }

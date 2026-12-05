@@ -197,8 +197,7 @@ function ConceptRow({
 }) {
   const [open, setOpen] = useState(false);
   const pending = row.labels.filter((l) => l.trust === "suggested");
-  const order = (l: GlossaryLabel) =>
-    (l.match ? 0 : 4) + (l.trust === "approved" ? 0 : l.trust === "blocked" ? 3 : 1);
+  const order = (l: GlossaryLabel) => (l.match ? 0 : 4) + (l.trust === "blocked" ? 3 : 0);
   const gs = groups(row.labels);
   const hidden = gs.reduce((n, g) => n + Math.max(0, g.labels.length - SHOWN), 0);
   return (
@@ -221,7 +220,9 @@ function ConceptRow({
         ) : null}
       </div>
       {gs.map((g) => {
-        const labels = [...g.labels].sort((a, b) => order(a) - order(b) || b.evidence - a.evidence);
+        const labels = [...g.labels].sort(
+          (a, b) => order(a) - order(b) || b.confidence.score - a.confidence.score,
+        );
         if (searching && !open && !labels.some((l) => l.match)) return null;
         return (
           <div key={g.name} className="flex flex-wrap items-center gap-1.5">
@@ -265,9 +266,28 @@ function Chip({
               ? "border-dashed border-border"
               : "border-border"
       }`}
-      title={`${SOURCE[l.source] ?? l.source}${l.evidence > 1 ? ` · ${l.evidence} documents` : ""}`}
+      title={[
+        `Confidence ${l.confidence.score}`,
+        ...l.confidence.reasons.map(
+          (r) => `${r.points > 0 && l.confidence.reasons[0] !== r ? "+" : ""}${r.points} ${r.why}`,
+        ),
+        ...(l.note ? [l.note] : []),
+      ].join("\n")}
     >
       {l.text}
+      {l.trust !== "blocked" ? (
+        <span
+          className={`num rounded px-1 text-[10px] ${
+            l.confidence.score >= 75
+              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+              : l.confidence.score >= 50
+                ? "bg-muted text-muted-foreground"
+                : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+          }`}
+        >
+          {l.confidence.score}
+        </span>
+      ) : null}
       {l.trust !== "approved" ? (
         <button
           type="button"

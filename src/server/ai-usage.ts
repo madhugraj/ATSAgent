@@ -47,6 +47,8 @@ export const AI_FEATURES = [
   "thesaurus_link",
   "thesaurus_translate",
   "thesaurus_learn",
+  // Background check of low-confidence labels (web research on the terms only).
+  "thesaurus_verify",
   // Agent steps (docs/agentic-plan.md §4) — one slug per agent.
   "agent_copilot",
   "agent_requisition",

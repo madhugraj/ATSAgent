@@ -41,6 +41,9 @@ create table if not exists thesaurus_labels (
   evidence integer not null default 1,
   decided_by uuid references users(id) on delete set null,
   decided_at timestamptz,
+  checked_at timestamptz,
+  check_note text,
+  check_signals jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
