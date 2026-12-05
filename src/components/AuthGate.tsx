@@ -16,6 +16,7 @@ import { workEmailProblem } from "@/lib/work-email";
 import { PASSWORD_POLICY_HINT, passwordProblem } from "@/lib/password-policy";
 import { PasswordInput } from "@/components/PasswordInput";
 import { isPublicPath } from "@/lib/public-paths";
+import { SSR_IDENTITY_KEY } from "@/lib/home-prefetch";
 import { BrandFooter, BrandLogo } from "@/components/Brand";
 import {
   BarChart3,
@@ -53,11 +54,21 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     // tells us who is signed in. Anything cached before a sign-in transition
     // must be refetched under the new identity.
     let cancelled = false;
+    // The server render already resolved the session (src/lib/home-prefetch.ts):
+    // show the workspace at once with the cache it shipped, and confirm in the
+    // background. Only a different identity throws that cache away.
+    const ssrEmail = qc.getQueryData<string>(SSR_IDENTITY_KEY) ?? null;
+    if (ssrEmail) {
+      setMe(ssrEmail);
+      setReady(true);
+    }
     fetchMe().then((email) => {
       if (cancelled) return;
       setMe(email);
       setReady(true);
-      if (email) void qc.invalidateQueries();
+      if (email && email.toLowerCase() !== ssrEmail?.toLowerCase()) void qc.invalidateQueries();
+      if (!email || email.toLowerCase() !== ssrEmail?.toLowerCase())
+        qc.removeQueries({ queryKey: SSR_IDENTITY_KEY });
     });
     // Never leave the app stuck on the splash if session restore stalls.
     const bail = setTimeout(() => setReady(true), 4000);
