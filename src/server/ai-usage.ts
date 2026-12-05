@@ -9,6 +9,8 @@ import { aiUsageEvents, type AiUsageStatus } from "@db/schema";
 export const AI_FEATURES = [
   "resume_parse",
   "cv_claims_extract",
+  // Competencies a candidate's work shows, derived once per CV (search-meaning-study §3B).
+  "cv_competencies",
   "profile_match",
   "jd_parse",
   "jd_generate",

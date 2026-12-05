@@ -117,3 +117,19 @@ Extend the recall gate:
 | 4    | D — narrower-concept weights                           | remaining domain misses                           |
 
 Each step lands behind the recall gate and must not raise cost by more than 10%.
+
+## 6. Step 1 results (competencies), 2026-12-05 — partial
+
+Run on 1,068 of 1,515 CVs; the remaining 447 failed when the AI provider's
+monthly spend cap was reached. Results are therefore partial.
+
+|                      | Good CVs sent for review (of 545) |   AI reviews | Missed CVs recovered (of 129) |
+| -------------------- | --------------------------------: | -----------: | ----------------------------: |
+| Without competencies |                               416 |        2,305 |                             0 |
+| With competencies    |                               444 | 2,744 (+19%) |                            35 |
+| Demonstrated only    |                               442 | 2,714 (+18%) |                            32 |
+
+The recall gate fails on cost: reviews per good CV 6.18 against 5.59 (+10.6%,
+budget 10%). Not merged into the combined branch. Next: finish the 447 CVs
+once the cap allows, then let a competency count as partial evidence on the
+must-have bar instead of a full hit, and re-measure.

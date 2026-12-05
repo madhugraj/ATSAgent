@@ -283,6 +283,8 @@ export type PoolCandidate = {
     strength: keyof typeof STRENGTH_WEIGHT;
     /** key + passage, normalised once for term matching. */
     hay?: string;
+    /** A competency derived from the claims, not a claim of its own (kept out of the AI review). */
+    derived?: boolean;
   }[];
   /** The CV's detected language (null = not detected). */
   cvLanguage?: string | null;
@@ -624,7 +626,8 @@ async function judgeCandidate(
     ...req.niceToHave.map((r) => ({ text: r, kind: "nice" as const })),
   ];
   if (!reqList.length) return null;
-  const claims = [...c.claims]
+  const claims = c.claims
+    .filter((cl) => !cl.derived)
     .sort((a, b) => STRENGTH_WEIGHT[b.strength] - STRENGTH_WEIGHT[a.strength])
     .slice(0, JUDGE_CLAIMS_CAP);
   const job = [
@@ -885,6 +888,15 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       );
     for (const p of part) claimRows.push({ ...p.c, vAt: p.vAt });
   }
+  // Competencies the work shows (docs/search-meaning-study.md §3B) are evidence
+  // like claims: each cites the claim that shows it.
+  const { competenciesFor } = await import("./competencies.server");
+  const comps = new Map<string, Awaited<ReturnType<typeof competenciesFor>>>();
+  for (const k of await competenciesFor(orgId, ids)) {
+    const g = comps.get(k.candidateId);
+    if (g) g.push(k);
+    else comps.set(k.candidateId, [k]);
+  }
   const byCand = new Map<string, typeof claimRows>();
   for (const c of claimRows) {
     const g = byCand.get(c.candidateId);
@@ -901,16 +913,31 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       text: normTerm(`${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`),
       raw: `${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`,
       cvLanguage: r.cvLanguage,
-      claims: cl.map((c) => ({
-        id: c.id,
-        versionId: c.versionId,
-        type: c.claimType,
-        value: c.rawValue,
-        key: c.normalisedValue,
-        passage: c.passage,
-        strength: c.evidenceStrength,
-        hay: normTerm(`${c.normalisedValue} ${c.passage}`),
-      })),
+      claims: cl
+        .map((c) => ({
+          id: c.id,
+          versionId: c.versionId,
+          type: c.claimType,
+          value: c.rawValue,
+          key: c.normalisedValue,
+          passage: c.passage,
+          strength: c.evidenceStrength,
+          hay: normTerm(`${c.normalisedValue} ${c.passage}`),
+        }))
+        .concat(
+          (comps.get(r.id) ?? []).map((k) => ({
+            id: k.claimId,
+            versionId: k.versionId,
+            type: "skill" as const,
+            // Abbreviations of the concept match as written against the value.
+            value: k.labels.join(" "),
+            key: k.label,
+            passage: k.passage,
+            strength: k.strength,
+            hay: normTerm(`${k.label} ${k.labels.join(" ")}`),
+            derived: true,
+          })),
+        ),
       stamp: `${cl.length}:${latest}:${r.experienceYears}:${r.location ?? ""}`,
     };
   });

@@ -2323,6 +2323,60 @@ export const thesaurusRelations = pgTable(
   ],
 );
 
+/** Competencies a candidate's work shows, each a concept with the claims that show it. */
+export const candidateCompetencies = pgTable(
+  "candidate_competencies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id")
+      .notNull()
+      .references(() => candidateCvVersions.id, { onDelete: "cascade" }),
+    conceptId: uuid("concept_id")
+      .notNull()
+      .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
+    claimIds: uuid("claim_ids").array().notNull(),
+    passage: text("passage").notNull(),
+    strength: text("strength").$type<"demonstrated" | "inferred">().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("candidate_competencies_candidate_id_concept_id_key").on(
+      t.candidateId,
+      t.conceptId,
+    ),
+    index("candidate_competencies_candidate_idx").on(t.orgId, t.candidateId),
+    check(
+      "candidate_competencies_strength_check",
+      sql`${t.strength} in ('demonstrated','inferred')`,
+    ),
+  ],
+);
+
+/** Which CV version and requirement vocabulary a candidate's competencies come from. */
+export const candidateCompetencyRuns = pgTable(
+  "candidate_competency_runs",
+  {
+    candidateId: uuid("candidate_id")
+      .primaryKey()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id")
+      .notNull()
+      .references(() => candidateCvVersions.id, { onDelete: "cascade" }),
+    vocabStamp: text("vocab_stamp").notNull(),
+    ranAt: timestamp("ran_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("candidate_competency_runs_org_idx").on(t.orgId)],
+);
+
 /** Documents the thesaurus has read — each CV or requisition counts once. Ids only. */
 export const thesaurusDocuments = pgTable(
   "thesaurus_documents",

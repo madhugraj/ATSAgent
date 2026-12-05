@@ -378,3 +378,12 @@ describe("label confidence", () => {
       expect(c.reasons.reduce((n, r) => n + r.points, 0)).toBe(c.score);
   });
 });
+
+describe("competencies", () => {
+  test("a competency lands on the requirement's own concept, any case", async () => {
+    const { pickConcept } = await import("../src/server/candidates/competencies.server");
+    const vocab = new Map([["business-to-business sales", "c1"]]);
+    expect(pickConcept("Business-to-Business Sales", vocab)).toEqual({ id: "c1" });
+    expect(pickConcept("Channel Partnerships", vocab)).toEqual({ create: "Channel Partnerships" });
+  });
+});
