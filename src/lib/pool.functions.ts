@@ -11,6 +11,7 @@ import { z } from "zod";
 import { applications, candidateVerifications, matchScores } from "@db/schema";
 import { db } from "../server/db";
 import { requireOrg } from "./auth.middleware";
+import { requireCapability } from "./capabilities.server";
 import type { Application, CandidateVerification, MatchScore } from "./data";
 import { loadPoolCandidates } from "./pool-list.server";
 import {
@@ -46,7 +47,7 @@ export type PoolPage = {
 };
 
 export const poolPage = createServerFn({ method: "POST" })
-  .middleware([requireOrg])
+  .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) =>
     z
       .object({
