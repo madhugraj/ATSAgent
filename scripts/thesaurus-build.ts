@@ -5,7 +5,8 @@
  *
  *   ORG_NAME="…" bun --env-file=.env.local scripts/thesaurus-build.ts
  *
- * Reports counts only.
+ * Reports counts only, then runs the recall gate (scripts/thesaurus-recall.ts);
+ * a failed gate exits 1.
  */
 import { eq } from "drizzle-orm";
 
@@ -20,4 +21,9 @@ if (!org) throw new Error("Organisation not found");
 const t0 = Date.now();
 const out = await buildThesaurus(org.id);
 console.log(JSON.stringify({ ...out, seconds: Math.round((Date.now() - t0) / 1000) }));
-process.exit(0);
+const gate = Bun.spawnSync(["bun", "scripts/thesaurus-recall.ts"], {
+  env: process.env,
+  stdout: "inherit",
+  stderr: "inherit",
+});
+process.exit(gate.exitCode ?? 1);

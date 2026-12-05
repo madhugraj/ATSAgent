@@ -36,7 +36,7 @@ const MAX_LABEL = 80;
 const TRANSLATE_BATCH = 25;
 const NIL = "00000000-0000-0000-0000-000000000000";
 
-const rowsOf = <T>(r: unknown): T[] =>
+export const rowsOf = <T>(r: unknown): T[] =>
   Array.isArray(r) ? (r as T[]) : (((r as { rows?: T[] }).rows ?? []) as T[]);
 
 /** A label the lookup may search with. */

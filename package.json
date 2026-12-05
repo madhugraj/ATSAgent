@@ -16,6 +16,7 @@
     "db:local": "bash scripts/local-db.sh",
     "test": "for f in scripts/*.test.ts; do bun test \"$f\" || exit 1; done",
     "agents:lock": "bun scripts/agents-lock.ts",
+    "thesaurus:recall": "bun scripts/thesaurus-recall.ts",
     "eval:agents": "bun scripts/agent-eval.ts",
     "eval:matching": "bun scripts/matching-eval.ts",
     "eval:weights": "bun scripts/weight-eval.ts",
