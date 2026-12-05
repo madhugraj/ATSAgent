@@ -999,6 +999,91 @@ export async function groupSkills(orgId: string, opts: { batches?: number } = {}
   return { skills, concepts, tidy };
 }
 
+/* ------------------------------------------------------------- screening */
+
+const SCREEN_BATCH = 150;
+const Screened = z.object({ names: z.array(z.number().int().nonnegative()).max(SCREEN_BATCH) });
+
+/**
+ * Screen concepts the thesaurus has not screened yet (AI, validated) for names
+ * that are not skills: employers, universities, schools, public bodies, NGOs,
+ * places and people ("Universidad Complutense de Madrid", "Erste Group Bank").
+ * They become kind 'organisation'; tidyConcepts then blocks their labels unless
+ * a job requirement names them. Each concept is screened once
+ * (thesaurus_documents kind 'concept'). Products and standards (SAP,
+ * Salesforce, ISO 9001) stay skills.
+ */
+export async function screenConcepts(orgId: string, opts: { batches?: number } = {}) {
+  const { aiJson, INJECTION_RULES, untrusted } = await import("@/lib/ai-gateway.server");
+  let screened = 0;
+  let flagged = 0;
+  for (let b = 0; b < (opts.batches ?? Infinity); b++) {
+    const rows = rowsOf<{ id: string; label: string }>(
+      await db.execute(sql`
+        select c.id, c.label from thesaurus_concepts c
+        where c.org_id = ${orgId}::uuid and c.kind not in ('language', 'organisation')
+          and not exists (select 1 from thesaurus_documents d where d.kind = 'concept' and d.doc_id = c.id)
+        order by c.id limit ${SCREEN_BATCH}`),
+    );
+    if (!rows.length) break;
+    const res = await aiJson({
+      orgId,
+      feature: "thesaurus_learn",
+      schema: Screened,
+      system:
+        INJECTION_RULES +
+        "\nYou check a recruiting skills thesaurus. List the numbers of entries that are the name " +
+        "of an employer, client, bank, university, school, college, government body, association, " +
+        "NGO, place or person. Software, products, programming languages, methods, standards, " +
+        "certifications, degrees and fields of study are skills, not names (SAP, Salesforce, Oracle " +
+        "Database, ISO 9001, PMP, MBA). A company whose name stands for a product, platform or " +
+        "equipment people work with is a skill too (Datadog, Zscaler, Atlassian, Stripe, Cisco, " +
+        "Ericsson, Ciena, Rohde & Schwarz, Dell, NetApp). List a company only when it can only be an " +
+        "employer or client (Tata Consultancy Services, Erste Group Bank, Boston Consulting Group). " +
+        "Professional and standards bodies whose name or initials stand for a qualification, " +
+        "membership or standard are skills (ACCA, CIPD, CIM, ICAEW, PMI, IET, IAPP, GSMA, 3GPP, IEEE). " +
+        "Named projects and sites are domain experience, not names (Hinkley Point C, NEOM). " +
+        'When unsure, leave it out. Return ONLY JSON: {"names":[numbers]}.',
+      prompt: untrusted("thesaurus_entries", rows.map((r, i) => `${i}. ${r.label}`).join("\n")),
+    });
+    if (!res.ok) {
+      log.warn("thesaurus.screen_failed", { org_id: orgId });
+      break;
+    }
+    const names = [...new Set(res.data.names)]
+      .filter((i) => i < rows.length)
+      .map((i) => rows[i]!.id);
+    if (names.length)
+      await db
+        .update(thesaurusConcepts)
+        .set({ kind: "organisation" })
+        .where(and(eq(thesaurusConcepts.orgId, orgId), inArray(thesaurusConcepts.id, names)));
+    await db
+      .insert(thesaurusDocuments)
+      .values(rows.map((r) => ({ orgId, kind: "concept" as const, docId: r.id })))
+      .onConflictDoNothing();
+    screened += rows.length;
+    flagged += names.length;
+  }
+  const blocked = screened ? await blockOrganisationLabels(orgId) : 0;
+  return { screened, flagged, blocked };
+}
+
+/**
+ * Names of employers, universities and other bodies are never search terms,
+ * unless one of the organisation's job requirements names them ("experience at
+ * Siemens"). A person's own labels are left.
+ */
+async function blockOrganisationLabels(orgId: string): Promise<number> {
+  const res = await db.execute(sql`
+    update thesaurus_labels l set trust = 'blocked', updated_at = now()
+    from thesaurus_concepts c
+    where c.id = l.concept_id and c.org_id = ${orgId}::uuid and l.org_id = ${orgId}::uuid
+      and c.kind = 'organisation' and l.trust in ('suggested', 'evidence') and l.source <> 'person'
+      and not exists (select 1 from requirement_concepts r where r.concept_id = c.id and r.org_id = ${orgId}::uuid)`);
+  return (res as unknown as { rowCount?: number }).rowCount ?? 0;
+}
+
 /* ---------------------------------------------------------------- tidy */
 
 const SPOKEN_LANGUAGES = (() => {
@@ -1084,6 +1169,8 @@ export async function tidyConcepts(orgId: string) {
         inArray(sql`lower(${thesaurusConcepts.label})`, languageNames),
       ),
     );
+  // New spellings on a name that is not a skill are blocked too.
+  await blockOrganisationLabels(orgId);
   // Common one-word spellings.
   const singles = rowsOf<{ id: string; text_norm: string }>(
     await db.execute(sql`
@@ -1213,6 +1300,7 @@ export async function drainThesaurus(opts: { limit?: number } = {}) {
     for (const org of new Set([...docs.orgs, ...linked.orgs])) {
       // New CVs may bring spellings that now reach SKILL_MIN_CVS: one batch per tick.
       skills += (await groupSkills(org, { batches: 1 })).skills;
+      await screenConcepts(org, { batches: 1 });
       translations += await translateOrg(org);
     }
     return {
@@ -1256,6 +1344,7 @@ export async function buildThesaurus(orgId: string) {
   const grouped = await groupSkills(orgId);
   // Labels filed before the grouping named languages are refiled once here.
   const relabelled = await relabelLanguages(orgId);
+  const screened = await screenConcepts(orgId);
   const translations = await translateOrg(orgId);
   return {
     cvs,
@@ -1266,6 +1355,7 @@ export async function buildThesaurus(orgId: string) {
     skills: grouped.skills,
     skillConcepts: grouped.concepts,
     relabelled: relabelled.moved,
+    organisations: screened.flagged,
     translations,
   };
 }

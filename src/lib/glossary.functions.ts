@@ -52,6 +52,9 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
       eq(thesaurusLabels.orgId, context.orgId),
       eq(thesaurusConcepts.orgId, context.orgId),
     ];
+    // Employers, universities and other names are not part of the vocabulary;
+    // they show only under Blocked or when searched for, so a wrong call can be undone.
+    if (!q && data.view !== "blocked") where.push(sql`${thesaurusConcepts.kind} <> 'organisation'`);
     // A search looks through every label, whatever view is open.
     if (q) {
       const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
