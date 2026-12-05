@@ -284,14 +284,16 @@ export type IndexHit = {
   versionId: string;
   term: string;
   strength: keyof typeof STRENGTH_WEIGHT;
-  source: "claim" | "ai" | "competency";
+  source: "claim" | "ai" | "competency" | "meaning";
 };
 
 /**
  * How requirements are matched: through the concept index, through words in
  * the CV, or both (a hit either way). Set by the recall gate to compare paths.
  */
-export const MATCHING = { by: "words" as "index" | "words" | "both" };
+export const MATCHING = {
+  by: (process.env["CONCEPT_INDEX"] === "on" ? "both" : "words") as "index" | "words" | "both",
+};
 
 export type PoolCandidate = {
   id: string;

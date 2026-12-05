@@ -27,6 +27,7 @@ import {
 } from "@db/schema";
 import { db } from "../db";
 import { log } from "../log";
+import { MEANING } from "../thesaurus/meaning.server";
 import { rowsOf } from "../thesaurus/thesaurus.server";
 
 /** Claims sent to the AI per CV. */
@@ -249,13 +250,22 @@ export async function rebuildIndex(orgId: string, candidateIds?: string[]) {
           and c.kind <> 'organisation'
         where t.org_id = ${orgId}::uuid ${only}
         union all
+        -- Meaning: the term's nearest concept by embedding, above the bar (no label spells it).
+        select t.candidate_id, m.concept_id, t.claim_id, t.version_id, t.term, t.strength, 'meaning',
+          case t.strength when 'demonstrated' then 3 when 'listed' then 2 else 1 end
+        from candidate_terms t
+        join term_concept_links m on m.org_id = t.org_id and m.term_norm = t.term_norm
+          and m.similarity >= ${MEANING.bar}
+        where t.org_id = ${orgId}::uuid ${only}
+        union all
         select k.candidate_id, k.concept_id, k.claim_ids[1], k.version_id, c.label, k.strength,
           'competency', case k.strength when 'demonstrated' then 2 else 0 end
         from candidate_competencies k
         join thesaurus_concepts c on c.id = k.concept_id
         where k.org_id = ${orgId}::uuid ${onlyK}
       ) x
-      order by x.candidate_id, x.concept_id, x.rank desc, (x.source = 'competency')`);
+      order by x.candidate_id, x.concept_id, x.rank desc,
+        (x.source = 'competency'), (x.source = 'meaning')`);
   });
 }
 
@@ -286,10 +296,18 @@ export async function drainConceptIndex(opts: { orgId?: string; limit?: number }
   let read = 0;
   let failed = 0;
   for (const orgId of orgs) {
+    let fresh = 0;
     for (const id of await staleCandidates(orgId, opts.limit ?? 20)) {
       const r = await readTerms(orgId, id);
-      if (r.ok) read++;
-      else if (++failed >= 3) break;
+      if (r.ok) {
+        read++;
+        fresh++;
+      } else if (++failed >= 3) break;
+    }
+    // New terms get their meaning links: embed only what is new, relink, rebuild.
+    if (fresh) {
+      const { refreshMeaning } = await import("../thesaurus/meaning.server");
+      await refreshMeaning(orgId).catch(() => null);
     }
   }
   return { read, failed };
@@ -304,7 +322,7 @@ export async function conceptsFor(orgId: string, candidateIds: string[]) {
     versionId: string;
     term: string;
     strength: Strength;
-    source: "claim" | "ai" | "competency";
+    source: "claim" | "ai" | "competency" | "meaning";
   }[] = [];
   for (let i = 0; i < candidateIds.length; i += 1000) {
     const part = rowsOf<{
@@ -314,7 +332,7 @@ export async function conceptsFor(orgId: string, candidateIds: string[]) {
       version_id: string;
       term: string;
       strength: Strength;
-      source: "claim" | "ai" | "competency";
+      source: "claim" | "ai" | "competency" | "meaning";
     }>(
       await db.execute(sql`
         select candidate_id, concept_id, claim_id, version_id, term, strength, source

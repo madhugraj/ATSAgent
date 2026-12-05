@@ -12,6 +12,8 @@ export const AI_FEATURES = [
   // Competencies a candidate's work shows, derived once per CV (search-meaning-study §3B).
   "cv_competencies",
   "cv_terms",
+  // Meaning search: embeddings of CV terms and concept names (search-meaning-study §8).
+  "term_embed",
   "profile_match",
   "jd_parse",
   "jd_generate",

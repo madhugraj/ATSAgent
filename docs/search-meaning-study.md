@@ -168,3 +168,37 @@ gateway supports them), store the links as thesaurus labels, rebuild, and
 re-measure. Switch search and matching to the index together when it finds
 at least what words find within the 10% review budget; then retire the
 search-time regex.
+
+## 8. Meaning links (embeddings), 2026-12-06 — built, behind a switch
+
+The AI gateway now embeds text (`aiEmbed`, feature `term_embed`, ledger row
+per request; the provider's embedding model is discovered from its own model
+list). pgvector stores one vector per distinct CV term and per concept
+(migration 0121). Each term links to its nearest concept by cosine similarity
+(HNSW index; 50,891 terms linked in 52 s, no AI); the index rebuild counts a
+link above `MEANING.bar` (0.85) as a hit. One-time cost on the pilot tenant:
+about 208,000 embedding tokens (cents). New CVs: embed only new terms.
+
+| Path                      | Good CVs found (of 545) | AI reviews | Reviews per good CV |
+| ------------------------- | ----------------------: | ---------: | ------------------: |
+| Words (live)              |                     460 |      2,814 |                 6.1 |
+| Index, labels only        |                     241 |        582 |                 2.4 |
+| Index + meaning, bar 0.80 |                     280 |        692 |                 2.5 |
+| Index + meaning, bar 0.85 |                     273 |        658 |                 2.4 |
+| Words + index (bar 0.85)  |                     461 |      2,945 |         6.4 (fails) |
+
+Where the index still misses what words find (817 must-have hits):
+
+- **Facts, not concepts** — "10+ years in Telecom/IT", "2 years in a
+  telecommunications environment", "3-shift 24/7": need computed years per
+  domain and shift history (step C).
+- **Requirements with no linked concept** — 19% of the misses.
+- **Loose word hits** — part of words' lead is matches that are not evidence
+  (a TOGAF architect counted for "customer-facing"; "MS Office" hit by a line
+  about CloudRAN projects); the AI review then rates the CV on everything else.
+
+Switch for local testing: `CONCEPT_INDEX=on` makes search (`keywordSql`,
+Talent pool filter) and matching read the index alongside words.
+
+Next: computed facts (years per domain, shifts, degree) from the parsed CV;
+concepts for every requirement; then re-measure index-only against words.

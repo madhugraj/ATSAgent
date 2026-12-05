@@ -1,0 +1,146 @@
+/**
+ * Meaning search (docs/search-meaning-study.md §8).
+ *
+ * Every distinct CV term and every concept name is embedded once through the
+ * AI gateway (`aiEmbed`, feature `term_embed`). Each term is linked to its
+ * nearest concept by cosine similarity in pgvector; the concept index rebuild
+ * (src/server/candidates/concept-index.server.ts) reads the links above
+ * `MEANING.bar`, so "RAN optimisation" reaches Radio Access Network even when
+ * no label spells it. New terms and concepts are embedded as they appear;
+ * links and rebuilds need no AI.
+ */
+import { sql } from "drizzle-orm";
+
+import { db } from "../db";
+import { log } from "../log";
+import { rowsOf } from "./thesaurus.server";
+
+/** Lowest similarity stored as a link (the rebuild applies `MEANING.bar`). */
+export const LINK_FLOOR = 0.7;
+/** Similarity a term needs to count as its nearest concept — tuned on the recall gate. */
+export const MEANING = { bar: 0.85 };
+const CHUNK = 500;
+
+const vec = (v: number[]) => `[${v.join(",")}]`;
+
+async function embedInto(
+  orgId: string,
+  items: { key: string; text: string }[],
+  write: (rows: { key: string; text: string; v: number[] }[]) => Promise<void>,
+): Promise<{ embedded: number; failed: boolean }> {
+  const { aiEmbed } = await import("@/lib/ai-gateway.server");
+  let embedded = 0;
+  for (let i = 0; i < items.length; i += CHUNK) {
+    const part = items.slice(i, i + CHUNK);
+    const r = await aiEmbed({ orgId, feature: "term_embed", texts: part.map((p) => p.text) });
+    if (!r.ok) {
+      log.warn("meaning.embed_failed", { org_id: orgId, error_message: r.message });
+      return { embedded, failed: true };
+    }
+    await write(part.map((p, j) => ({ ...p, v: r.vectors[j]! })));
+    embedded += part.length;
+  }
+  return { embedded, failed: false };
+}
+
+/** Embed CV terms the organisation has not embedded yet. */
+export async function embedTerms(orgId: string, limit = 100_000) {
+  const terms = rowsOf<{ n: string }>(
+    await db.execute(sql`
+      select distinct t.term_norm as n from candidate_terms t
+      where t.org_id = ${orgId}::uuid
+        and not exists (select 1 from term_vectors v where v.org_id = t.org_id and v.term_norm = t.term_norm)
+      limit ${limit}`),
+  ).map((r) => ({ key: r.n, text: r.n }));
+  return embedInto(orgId, terms, async (rows) => {
+    await db.execute(sql`
+      insert into term_vectors (org_id, term_norm, embedding)
+      values ${sql.join(
+        rows.map((r) => sql`(${orgId}::uuid, ${r.key}, ${vec(r.v)}::vector)`),
+        sql`, `,
+      )}
+      on conflict do nothing`);
+  });
+}
+
+/** Embed the organisation's (and platform) concepts not embedded yet. */
+export async function embedConcepts(orgId: string) {
+  const concepts = rowsOf<{ id: string; label: string; org_id: string | null }>(
+    await db.execute(sql`
+      select c.id, c.label, c.org_id from thesaurus_concepts c
+      where (c.org_id = ${orgId}::uuid or c.org_id is null) and c.kind <> 'organisation'
+        and not exists (select 1 from concept_vectors v where v.concept_id = c.id)`),
+  );
+  const orgOf = new Map(concepts.map((c) => [c.id, c.org_id]));
+  return embedInto(
+    orgId,
+    concepts.map((c) => ({ key: c.id, text: c.label })),
+    async (rows) => {
+      await db.execute(sql`
+        insert into concept_vectors (concept_id, org_id, label, embedding)
+        values ${sql.join(
+          rows.map(
+            (r) =>
+              sql`(${r.key}::uuid, ${orgOf.get(r.key) ?? null}::uuid, ${r.text}, ${vec(r.v)}::vector)`,
+          ),
+          sql`, `,
+        )}
+        on conflict (concept_id) do nothing`);
+    },
+  );
+}
+
+/** Terms linked per statement. */
+const LINK_BATCH = 2000;
+
+/**
+ * Link every embedded term to its nearest concept (no AI). The nearest few
+ * come from the HNSW index unfiltered (a filter would force a full scan); the
+ * outer query keeps the closest one this organisation may use.
+ */
+export async function linkTerms(orgId: string) {
+  await db.execute(sql`delete from term_concept_links where org_id = ${orgId}::uuid`);
+  const terms = rowsOf<{ n: string }>(
+    await db.execute(
+      sql`select term_norm as n from term_vectors where org_id = ${orgId}::uuid order by 1`,
+    ),
+  ).map((r) => r.n);
+  for (let i = 0; i < terms.length; i += LINK_BATCH) {
+    const part = terms.slice(i, i + LINK_BATCH);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`set local statement_timeout = 0`);
+      await tx.execute(sql`set local hnsw.ef_search = 100`);
+      await tx.execute(sql`
+        insert into term_concept_links (org_id, term_norm, concept_id, similarity)
+        select distinct on (t.term_norm) t.org_id, t.term_norm, n.concept_id, n.sim
+        from term_vectors t
+        cross join lateral (
+          select v.concept_id, v.org_id, 1 - (v.embedding <=> t.embedding) as sim
+          from concept_vectors v
+          order by v.embedding <=> t.embedding
+          limit 8) n
+        where t.org_id = ${orgId}::uuid
+          and t.term_norm = any(${`{${part.map((x) => `"${x.replace(/["\\]/g, "\\$&")}"`).join(",")}}`}::text[])
+          and (n.org_id = ${orgId}::uuid or n.org_id is null)
+          and n.sim >= ${LINK_FLOOR}
+        order by t.term_norm, n.sim desc`);
+    });
+  }
+  const [r] = rowsOf<{ n: number }>(
+    await db.execute(
+      sql`select count(*)::int as n from term_concept_links where org_id = ${orgId}::uuid`,
+    ),
+  );
+  return { links: r?.n ?? 0 };
+}
+
+/** Embed what is new, relink, and rebuild the organisation's concept index. */
+export async function refreshMeaning(orgId: string) {
+  const c = await embedConcepts(orgId);
+  const t = await embedTerms(orgId);
+  if (c.failed || t.failed) return { ok: false as const, concepts: c.embedded, terms: t.embedded };
+  const { links } = await linkTerms(orgId);
+  const { rebuildIndex } = await import("../candidates/concept-index.server");
+  await rebuildIndex(orgId);
+  return { ok: true as const, concepts: c.embedded, terms: t.embedded, links };
+}

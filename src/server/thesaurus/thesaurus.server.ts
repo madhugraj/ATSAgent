@@ -1420,7 +1420,7 @@ const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * recall gate (docs/search-meaning-study.md §7). Switched with matching
  * (MATCHING in profile-match.server.ts) so both paths agree.
  */
-export const INDEX_SEARCH = { on: false };
+export const INDEX_SEARCH = { on: process.env["CONCEPT_INDEX"] === "on" };
 
 /** SQL: the candidate's CV text or skills mention the keyword in any of its forms. */
 export function keywordSql(k: Keyword) {

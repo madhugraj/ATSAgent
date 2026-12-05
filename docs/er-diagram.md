@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-152 tables across 9 domains.
+155 tables across 9 domains.
 
 ## Identity & access
 
@@ -1320,6 +1320,8 @@ erDiagram
 | `compensation_requests` | `application_id` | `applications` | cascade |
 | `compensation_requests` | `candidate_id` | `candidates` | cascade |
 | `compensation_requests` | `org_id` | `organizations` | cascade |
+| `concept_vectors` | `concept_id` | `thesaurus_concepts` | cascade |
+| `concept_vectors` | `org_id` | `organizations` | cascade |
 | `content_templates` | `org_id` | `organizations` | cascade |
 | `copilot_messages` | `org_id` | `organizations` | cascade |
 | `demand_outlooks` | `generated_by` | `users` | no action |
@@ -1539,6 +1541,9 @@ erDiagram
 | `talent_request_suggestions` | `request_id` | `talent_requests` | cascade |
 | `talent_requests` | `org_id` | `organizations` | no action |
 | `talent_requests` | `requisition_id` | `requisitions` | no action |
+| `term_concept_links` | `concept_id` | `thesaurus_concepts` | cascade |
+| `term_concept_links` | `org_id` | `organizations` | cascade |
+| `term_vectors` | `org_id` | `organizations` | cascade |
 | `thesaurus_concepts` | `client_id` | `master_items` | cascade |
 | `thesaurus_concepts` | `org_id` | `organizations` | cascade |
 | `thesaurus_documents` | `org_id` | `organizations` | cascade |
@@ -1630,6 +1635,7 @@ erDiagram
 | `comp_knowledge` | Intelligence | 17 | — |
 | `compensation_details` | — | 19 | — |
 | `compensation_requests` | — | 12 | (token) |
+| `concept_vectors` | — | 5 | — |
 | `content_templates` | Requisitions & job content | 16 | — |
 | `copilot_messages` | Intelligence | 7 | — |
 | `demand_outlooks` | — | 4 | — |
@@ -1717,6 +1723,8 @@ erDiagram
 | `studio_agent_versions` | — | 11 | (blueprintId+version) |
 | `talent_request_suggestions` | Candidates & pipeline | 8 | (requestId+candidateId) |
 | `talent_requests` | Candidates & pipeline | 10 | — |
+| `term_concept_links` | — | 4 | — |
+| `term_vectors` | — | 4 | — |
 | `thesaurus_concepts` | — | 8 | — |
 | `thesaurus_documents` | — | 4 | — |
 | `thesaurus_labels` | — | 18 | — |
