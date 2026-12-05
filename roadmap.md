@@ -1,3 +1,10 @@
+# Organisation glossary (2026-12-05)
+
+- [x] Each organisation keeps a glossary of the ways a requirement is written: abbreviations, synonyms and other-language terms (`glossary_concepts`, `glossary_forms`, migration 0117; `src/server/glossary/glossary.server.ts`). Every role's AI search terms are saved to it. Requirements also get translations for languages at least 3 of the organisation's CVs are written in; a translated term only counts in a CV written in that language.
+- [x] When the AI review rates a CV strong but the keyword pass ranked it low, the words that CV uses are saved as learned suggestions. They are used only after the HR head or CBO approves them on the new **Glossary** page (`/glossary`); blocked terms are never searched. Decisions are audited (`glossary.form_*`).
+- [x] A CV in another language than most of the pool is also reviewed when it matches at least half the must-haves, or names the sector and matches one.
+- [ ] Next: platform-wide terms shared by every organisation, client-specific terms, and terms mined from CVs as they are imported (docs/org-glossary-plan.md phases 3–4).
+
 # Workflow-only organisations and agent decision cards (2026-12-03)
 
 - **Workflows only** (platform setting on a template/custom workflow profile, `settings.workflowsOnly`): the organisation hires through its granted workflow alone — the hiring desk opens on the workflow, free conversations are refused server-side (`startDeskConversation`, `sendDeskMessage`), the copilot's `start_agent` refuses (copilot 1.3.3), and event- and sweep-started agent runs are skipped (`orchestrator.server.ts`; the follow-up agent still chases open requests). Set only by a platform super user in the apply step (audited); the organisation's own settings save refuses it.

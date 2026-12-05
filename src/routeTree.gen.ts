@@ -17,6 +17,7 @@ import { Route as CookiesRouteImport } from './routes/cookies'
 import { Route as DeskRouteImport } from './routes/desk'
 import { Route as DistributionRouteImport } from './routes/distribution'
 import { Route as DpaRouteImport } from './routes/dpa'
+import { Route as GlossaryRouteImport } from './routes/glossary'
 import { Route as HelpRouteImport } from './routes/help'
 import { Route as HiringCostRouteImport } from './routes/hiring-cost'
 import { Route as IjpRouteImport } from './routes/ijp'
@@ -135,6 +136,11 @@ const DistributionRoute = DistributionRouteImport.update({
 const DpaRoute = DpaRouteImport.update({
   id: '/dpa',
   path: '/dpa',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GlossaryRoute = GlossaryRouteImport.update({
+  id: '/glossary',
+  path: '/glossary',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HelpRoute = HelpRouteImport.update({
@@ -550,6 +556,7 @@ export interface FileRoutesByFullPath {
   '/desk': typeof DeskRoute
   '/distribution': typeof DistributionRoute
   '/dpa': typeof DpaRoute
+  '/glossary': typeof GlossaryRoute
   '/help': typeof HelpRoute
   '/hiring-cost': typeof HiringCostRoute
   '/ijp': typeof IjpRoute
@@ -639,6 +646,7 @@ export interface FileRoutesByTo {
   '/desk': typeof DeskRoute
   '/distribution': typeof DistributionRoute
   '/dpa': typeof DpaRoute
+  '/glossary': typeof GlossaryRoute
   '/help': typeof HelpRoute
   '/hiring-cost': typeof HiringCostRoute
   '/ijp': typeof IjpRoute
@@ -729,6 +737,7 @@ export interface FileRoutesById {
   '/desk': typeof DeskRoute
   '/distribution': typeof DistributionRoute
   '/dpa': typeof DpaRoute
+  '/glossary': typeof GlossaryRoute
   '/help': typeof HelpRoute
   '/hiring-cost': typeof HiringCostRoute
   '/ijp': typeof IjpRoute
@@ -820,6 +829,7 @@ export interface FileRouteTypes {
     | '/desk'
     | '/distribution'
     | '/dpa'
+    | '/glossary'
     | '/help'
     | '/hiring-cost'
     | '/ijp'
@@ -909,6 +919,7 @@ export interface FileRouteTypes {
     | '/desk'
     | '/distribution'
     | '/dpa'
+    | '/glossary'
     | '/help'
     | '/hiring-cost'
     | '/ijp'
@@ -998,6 +1009,7 @@ export interface FileRouteTypes {
     | '/desk'
     | '/distribution'
     | '/dpa'
+    | '/glossary'
     | '/help'
     | '/hiring-cost'
     | '/ijp'
@@ -1088,6 +1100,7 @@ export interface RootRouteChildren {
   DeskRoute: typeof DeskRoute
   DistributionRoute: typeof DistributionRoute
   DpaRoute: typeof DpaRoute
+  GlossaryRoute: typeof GlossaryRoute
   HelpRoute: typeof HelpRoute
   HiringCostRoute: typeof HiringCostRoute
   IjpRoute: typeof IjpRoute
@@ -1225,6 +1238,13 @@ declare module '@tanstack/react-router' {
       path: '/dpa'
       fullPath: '/dpa'
       preLoaderRoute: typeof DpaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/glossary': {
+      id: '/glossary'
+      path: '/glossary'
+      fullPath: '/glossary'
+      preLoaderRoute: typeof GlossaryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/help': {
@@ -1792,6 +1812,7 @@ const rootRouteChildren: RootRouteChildren = {
   DeskRoute: DeskRoute,
   DistributionRoute: DistributionRoute,
   DpaRoute: DpaRoute,
+  GlossaryRoute: GlossaryRoute,
   HelpRoute: HelpRoute,
   HiringCostRoute: HiringCostRoute,
   IjpRoute: IjpRoute,

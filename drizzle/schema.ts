@@ -2213,6 +2213,69 @@ export const skillEvidence = pgTable(
   (t) => [index("skill_evidence_org_slug_idx").on(t.orgId, t.slug)],
 );
 
+/* ------------------------------------------------ organisation glossary (0117) */
+
+/** A capability the glossary knows ways of writing (docs/org-glossary-plan.md). org_id null = platform pack. */
+export const glossaryConcepts = pgTable(
+  "glossary_concepts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    domain: text("domain"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("glossary_concepts_org_label_unique").on(
+      sql`coalesce(${t.orgId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`lower(${t.label})`,
+    ),
+  ],
+);
+
+export type GlossaryForm =
+  "abbreviation" | "synonym" | "translation" | "local_title" | "product" | "spelling";
+export type GlossarySource =
+  "platform" | "ai_expansion" | "learned_miss" | "ingest_mining" | "person";
+export type GlossaryStatus = "suggested" | "approved" | "blocked";
+
+/** One way a concept is written: a term in a language, with where it came from and its status. */
+export const glossaryForms = pgTable(
+  "glossary_forms",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conceptId: uuid("concept_id")
+      .notNull()
+      .references(() => glossaryConcepts.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
+    /** A client of the organisation (master_items kind 'client'); null = organisation-wide. */
+    clientId: uuid("client_id").references(() => masterItems.id, { onDelete: "cascade" }),
+    /** Normalised: lower-case, accents folded, single spaces. */
+    term: text("term").notNull(),
+    termDisplay: text("term_display").notNull(),
+    lang: text("lang").notNull().default("en"),
+    form: text("form").$type<GlossaryForm>().notNull().default("synonym"),
+    contexts: text("contexts").array().notNull().default([]),
+    source: text("source").$type<GlossarySource>().notNull(),
+    status: text("status").$type<GlossaryStatus>().notNull().default("suggested"),
+    evidence: integer("evidence").notNull().default(1),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("glossary_forms_unique").on(
+      sql`coalesce(${t.orgId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(${t.clientId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      t.conceptId,
+      t.lang,
+      t.term,
+    ),
+    index("glossary_forms_org_status_idx").on(t.orgId, t.status),
+  ],
+);
+
 export const ontologySnapshots = pgTable("ontology_snapshots", {
   id: uuid("id").primaryKey().defaultRandom(),
   orgId: uuid("org_id")

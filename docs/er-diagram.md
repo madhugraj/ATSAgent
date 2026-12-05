@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-142 tables across 9 domains.
+144 tables across 9 domains.
 
 ## Identity & access
 
@@ -1322,6 +1322,11 @@ erDiagram
 | `evaluations` | `org_id` | `organizations` | cascade |
 | `exchange_rates` | `entered_by` | `users` | no action |
 | `exchange_rates` | `org_id` | `organizations` | cascade |
+| `glossary_concepts` | `org_id` | `organizations` | cascade |
+| `glossary_forms` | `client_id` | `master_items` | cascade |
+| `glossary_forms` | `concept_id` | `glossary_concepts` | cascade |
+| `glossary_forms` | `decided_by` | `users` | no action |
+| `glossary_forms` | `org_id` | `organizations` | cascade |
 | `hiring_conversations` | `created_by` | `users` | cascade |
 | `hiring_conversations` | `deleted_by` | `users` | no action |
 | `hiring_conversations` | `org_id` | `organizations` | cascade |
@@ -1609,6 +1614,8 @@ erDiagram
 | `email_settings` | Communications & AI settings | 11 | (org_id) |
 | `evaluations` | Candidates & pipeline | 15 | — |
 | `exchange_rates` | — | 9 | — |
+| `glossary_concepts` | — | 5 | — |
+| `glossary_forms` | — | 16 | — |
 | `hiring_conversations` | — | 16 | — |
 | `hiring_messages` | — | 8 | — |
 | `hr_incentive_schemes` | Offers & onboarding | 9 | — |
