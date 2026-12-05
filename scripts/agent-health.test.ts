@@ -521,6 +521,31 @@ describe("rules", () => {
     });
   });
 
+  test("slow tool steps: three over a minute in 24 h is a warning", async () => {
+    const id = await run("intake", { status: "done" });
+    const step = (seq: number, durationMs: number) => ({
+      runId: id,
+      orgId,
+      seq,
+      kind: "tool" as const,
+      toolName: "autoscore",
+      status: "ok" as const,
+      durationMs,
+    });
+    await db.insert(agentSteps).values([step(1, 90_000), step(2, 70_000), step(3, 5_000)]);
+    await evaluate();
+    expect((await open()).find((i) => i.rule === "tools.slow_steps")).toBeUndefined();
+    await db.insert(agentSteps).values(step(4, 120_000));
+    await evaluate();
+    const issue = (await open()).find((i) => i.rule === "tools.slow_steps");
+    expect(issue).toMatchObject({ agentType: "intake", severity: "warning" });
+    expect(issue!.detail).toMatchObject({
+      slowSteps: 3,
+      worstMs: 120_000,
+      slowestTool: "autoscore",
+    });
+  });
+
   test("AI errors inside an agent's runs (incl. inside tools)", async () => {
     const id = await run("jd", { status: "done" });
     await db.insert(aiUsageEvents).values(

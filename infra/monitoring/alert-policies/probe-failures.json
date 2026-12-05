@@ -1,0 +1,24 @@
+{
+  "displayName": "ATSIQ — app health probe failing",
+  "documentation": {
+    "content": "Kubernetes reported an `Unhealthy` probe on an app pod (`/healthz`). Repeated failures restart the pod. Check `kubectl -n ats-agent-prod get events --field-selector reason=Unhealthy` and the pod's logs for an event-loop stall. Perf plan Phase 7.",
+    "mimeType": "text/markdown"
+  },
+  "severity": "ERROR",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Unhealthy probe event",
+      "conditionMatchedLog": {
+        "filter": "logName:\"events\" AND jsonPayload.reason=\"Unhealthy\" AND jsonPayload.involvedObject.namespace=\"ats-agent-prod\" AND jsonPayload.involvedObject.name:\"-app-\"",
+        "labelExtractors": {
+          "pod": "EXTRACT(jsonPayload.involvedObject.name)"
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": { "period": "900s" },
+    "autoClose": "3600s"
+  }
+}

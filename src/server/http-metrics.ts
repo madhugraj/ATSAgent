@@ -89,7 +89,31 @@ export function routeTemplate(path: string): string {
 export function serverFnId(path: string): string | undefined {
   if (!path.startsWith("/_serverFn/")) return undefined;
   const id = path.slice("/_serverFn/".length).split("/")[0] ?? "";
-  return /^[A-Za-z0-9_\-=.]{1,128}$/.test(id) ? id : "invalid";
+  return /^[A-Za-z0-9_\-=.]{1,256}$/.test(id) ? id : "invalid";
+}
+
+/**
+ * Readable server-function name for the log line ("queries.listCandidates"),
+ * decoded from the id (base64url JSON naming the file and export). Log only —
+ * never a metric label.
+ */
+export function serverFnName(path: string): string | undefined {
+  const id = serverFnId(path);
+  if (!id || id === "invalid") return undefined;
+  try {
+    const json = JSON.parse(Buffer.from(id, "base64url").toString("utf8")) as {
+      file?: unknown;
+      export?: unknown;
+    };
+    if (typeof json.file !== "string" || typeof json.export !== "string") return undefined;
+    const file = (json.file.split("?")[0] ?? "").split("/").pop() ?? "";
+    const mod = file.replace(/\.functions\.ts$|\.ts$/, "");
+    const fn = json.export.replace(/_createServerFn_handler$/, "");
+    const name = `${mod}.${fn}`;
+    return /^[A-Za-z0-9_.-]{1,100}$/.test(name) ? name : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /* ----------------------------------------------------------- registry */
