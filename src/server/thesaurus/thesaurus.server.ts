@@ -15,7 +15,7 @@ import {
   candidates,
   jdRequirementProfiles,
   requirementConcepts,
-  requisitions,
+  thesaurusDocuments,
   thesaurusConcepts,
   thesaurusLabels,
   type LabelSource,
@@ -79,10 +79,17 @@ export type NewLabel = {
 };
 
 /**
- * Add labels to a concept (idempotent). Seen again: evidence keeps the larger
- * count, and trust only rises — a person's approval or block is never undone.
+ * Add labels to a concept. Seen again: evidence keeps the larger count (or, with
+ * `add`, the counts add up — new documents read by the sweep), and trust only
+ * rises — a person's approval or block is never undone. A pair read from
+ * documents becomes trusted once PAIR_TRUST_DOCS documents have shown it.
  */
-export async function addLabels(orgId: string, conceptId: string, labels: NewLabel[]) {
+export async function addLabels(
+  orgId: string,
+  conceptId: string,
+  labels: NewLabel[],
+  opts: { add?: boolean } = {},
+) {
   const seen = new Set<string>();
   const rows = labels
     .map((l) => {
@@ -110,10 +117,12 @@ export async function addLabels(orgId: string, conceptId: string, labels: NewLab
       coalesce(org_id, ${NIL}::uuid), coalesce(client_id, ${NIL}::uuid),
       concept_id, lang, text_norm, case_sensitive)
     do update set
-      evidence = greatest(thesaurus_labels.evidence, excluded.evidence),
+      evidence = ${opts.add ? sql`thesaurus_labels.evidence + excluded.evidence` : sql`greatest(thesaurus_labels.evidence, excluded.evidence)`},
       trust = case
         when thesaurus_labels.trust in ('approved', 'blocked') then thesaurus_labels.trust
         when excluded.trust = 'evidence' then 'evidence'
+        when ${!!opts.add} and excluded.source in ('cv_pair', 'jd_pair')
+          and thesaurus_labels.evidence + excluded.evidence >= ${PAIR_TRUST_DOCS} then 'evidence'
         else thesaurus_labels.trust end,
       updated_at = now()`);
   return rows.length;
@@ -161,72 +170,93 @@ const stem = (long: string) =>
     .map((w) => w.replace(/(ies)$/, "y").replace(/(?<=[a-z]{3})(s|ing)$/, ""))
     .join(" ");
 
-/**
- * Read abbreviation pairs from every CV and requisition of the organisation and
- * store them as concepts. A pair seen in PAIR_TRUST_DOCS documents is trusted.
- */
-export async function buildFromPairs(orgId: string): Promise<{ pairs: number; trusted: number }> {
-  type G = { abbr: string; longs: Map<string, number>; cv: number; jd: number };
-  const groups = new Map<string, G>();
-  const add = (text: string, kind: "cv" | "jd") => {
-    const seen = new Set<string>();
-    for (const p of minePairs(text)) {
-      const k = `${p.abbr}|${stem(p.long)}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      const g = groups.get(k) ?? { abbr: p.abbr, longs: new Map(), cv: 0, jd: 0 };
-      g[kind]++;
-      g.longs.set(p.long, (g.longs.get(p.long) ?? 0) + 1);
-      groups.set(k, g);
-    }
-  };
-  let last: string | null = null;
-  for (;;) {
-    const page = await db
-      .select({ id: candidates.id, t: candidates.resumeText })
-      .from(candidates)
-      .where(
-        and(
-          eq(candidates.orgId, orgId),
-          isNull(candidates.mergedIntoId),
-          last ? sql`${candidates.id} > ${last}` : sql`true`,
-        ),
-      )
-      .orderBy(candidates.id)
-      .limit(500);
-    if (!page.length) break;
-    for (const r of page) add(r.t ?? "", "cv");
-    last = page[page.length - 1]!.id;
-  }
-  const reqs = await db
-    .select({
-      responsibilities: requisitions.responsibilities,
-      must: requisitions.mustHaveSkills,
-      good: requisitions.goodToHaveSkills,
-    })
-    .from(requisitions)
-    .where(eq(requisitions.orgId, orgId));
-  for (const r of reqs)
-    add([r.responsibilities ?? "", ...(r.must ?? []), ...(r.good ?? [])].join("\n"), "jd");
+type PairGroup = { abbr: string; longs: Map<string, number>; cv: number; jd: number };
 
-  let trusted = 0;
+/** Count pairs per document (a document counts once per meaning). */
+function collectPairs(groups: Map<string, PairGroup>, text: string, kind: "cv" | "jd") {
+  const seen = new Set<string>();
+  for (const p of minePairs(text)) {
+    const k = `${p.abbr}|${stem(p.long)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const g = groups.get(k) ?? { abbr: p.abbr, longs: new Map(), cv: 0, jd: 0 };
+    g[kind]++;
+    g.longs.set(p.long, (g.longs.get(p.long) ?? 0) + 1);
+    groups.set(k, g);
+  }
+}
+
+/** Store counted pairs as concepts; counts add to what earlier documents showed. */
+async function storePairs(orgId: string, groups: Map<string, PairGroup>): Promise<number> {
   for (const g of groups.values()) {
     const docs = g.cv + g.jd;
     const longs = [...g.longs.entries()].sort((a, b) => b[1] - a[1]).map(([l]) => l);
     const label = displayLabel(longs);
     const trust: LabelTrust = docs >= PAIR_TRUST_DOCS ? "evidence" : "suggested";
-    if (trust === "evidence") trusted++;
     const conceptId = (await conceptByLabel(orgId, label)) ?? (await upsertConcept(orgId, label));
     const source: LabelSource = g.cv >= g.jd ? "cv_pair" : "jd_pair";
-    await addLabels(orgId, conceptId, [
-      { text: label, type: "preferred", source, trust, evidence: docs },
-      ...longs
-        .slice(1, 4)
-        .map((l) => ({ text: l, type: "synonym" as const, source, trust, evidence: docs })),
-      { text: g.abbr, type: "abbreviation", source, trust, evidence: docs },
-    ]);
+    await addLabels(
+      orgId,
+      conceptId,
+      [
+        { text: label, type: "preferred", source, trust, evidence: docs },
+        ...longs
+          .slice(1, 4)
+          .map((l) => ({ text: l, type: "synonym" as const, source, trust, evidence: docs })),
+        { text: g.abbr, type: "abbreviation", source, trust, evidence: docs },
+      ],
+      { add: true },
+    );
   }
-  return { pairs: groups.size, trusted };
+  return groups.size;
+}
+
+/**
+ * Read the CVs and requisitions the thesaurus has not seen yet (each counts
+ * once, recorded in thesaurus_documents) and add their abbreviation pairs.
+ * One organisation, or every organisation when `orgId` is not given.
+ */
+export async function readNewDocuments(
+  opts: { orgId?: string; limit?: number } = {},
+): Promise<{ cvs: number; jds: number; pairs: number; orgs: string[] }> {
+  const limit = opts.limit ?? 300;
+  const scope = opts.orgId ? sql`and c.org_id = ${opts.orgId}::uuid` : sql``;
+  const cvs = rowsOf<{ id: string; org_id: string; t: string | null }>(
+    await db.execute(sql`
+      select c.id, c.org_id, c.resume_text as t from candidates c
+      where c.org_id is not null and c.merged_into_id is null and c.resume_text is not null ${scope}
+        and not exists (select 1 from thesaurus_documents d where d.kind = 'cv' and d.doc_id = c.id)
+      limit ${limit}`),
+  );
+  const rscope = opts.orgId ? sql`and r.org_id = ${opts.orgId}::uuid` : sql``;
+  const jds = rowsOf<{ id: string; org_id: string; t: string | null }>(
+    await db.execute(sql`
+      select r.id, r.org_id,
+        concat_ws(E'\n', r.responsibilities, array_to_string(r.must_have_skills, E'\n'),
+          array_to_string(r.good_to_have_skills, E'\n')) as t
+      from requisitions r
+      where r.org_id is not null
+        and not exists (select 1 from thesaurus_documents d where d.kind = 'jd' and d.doc_id = r.id) ${rscope}
+      limit ${limit}`),
+  );
+  if (!cvs.length && !jds.length) return { cvs: 0, jds: 0, pairs: 0, orgs: [] };
+  // Mark first: a crash afterwards under-counts rather than double-counts.
+  const marks = [
+    ...cvs.map((d) => ({ orgId: d.org_id, kind: "cv" as const, docId: d.id })),
+    ...jds.map((d) => ({ orgId: d.org_id, kind: "jd" as const, docId: d.id })),
+  ];
+  for (let i = 0; i < marks.length; i += 500)
+    await db
+      .insert(thesaurusDocuments)
+      .values(marks.slice(i, i + 500))
+      .onConflictDoNothing();
+  const byOrg = new Map<string, Map<string, PairGroup>>();
+  const groupsOf = (org: string) => byOrg.get(org) ?? byOrg.set(org, new Map()).get(org)!;
+  for (const d of cvs) collectPairs(groupsOf(d.org_id), d.t ?? "", "cv");
+  for (const d of jds) collectPairs(groupsOf(d.org_id), d.t ?? "", "jd");
+  let pairs = 0;
+  for (const [org, groups] of byOrg) pairs += await storePairs(org, groups);
+  return { cvs: cvs.length, jds: jds.length, pairs, orgs: [...byOrg.keys()] };
 }
 
 /** The most common long form, title-cased when the documents shout it. */
@@ -664,42 +694,107 @@ export async function learnFromMiss(
   return n;
 }
 
-/* ------------------------------------------------------- one-time build */
+/* ------------------------------------------- build and continuous growth */
 
-/**
- * Build an organisation's thesaurus from what it already has: abbreviation
- * pairs from every CV and requisition, then the concepts each requirement of
- * every requisition with a requirement profile names, then translations.
- */
-export async function buildThesaurus(orgId: string) {
-  const pairs = await buildFromPairs(orgId);
-  const profiles = await db
-    .selectDistinctOn([jdRequirementProfiles.requisitionId], {
-      requisitionId: jdRequirementProfiles.requisitionId,
-      profile: jdRequirementProfiles.profile,
-    })
-    .from(jdRequirementProfiles)
-    .where(eq(jdRequirementProfiles.orgId, orgId))
-    .orderBy(jdRequirementProfiles.requisitionId, sql`${jdRequirementProfiles.createdAt} desc`);
+/** Link every requisition's latest requirement profile that has no links yet. */
+async function linkUnlinked(opts: { orgId?: string; limit: number }) {
+  const scope = opts.orgId ? sql`and p.org_id = ${opts.orgId}::uuid` : sql``;
+  const todo = rowsOf<{ requisition_id: string; org_id: string; profile: RequirementProfileLike }>(
+    await db.execute(sql`
+      select distinct on (p.requisition_id) p.requisition_id, p.org_id, p.profile
+      from jd_requirement_profiles p
+      where p.requisition_id is not null ${scope}
+        and not exists (select 1 from requirement_concepts rc where rc.requisition_id = p.requisition_id)
+        -- Tried once by the sweep; matching re-links when the requirements change.
+        and not exists (select 1 from thesaurus_documents d where d.kind = 'link' and d.doc_id = p.requisition_id)
+      order by p.requisition_id, p.created_at desc
+      limit ${opts.limit}`),
+  );
   let links = 0;
-  for (const p of profiles) {
-    if (!p.requisitionId) continue;
-    links += await linkRequirements(orgId, p.requisitionId, p.profile.title, [
-      ...p.profile.mustHave,
-      ...p.profile.niceToHave,
-    ]);
+  const orgs = new Set<string>();
+  if (todo.length)
+    await db
+      .insert(thesaurusDocuments)
+      .values(
+        todo.map((p) => ({ orgId: p.org_id, kind: "link" as const, docId: p.requisition_id })),
+      )
+      .onConflictDoNothing();
+  for (const p of todo) {
+    const reqs = [...(p.profile.mustHave ?? []), ...(p.profile.niceToHave ?? [])];
+    if (!reqs.length) continue;
+    links += await linkRequirements(p.org_id, p.requisition_id, p.profile.title ?? "", reqs);
+    orgs.add(p.org_id);
   }
+  return { requisitions: todo.length, links, orgs: [...orgs] };
+}
+type RequirementProfileLike = { title?: string; mustHave?: string[]; niceToHave?: string[] };
+
+/** Translations for an organisation's linked concepts in every pool language (AI only for gaps). */
+async function translateOrg(orgId: string) {
+  const langs = await poolLanguages(orgId);
+  if (!langs.length) return 0;
   const linked = await db
     .selectDistinct({ id: requirementConcepts.conceptId })
     .from(requirementConcepts)
     .where(eq(requirementConcepts.orgId, orgId));
-  const langs = await poolLanguages(orgId);
-  const translations = await ensureTranslations(
+  return ensureTranslations(
     orgId,
     linked.map((l) => l.id),
     langs,
   );
-  return { ...pairs, requisitions: profiles.length, links, languages: langs, translations };
+}
+
+/**
+ * The background sweep (cv-processing cron): read new CVs and requisitions,
+ * link roles that have no links, translate for new languages. Bounded per tick;
+ * never throws into the caller.
+ */
+export async function drainThesaurus(opts: { limit?: number } = {}) {
+  try {
+    const docs = await readNewDocuments({ limit: opts.limit ?? 300 });
+    const linked = await linkUnlinked({ limit: 3 });
+    let translations = 0;
+    for (const org of new Set([...docs.orgs, ...linked.orgs]))
+      translations += await translateOrg(org);
+    return {
+      cvs: docs.cvs,
+      jds: docs.jds,
+      pairs: docs.pairs,
+      linkedRequisitions: linked.requisitions,
+      translations,
+    };
+  } catch (e) {
+    log.warn("thesaurus.drain_failed", { error: e as Error });
+    return { error: 1 };
+  }
+}
+
+/**
+ * Build an organisation's thesaurus from what it already has — the same steps
+ * as the sweep, run to the end: every unread CV and requisition, every
+ * unlinked role, translations.
+ */
+export async function buildThesaurus(orgId: string) {
+  let cvs = 0;
+  let jds = 0;
+  let pairs = 0;
+  for (;;) {
+    const r = await readNewDocuments({ orgId, limit: 500 });
+    cvs += r.cvs;
+    jds += r.jds;
+    pairs += r.pairs;
+    if (!r.cvs && !r.jds) break;
+  }
+  let links = 0;
+  let requisitions = 0;
+  for (;;) {
+    const r = await linkUnlinked({ orgId, limit: 20 });
+    links += r.links;
+    requisitions += r.requisitions;
+    if (!r.requisitions) break;
+  }
+  const translations = await translateOrg(orgId);
+  return { cvs, jds, pairs, requisitions, links, translations };
 }
 
 /* ------------------------------------------------- keyword search (shared) */

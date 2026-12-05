@@ -75,3 +75,14 @@ create table if not exists requirement_concepts (
 create unique index if not exists requirement_concepts_unique
   on requirement_concepts (requisition_id, requirement, concept_id);
 create index if not exists requirement_concepts_org_idx on requirement_concepts (org_id, requisition_id);
+
+-- Documents the thesaurus has read (each CV or requisition counts once), so the
+-- background sweep is idempotent. Holds ids only, never text.
+create table if not exists thesaurus_documents (
+  org_id uuid not null references organizations(id) on delete cascade,
+  kind text not null check (kind in ('cv','jd','link')),
+  doc_id uuid not null,
+  seen_at timestamptz not null default now(),
+  primary key (kind, doc_id)
+);
+create index if not exists thesaurus_documents_org_idx on thesaurus_documents (org_id, kind);

@@ -5,7 +5,8 @@
 - [x] Profile matching searches each requirement's concepts alongside the role's AI terms; spoken languages are left to the review. Pilot tenant: RAN or Radio Access Network finds the same 115 CVs; good CVs reached by the keyword pass rose from 377 to 430 of 545 with a 27% longer review queue.
 - [x] Strong CVs the keyword pass missed suggest new labels, used once the HR head or CBO approves them on the Glossary page (`/glossary`); decisions are audited (`glossary.label_*`).
 - [x] Phase 2: the copilot and talent search read keywords through the same lookup — new copilot tool `cv_keyword_search`; `cv_document_language`, `check_talent_availability` and `search_talent_pool` expand each keyword through the thesaurus with abbreviations matched as written (copilot agent 1.3.4, requisition 1.13.1, intake 1.8.1); the Talent pool search finds CVs that mention a glossary term in any form (branch `feat/pool-thesaurus-search`, on the server-paged pool). Pilot tenant: RAN → 113 CVs in the copilot and the Talent pool (the copilot had answered 20).
-- [ ] Next: new CVs and JDs grow the thesaurus automatically (phase 3).
+- [x] Phase 3: the thesaurus grows on its own. The CV-processing job (every 2 minutes) reads CVs and requisitions it has not seen (`thesaurus_documents`, ids only — each counts once), adds their abbreviation pairs to the counts so a pair becomes trusted at its third document, links roles that have no links yet (tried once; matching re-links when requirements change), and translates for any language that reaches 3 CVs. The one-time build is the same sweep run to the end.
+- [ ] Next: platform layer shared across organisations, client-private terms (phase 4).
 
 # Intake ends with one shortlist decision (2026-12-04)
 
