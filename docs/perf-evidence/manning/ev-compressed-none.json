@@ -1,0 +1,3906 @@
+[
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "/",
+    "loadMs": 1216,
+    "dataReadyMs": 769,
+    "calls": 20,
+    "kb": 2105,
+    "maxCallMs": 285,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 285,
+        "end": 769,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 221,
+        "end": 705,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 200,
+        "end": 684,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "copilot.copilotHistory",
+        "ms": 140,
+        "end": 683,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 125,
+        "end": 609,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 125,
+        "end": 609,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 118,
+        "end": 603,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 80,
+        "end": 564,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 66,
+        "end": 550,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 66,
+        "end": 550,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 66,
+        "end": 550,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 64,
+        "end": 548,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 61,
+        "end": 545,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 61,
+        "end": 545,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 61,
+        "end": 545,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 60,
+        "end": 544,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 60,
+        "end": 544,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 36,
+        "end": 454,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 33,
+        "end": 451,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 31,
+        "end": 484,
+        "bytes": 207,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "/candidates",
+    "loadMs": 1648,
+    "dataReadyMs": 1154,
+    "calls": 11,
+    "kb": 604,
+    "maxCallMs": 1032,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 1032,
+        "end": 1154,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "pool.poolPage",
+        "ms": 1007,
+        "end": 1129,
+        "bytes": 548595,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 928,
+        "end": 1050,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 920,
+        "end": 1042,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "copilot.poolInsights",
+        "ms": 920,
+        "end": 1042,
+        "bytes": 8760,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 17,
+        "end": 139,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 17,
+        "end": 1154,
+        "bytes": 5779,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 12,
+        "end": 134,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 11,
+        "end": 122,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 7,
+        "end": 112,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 7,
+        "end": 112,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "/candidates/:id",
+    "loadMs": 717,
+    "dataReadyMs": 215,
+    "calls": 30,
+    "kb": 115,
+    "maxCallMs": 69,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 69,
+        "end": 213,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAgentActivity",
+        "ms": 50,
+        "end": 215,
+        "bytes": 2046,
+        "enc": "gzip"
+      },
+      {
+        "fn": "candidates.profile.getCandidateProfileFn",
+        "ms": 44,
+        "end": 209,
+        "bytes": 23059,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listStageEvents",
+        "ms": 41,
+        "end": 206,
+        "bytes": 1048,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listJobDescriptions",
+        "ms": 39,
+        "end": 204,
+        "bytes": 4837,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-cost.getCandidateCosts",
+        "ms": 37,
+        "end": 206,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAssessments",
+        "ms": 35,
+        "end": 179,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 34,
+        "end": 178,
+        "bytes": 20992,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateVerifications",
+        "ms": 34,
+        "end": 178,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 34,
+        "end": 178,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 34,
+        "end": 178,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 33,
+        "end": 177,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOwnershipEvents",
+        "ms": 33,
+        "end": 198,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateNotes",
+        "ms": 32,
+        "end": 197,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningRuns",
+        "ms": 30,
+        "end": 195,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningKits",
+        "ms": 28,
+        "end": 193,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 27,
+        "end": 192,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.listScreeningCalls",
+        "ms": 27,
+        "end": 192,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.getAiCallOptOut",
+        "ms": 27,
+        "end": 192,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "compensation.getCandidateCompensation",
+        "ms": 25,
+        "end": 190,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 24,
+        "end": 168,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 24,
+        "end": 168,
+        "bytes": 7664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 21,
+        "end": 165,
+        "bytes": 1193,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateReferrals",
+        "ms": 19,
+        "end": 184,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "phone-screening.getPhoneScreening",
+        "ms": 17,
+        "end": 182,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 17,
+        "end": 182,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 10,
+        "end": 144,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 7,
+        "end": 135,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 7,
+        "end": 151,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 6,
+        "end": 134,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "/requisitions",
+    "loadMs": 650,
+    "dataReadyMs": 149,
+    "calls": 11,
+    "kb": 118,
+    "maxCallMs": 53,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 53,
+        "end": 149,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listLatestJdStatuses",
+        "ms": 29,
+        "end": 125,
+        "bytes": 1705,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 28,
+        "end": 124,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 22,
+        "end": 118,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 21,
+        "end": 117,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 20,
+        "end": 116,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-profile.getOrgProfileGate",
+        "ms": 20,
+        "end": 116,
+        "bytes": 136,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 19,
+        "end": 115,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 10,
+        "end": 96,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 6,
+        "end": 86,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 6,
+        "end": 86,
+        "bytes": 189,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "/desk",
+    "loadMs": 641,
+    "dataReadyMs": 138,
+    "calls": 10,
+    "kb": 26,
+    "maxCallMs": 38,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 38,
+        "end": 138,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.deskWorkflows",
+        "ms": 23,
+        "end": 123,
+        "bytes": 507,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.orgWorkflowApp",
+        "ms": 16,
+        "end": 131,
+        "bytes": 22600,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.myHiringMode",
+        "ms": 15,
+        "end": 115,
+        "bytes": 180,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-desk.listDeletedDeskConversations",
+        "ms": 15,
+        "end": 115,
+        "bytes": 263,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 13,
+        "end": 113,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-profile.getOrgProfileGate",
+        "ms": 13,
+        "end": 113,
+        "bytes": 136,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 10,
+        "end": 93,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 10,
+        "end": 93,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 8,
+        "end": 100,
+        "bytes": 207,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "/interviews",
+    "loadMs": 734,
+    "dataReadyMs": 294,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 206,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 206,
+        "end": 294,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 136,
+        "end": 223,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 123,
+        "end": 211,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 112,
+        "end": 200,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 73,
+        "end": 161,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 73,
+        "end": 161,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 54,
+        "end": 142,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 54,
+        "end": 142,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 54,
+        "end": 142,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 44,
+        "end": 132,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 44,
+        "end": 132,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 36,
+        "end": 123,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 36,
+        "end": 124,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 35,
+        "end": 123,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 27,
+        "end": 114,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 27,
+        "end": 115,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 12,
+        "end": 88,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 7,
+        "end": 76,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 6,
+        "end": 75,
+        "bytes": 189,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "/offers",
+    "loadMs": 724,
+    "dataReadyMs": 281,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 191,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 191,
+        "end": 281,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 118,
+        "end": 208,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 111,
+        "end": 201,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 46,
+        "end": 136,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 39,
+        "end": 129,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 36,
+        "end": 126,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 36,
+        "end": 126,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 36,
+        "end": 126,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 36,
+        "end": 126,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 36,
+        "end": 126,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 34,
+        "end": 124,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 25,
+        "end": 115,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 25,
+        "end": 115,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 25,
+        "end": 115,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 24,
+        "end": 114,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 11,
+        "end": 90,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 9,
+        "end": 99,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 6,
+        "end": 79,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 4,
+        "end": 77,
+        "bytes": 189,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "/reports",
+    "loadMs": 726,
+    "dataReadyMs": 282,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 189,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 189,
+        "end": 282,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 115,
+        "end": 208,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 109,
+        "end": 202,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 42,
+        "end": 135,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 39,
+        "end": 132,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 39,
+        "end": 132,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 39,
+        "end": 132,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 38,
+        "end": 131,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 36,
+        "end": 129,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 36,
+        "end": 129,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 27,
+        "end": 120,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 26,
+        "end": 119,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 18,
+        "end": 111,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 18,
+        "end": 111,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 14,
+        "end": 107,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 14,
+        "end": 107,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 12,
+        "end": 93,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 6,
+        "end": 82,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 81,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 814,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 814,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 9,
+        "end": 823,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 10,
+        "end": 833,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 15,
+        "end": 838,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 16,
+        "end": 839,
+        "bytes": 7664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 16,
+        "end": 839,
+        "bytes": 1193,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 25,
+        "end": 848,
+        "bytes": 20992,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateVerifications",
+        "ms": 25,
+        "end": 848,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 29,
+        "end": 852,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 30,
+        "end": 853,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 30,
+        "end": 853,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateReferrals",
+        "ms": 17,
+        "end": 853,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "compensation.getCandidateCompensation",
+        "ms": 17,
+        "end": 853,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAssessments",
+        "ms": 30,
+        "end": 853,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 17,
+        "end": 853,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 17,
+        "end": 853,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningRuns",
+        "ms": 22,
+        "end": 859,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateNotes",
+        "ms": 22,
+        "end": 859,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOwnershipEvents",
+        "ms": 22,
+        "end": 859,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningKits",
+        "ms": 23,
+        "end": 859,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listJobDescriptions",
+        "ms": 26,
+        "end": 866,
+        "bytes": 4837,
+        "enc": "gzip"
+      },
+      {
+        "fn": "candidates.profile.getCandidateProfileFn",
+        "ms": 29,
+        "end": 866,
+        "bytes": 23059,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listStageEvents",
+        "ms": 26,
+        "end": 866,
+        "bytes": 1048,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-cost.getCandidateCosts",
+        "ms": 29,
+        "end": 869,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "candidates.profile.getCandidateProfileFn",
+        "ms": 34,
+        "end": 874,
+        "bytes": 23059,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 52,
+        "end": 875,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAgentActivity",
+        "ms": 42,
+        "end": 879,
+        "bytes": 2046,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 1,
+    "page": "View CV",
+    "loadMs": 398,
+    "calls": 1,
+    "kb": 0,
+    "maxCallMs": 36,
+    "enc": "",
+    "detail": [
+      {
+        "fn": "resume.getResumeDownloadUrl",
+        "ms": 36,
+        "end": 1510,
+        "bytes": 161,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "/",
+    "loadMs": 1070,
+    "dataReadyMs": 532,
+    "calls": 20,
+    "kb": 2105,
+    "maxCallMs": 206,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 206,
+        "end": 532,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 131,
+        "end": 457,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 120,
+        "end": 446,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 68,
+        "end": 394,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 67,
+        "end": 393,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 67,
+        "end": 393,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 67,
+        "end": 393,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 67,
+        "end": 393,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 67,
+        "end": 393,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 66,
+        "end": 392,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 66,
+        "end": 392,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 65,
+        "end": 391,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 65,
+        "end": 391,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 65,
+        "end": 391,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 64,
+        "end": 390,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 64,
+        "end": 390,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "copilot.copilotHistory",
+        "ms": 64,
+        "end": 448,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 21,
+        "end": 326,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 6,
+        "end": 305,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 305,
+        "bytes": 189,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "/candidates",
+    "loadMs": 740,
+    "dataReadyMs": 246,
+    "calls": 11,
+    "kb": 604,
+    "maxCallMs": 105,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "pool.poolPage",
+        "ms": 105,
+        "end": 217,
+        "bytes": 548595,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 37,
+        "end": 149,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 19,
+        "end": 246,
+        "bytes": 5779,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 18,
+        "end": 130,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "copilot.poolInsights",
+        "ms": 14,
+        "end": 126,
+        "bytes": 8760,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 14,
+        "end": 126,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 11,
+        "end": 112,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 9,
+        "end": 121,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 9,
+        "end": 121,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 6,
+        "end": 101,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 6,
+        "end": 101,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "/candidates/:id",
+    "loadMs": 683,
+    "dataReadyMs": 181,
+    "calls": 30,
+    "kb": 115,
+    "maxCallMs": 63,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 63,
+        "end": 167,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAgentActivity",
+        "ms": 58,
+        "end": 181,
+        "bytes": 2046,
+        "enc": "gzip"
+      },
+      {
+        "fn": "candidates.profile.getCandidateProfileFn",
+        "ms": 43,
+        "end": 166,
+        "bytes": 23059,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-cost.getCandidateCosts",
+        "ms": 40,
+        "end": 163,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningRuns",
+        "ms": 37,
+        "end": 160,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOwnershipEvents",
+        "ms": 37,
+        "end": 160,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningKits",
+        "ms": 37,
+        "end": 160,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateNotes",
+        "ms": 37,
+        "end": 160,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateVerifications",
+        "ms": 35,
+        "end": 139,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 35,
+        "end": 139,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 35,
+        "end": 139,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAssessments",
+        "ms": 34,
+        "end": 139,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.getAiCallOptOut",
+        "ms": 31,
+        "end": 154,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.listScreeningCalls",
+        "ms": 31,
+        "end": 154,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 31,
+        "end": 154,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 29,
+        "end": 133,
+        "bytes": 20992,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 28,
+        "end": 132,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateReferrals",
+        "ms": 27,
+        "end": 150,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "compensation.getCandidateCompensation",
+        "ms": 27,
+        "end": 150,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listJobDescriptions",
+        "ms": 23,
+        "end": 139,
+        "bytes": 4837,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listStageEvents",
+        "ms": 23,
+        "end": 139,
+        "bytes": 1048,
+        "enc": "gzip"
+      },
+      {
+        "fn": "phone-screening.getPhoneScreening",
+        "ms": 17,
+        "end": 139,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 17,
+        "end": 139,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 13,
+        "end": 117,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 13,
+        "end": 117,
+        "bytes": 7664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 12,
+        "end": 116,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 12,
+        "end": 116,
+        "bytes": 1193,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 9,
+        "end": 105,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 96,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 96,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "/requisitions",
+    "loadMs": 616,
+    "dataReadyMs": 117,
+    "calls": 11,
+    "kb": 118,
+    "maxCallMs": 33,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 33,
+        "end": 117,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 20,
+        "end": 104,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 20,
+        "end": 104,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listLatestJdStatuses",
+        "ms": 20,
+        "end": 104,
+        "bytes": 1705,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 20,
+        "end": 104,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-profile.getOrgProfileGate",
+        "ms": 18,
+        "end": 102,
+        "bytes": 136,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 18,
+        "end": 102,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 12,
+        "end": 96,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 11,
+        "end": 84,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 73,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 4,
+        "end": 72,
+        "bytes": 189,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "/desk",
+    "loadMs": 615,
+    "dataReadyMs": 115,
+    "calls": 10,
+    "kb": 26,
+    "maxCallMs": 32,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 32,
+        "end": 115,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.deskWorkflows",
+        "ms": 19,
+        "end": 102,
+        "bytes": 507,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.myHiringMode",
+        "ms": 18,
+        "end": 101,
+        "bytes": 180,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.orgWorkflowApp",
+        "ms": 16,
+        "end": 115,
+        "bytes": 22600,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 14,
+        "end": 97,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-profile.getOrgProfileGate",
+        "ms": 14,
+        "end": 97,
+        "bytes": 136,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-desk.listDeletedDeskConversations",
+        "ms": 14,
+        "end": 97,
+        "bytes": 263,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 8,
+        "end": 83,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 75,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 75,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "/interviews",
+    "loadMs": 711,
+    "dataReadyMs": 263,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 181,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 181,
+        "end": 263,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 108,
+        "end": 189,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 65,
+        "end": 147,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 55,
+        "end": 137,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 38,
+        "end": 120,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 38,
+        "end": 120,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 38,
+        "end": 120,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 36,
+        "end": 118,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 36,
+        "end": 118,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 36,
+        "end": 118,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 29,
+        "end": 110,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 27,
+        "end": 108,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 19,
+        "end": 100,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 19,
+        "end": 100,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 14,
+        "end": 95,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 13,
+        "end": 94,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 11,
+        "end": 82,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 71,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 71,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "/offers",
+    "loadMs": 717,
+    "dataReadyMs": 269,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 184,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 184,
+        "end": 269,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 66,
+        "end": 150,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 59,
+        "end": 144,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 56,
+        "end": 141,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 44,
+        "end": 129,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 30,
+        "end": 115,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 29,
+        "end": 113,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 28,
+        "end": 112,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 28,
+        "end": 113,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 26,
+        "end": 110,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 26,
+        "end": 110,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 25,
+        "end": 109,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 25,
+        "end": 109,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 14,
+        "end": 98,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 14,
+        "end": 98,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 13,
+        "end": 97,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 10,
+        "end": 85,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 75,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 4,
+        "end": 75,
+        "bytes": 189,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "/reports",
+    "loadMs": 723,
+    "dataReadyMs": 274,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 185,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 185,
+        "end": 274,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 73,
+        "end": 161,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 66,
+        "end": 154,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 56,
+        "end": 144,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 55,
+        "end": 143,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 38,
+        "end": 126,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 38,
+        "end": 126,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 35,
+        "end": 123,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 35,
+        "end": 123,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 26,
+        "end": 114,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 26,
+        "end": 114,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 25,
+        "end": 113,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 24,
+        "end": 112,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 24,
+        "end": 112,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 18,
+        "end": 106,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 11,
+        "end": 89,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 6,
+        "end": 94,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 4,
+        "end": 78,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 4,
+        "end": 78,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 808,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 808,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 7,
+        "end": 815,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 8,
+        "end": 823,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 14,
+        "end": 829,
+        "bytes": 1193,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 14,
+        "end": 829,
+        "bytes": 7664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 14,
+        "end": 829,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 24,
+        "end": 839,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 24,
+        "end": 839,
+        "bytes": 20992,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateVerifications",
+        "ms": 29,
+        "end": 844,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 29,
+        "end": 844,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 29,
+        "end": 844,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "phone-screening.getPhoneScreening",
+        "ms": 16,
+        "end": 844,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAssessments",
+        "ms": 29,
+        "end": 844,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 16,
+        "end": 844,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 16,
+        "end": 844,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateReferrals",
+        "ms": 17,
+        "end": 845,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.getAiCallOptOut",
+        "ms": 17,
+        "end": 845,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "compensation.getCandidateCompensation",
+        "ms": 17,
+        "end": 845,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.listScreeningCalls",
+        "ms": 16,
+        "end": 845,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningKits",
+        "ms": 20,
+        "end": 849,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningRuns",
+        "ms": 20,
+        "end": 849,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOwnershipEvents",
+        "ms": 20,
+        "end": 849,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateNotes",
+        "ms": 20,
+        "end": 849,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-cost.getCandidateCosts",
+        "ms": 22,
+        "end": 852,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listJobDescriptions",
+        "ms": 25,
+        "end": 854,
+        "bytes": 4837,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listStageEvents",
+        "ms": 26,
+        "end": 855,
+        "bytes": 1048,
+        "enc": "gzip"
+      },
+      {
+        "fn": "candidates.profile.getCandidateProfileFn",
+        "ms": 28,
+        "end": 857,
+        "bytes": 23059,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 43,
+        "end": 858,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAgentActivity",
+        "ms": 33,
+        "end": 862,
+        "bytes": 2046,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 2,
+    "page": "View CV",
+    "loadMs": 371,
+    "calls": 1,
+    "kb": 0,
+    "maxCallMs": 30,
+    "enc": "",
+    "detail": [
+      {
+        "fn": "resume.getResumeDownloadUrl",
+        "ms": 30,
+        "end": 1460,
+        "bytes": 161,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "/",
+    "loadMs": 1146,
+    "dataReadyMs": 614,
+    "calls": 20,
+    "kb": 2105,
+    "maxCallMs": 199,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 199,
+        "end": 614,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 121,
+        "end": 536,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 111,
+        "end": 526,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "copilot.copilotHistory",
+        "ms": 80,
+        "end": 535,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 67,
+        "end": 482,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 67,
+        "end": 482,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 67,
+        "end": 482,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 67,
+        "end": 482,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 67,
+        "end": 482,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 67,
+        "end": 482,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 67,
+        "end": 482,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 66,
+        "end": 481,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 66,
+        "end": 481,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 66,
+        "end": 481,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 63,
+        "end": 478,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 56,
+        "end": 471,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 41,
+        "end": 456,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 21,
+        "end": 415,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 394,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 394,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "/candidates",
+    "loadMs": 735,
+    "dataReadyMs": 243,
+    "calls": 11,
+    "kb": 604,
+    "maxCallMs": 97,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "pool.poolPage",
+        "ms": 97,
+        "end": 213,
+        "bytes": 548595,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 27,
+        "end": 143,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 20,
+        "end": 243,
+        "bytes": 5779,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 17,
+        "end": 133,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 15,
+        "end": 116,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "copilot.poolInsights",
+        "ms": 11,
+        "end": 127,
+        "bytes": 8760,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 10,
+        "end": 126,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 10,
+        "end": 126,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 9,
+        "end": 101,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 9,
+        "end": 125,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 97,
+        "bytes": 189,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "/candidates/:id",
+    "loadMs": 651,
+    "dataReadyMs": 150,
+    "calls": 30,
+    "kb": 115,
+    "maxCallMs": 43,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 43,
+        "end": 141,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAgentActivity",
+        "ms": 38,
+        "end": 150,
+        "bytes": 2046,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 36,
+        "end": 134,
+        "bytes": 20992,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateVerifications",
+        "ms": 36,
+        "end": 134,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 36,
+        "end": 134,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 36,
+        "end": 134,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAssessments",
+        "ms": 36,
+        "end": 134,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 34,
+        "end": 132,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "candidates.profile.getCandidateProfileFn",
+        "ms": 29,
+        "end": 141,
+        "bytes": 23059,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listStageEvents",
+        "ms": 27,
+        "end": 139,
+        "bytes": 1048,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listJobDescriptions",
+        "ms": 26,
+        "end": 138,
+        "bytes": 4837,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOwnershipEvents",
+        "ms": 23,
+        "end": 135,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateNotes",
+        "ms": 23,
+        "end": 135,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "phone-screening.getPhoneScreening",
+        "ms": 22,
+        "end": 134,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 22,
+        "end": 134,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateReferrals",
+        "ms": 22,
+        "end": 134,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "compensation.getCandidateCompensation",
+        "ms": 22,
+        "end": 134,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 22,
+        "end": 134,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.getAiCallOptOut",
+        "ms": 22,
+        "end": 134,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.listScreeningCalls",
+        "ms": 22,
+        "end": 134,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningKits",
+        "ms": 22,
+        "end": 134,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningRuns",
+        "ms": 22,
+        "end": 134,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-cost.getCandidateCosts",
+        "ms": 17,
+        "end": 138,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 15,
+        "end": 113,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 14,
+        "end": 112,
+        "bytes": 1193,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 14,
+        "end": 112,
+        "bytes": 7664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 9,
+        "end": 98,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 6,
+        "end": 104,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 89,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 89,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "/requisitions",
+    "loadMs": 628,
+    "dataReadyMs": 128,
+    "calls": 11,
+    "kb": 118,
+    "maxCallMs": 40,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 40,
+        "end": 128,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 25,
+        "end": 113,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listLatestJdStatuses",
+        "ms": 25,
+        "end": 113,
+        "bytes": 1705,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 20,
+        "end": 108,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-profile.getOrgProfileGate",
+        "ms": 20,
+        "end": 108,
+        "bytes": 136,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 20,
+        "end": 108,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 18,
+        "end": 106,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 11,
+        "end": 99,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 8,
+        "end": 81,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 8,
+        "end": 81,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 8,
+        "end": 88,
+        "bytes": 207,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "/desk",
+    "loadMs": 624,
+    "dataReadyMs": 122,
+    "calls": 10,
+    "kb": 26,
+    "maxCallMs": 33,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 33,
+        "end": 122,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.deskWorkflows",
+        "ms": 18,
+        "end": 107,
+        "bytes": 507,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-desk.listDeletedDeskConversations",
+        "ms": 17,
+        "end": 106,
+        "bytes": 263,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.myHiringMode",
+        "ms": 17,
+        "end": 106,
+        "bytes": 180,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-workflows.orgWorkflowApp",
+        "ms": 15,
+        "end": 122,
+        "bytes": 22600,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-profile.getOrgProfileGate",
+        "ms": 14,
+        "end": 103,
+        "bytes": 136,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 10,
+        "end": 89,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 7,
+        "end": 96,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 79,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 79,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "/interviews",
+    "loadMs": 704,
+    "dataReadyMs": 256,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 176,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 176,
+        "end": 256,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 109,
+        "end": 188,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 101,
+        "end": 181,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 42,
+        "end": 122,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 38,
+        "end": 118,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 38,
+        "end": 118,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 36,
+        "end": 116,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 36,
+        "end": 116,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 36,
+        "end": 116,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 36,
+        "end": 116,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 26,
+        "end": 106,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 22,
+        "end": 102,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 19,
+        "end": 98,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 19,
+        "end": 98,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 18,
+        "end": 87,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 15,
+        "end": 94,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 14,
+        "end": 93,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 6,
+        "end": 70,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 69,
+        "bytes": 189,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "/offers",
+    "loadMs": 724,
+    "dataReadyMs": 273,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 187,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 187,
+        "end": 273,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 74,
+        "end": 159,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 65,
+        "end": 151,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 56,
+        "end": 142,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 54,
+        "end": 140,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 40,
+        "end": 125,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 33,
+        "end": 118,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 33,
+        "end": 118,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 33,
+        "end": 118,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 30,
+        "end": 115,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 30,
+        "end": 115,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 29,
+        "end": 114,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 19,
+        "end": 104,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 19,
+        "end": 104,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 13,
+        "end": 98,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 13,
+        "end": 98,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 10,
+        "end": 86,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 76,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 76,
+        "bytes": 1170,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "/reports",
+    "loadMs": 709,
+    "dataReadyMs": 262,
+    "calls": 19,
+    "kb": 2105,
+    "maxCallMs": 176,
+    "enc": "gzip",
+    "detail": [
+      {
+        "fn": "queries.listCandidates",
+        "ms": 176,
+        "end": 262,
+        "bytes": 1957664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 108,
+        "end": 194,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "roi.readReturnOnIndividual",
+        "ms": 100,
+        "end": 186,
+        "bytes": 9328,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMatchScores",
+        "ms": 40,
+        "end": 126,
+        "bytes": 66816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listAllScreeningRuns",
+        "ms": 39,
+        "end": 125,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-queue.screeningQueueCounts",
+        "ms": 39,
+        "end": 125,
+        "bytes": 178,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hr-performance.getHrPerformance",
+        "ms": 39,
+        "end": 125,
+        "bytes": 471,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listApplications",
+        "ms": 38,
+        "end": 124,
+        "bytes": 63761,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOffers",
+        "ms": 38,
+        "end": 124,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listInterviews",
+        "ms": 38,
+        "end": 124,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 26,
+        "end": 112,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listDepartments",
+        "ms": 26,
+        "end": 112,
+        "bytes": 1172,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 25,
+        "end": 111,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.listAllOrganizations",
+        "ms": 25,
+        "end": 111,
+        "bytes": 4201,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-oversight.hiringOversight",
+        "ms": 25,
+        "end": 111,
+        "bytes": 3118,
+        "enc": "gzip"
+      },
+      {
+        "fn": "agents.listAgentTasks",
+        "ms": 25,
+        "end": 111,
+        "bytes": 816,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 10,
+        "end": 86,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 76,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 76,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "platform.platformState",
+        "ms": 5,
+        "end": 804,
+        "bytes": 189,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org.myOrg",
+        "ms": 5,
+        "end": 804,
+        "bytes": 1170,
+        "enc": "gzip"
+      },
+      {
+        "fn": "org-agreements.myOrgAgreements",
+        "ms": 9,
+        "end": 813,
+        "bytes": 207,
+        "enc": "gzip"
+      },
+      {
+        "fn": "capabilities.server.myCapabilities",
+        "ms": 11,
+        "end": 823,
+        "bytes": 632,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 12,
+        "end": 824,
+        "bytes": 1193,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listRequisitions",
+        "ms": 13,
+        "end": 825,
+        "bytes": 43962,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidate",
+        "ms": 18,
+        "end": 830,
+        "bytes": 7664,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 27,
+        "end": 840,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 29,
+        "end": 842,
+        "bytes": 20992,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 29,
+        "end": 842,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateVerifications",
+        "ms": 29,
+        "end": 842,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.getCandidateRecords",
+        "ms": 29,
+        "end": 842,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "phone-screening.getPhoneScreening",
+        "ms": 13,
+        "end": 842,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAssessments",
+        "ms": 29,
+        "end": 842,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listStageEvents",
+        "ms": 21,
+        "end": 844,
+        "bytes": 1048,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listJobDescriptions",
+        "ms": 21,
+        "end": 844,
+        "bytes": 4837,
+        "enc": "gzip"
+      },
+      {
+        "fn": "collaboration.poolTeam",
+        "ms": 15,
+        "end": 844,
+        "bytes": 733,
+        "enc": "gzip"
+      },
+      {
+        "fn": "compensation.getCandidateCompensation",
+        "ms": 22,
+        "end": 852,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.getAiCallOptOut",
+        "ms": 22,
+        "end": 852,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "screening-calls.listScreeningCalls",
+        "ms": 22,
+        "end": 852,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateReferrals",
+        "ms": 23,
+        "end": 852,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listMasterItems",
+        "ms": 23,
+        "end": 852,
+        "bytes": 7179,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningKits",
+        "ms": 25,
+        "end": 855,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listOwnershipEvents",
+        "ms": 26,
+        "end": 856,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateScreeningRuns",
+        "ms": 26,
+        "end": 856,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateNotes",
+        "ms": 26,
+        "end": 856,
+        "bytes": 74,
+        "enc": "gzip"
+      },
+      {
+        "fn": "hiring-cost.getCandidateCosts",
+        "ms": 29,
+        "end": 859,
+        "bytes": 171,
+        "enc": "gzip"
+      },
+      {
+        "fn": "candidates.profile.getCandidateProfileFn",
+        "ms": 31,
+        "end": 861,
+        "bytes": 23059,
+        "enc": "gzip"
+      },
+      {
+        "fn": "notifications.myNotifications",
+        "ms": 54,
+        "end": 866,
+        "bytes": 1220,
+        "enc": "gzip"
+      },
+      {
+        "fn": "queries.listCandidateAgentActivity",
+        "ms": 43,
+        "end": 873,
+        "bytes": 2046,
+        "enc": "gzip"
+      }
+    ]
+  },
+  {
+    "label": "compressed",
+    "round": 3,
+    "page": "View CV",
+    "loadMs": 382,
+    "calls": 1,
+    "kb": 0,
+    "maxCallMs": 37,
+    "enc": "",
+    "detail": [
+      {
+        "fn": "resume.getResumeDownloadUrl",
+        "ms": 37,
+        "end": 1484,
+        "bytes": 161,
+        "enc": "gzip"
+      }
+    ]
+  }
+]
