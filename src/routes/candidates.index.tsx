@@ -33,7 +33,7 @@ import {
   type PoolRow,
   type ViewId,
 } from "@/lib/pool-table";
-import { poolPage, POOL_PAGE_SIZE } from "@/lib/pool.functions";
+import { poolMatches, poolPage, POOL_PAGE_SIZE, type PoolMatch } from "@/lib/pool.functions";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { parseResume } from "@/lib/matching.functions";
 import { verifyCandidates } from "@/lib/verification.functions";
@@ -97,7 +97,7 @@ export const Route = createFileRoute("/candidates/")({
   component: Candidates,
 });
 
-const NO_MATCHES: [string, string | null, string][] = [];
+const NO_MATCHES: PoolMatch[] = [];
 
 function money(v: number | null) {
   if (v === null || v === undefined) return "—";
@@ -220,6 +220,7 @@ function Candidates() {
   const qc = useQueryClient();
   const reqs = useQuery(requisitionsQuery);
   const fetchPoolPage = useServerFn(poolPage);
+  const fetchPoolMatches = useServerFn(poolMatches);
   const parse = useServerFn(parseResume);
   const reverify = useServerFn(verifyCandidates);
   const removeCandidates = useServerFn(deleteCandidates);
@@ -319,7 +320,13 @@ function Candidates() {
   );
   const total = firstPage?.total ?? 0;
   const matchedCount = firstPage?.matched ?? 0;
-  const matchedIds = firstPage?.matchedIds ?? NO_MATCHES;
+  // The full match list (bulk select across pages) loads only once a row is selected.
+  const matchesQuery = {
+    queryKey: ["candidates", "pool-matches", filters],
+    queryFn: () => fetchPoolMatches({ data: { filters } }),
+  };
+  const matches = useQuery({ ...matchesQuery, enabled: selected.size > 0 });
+  const matchedIds = matches.data ?? NO_MATCHES;
   const colOptions = firstPage?.options ?? {
     rawSources: [],
     sources: [],
@@ -337,15 +344,19 @@ function Candidates() {
   );
 
   // Selection is by id and may span pages; only ids still matching the filters count.
-  const selectedIds = [...selected].filter((id) => matchIndex.has(id));
+  const selectedIds = matches.data
+    ? [...selected].filter((id) => matchIndex.has(id))
+    : [...selected];
   const selectedAppIds = selectedIds.flatMap((id) => {
     const p = matchIndex.get(id)?.primary;
     return p ? [p] : [];
   });
   const allChecked = matchedIds.length > 0 && matchedIds.every(([id]) => selected.has(id));
 
-  function toggleAll() {
-    setSelected(allChecked ? new Set() : new Set(matchedIds.map(([id]) => id)));
+  async function toggleAll() {
+    if (allChecked) return setSelected(new Set());
+    const all = matches.data ?? (await qc.fetchQuery(matchesQuery));
+    setSelected(new Set((all ?? []).map(([id]) => id)));
   }
 
   function toggleOne(id: string) {
