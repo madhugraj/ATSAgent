@@ -14,6 +14,7 @@ import { log } from "../log";
 import { loadOntology } from "../org-ontology.server";
 import { talentAvailability } from "../agents/tools-ontology";
 import { cvKeywordSearch, cvLanguageSearch } from "../candidates/cv-language.server";
+import { candidateProfiles, MAX_PROFILES } from "../candidates/candidate-profiles.server";
 import {
   agentHealthSummary,
   budgetSummary,
@@ -171,6 +172,17 @@ export const COPILOT_TOOLS: CopilotTool[] = [
     run: (ctx, i: { keywords: string[] }) => cvKeywordSearch(ctx.orgId, i),
   },
   {
+    name: "candidate_profiles",
+    description:
+      "Profiles of named candidates (up to 5, by name or CV number, e.g. MGCV 1156 or 1156) side by side: years of experience, location, CV language, spoken languages, recent roles, and skills the CV shows (strongest first, through the glossary). Use to compare or describe specific candidates — one call for all of them.",
+    input: z.object({
+      candidates: z.array(z.string().min(1).max(60)).min(1).max(MAX_PROFILES),
+    }),
+    allowed: (s) => s.pool,
+    untrusted: true,
+    run: (ctx, i: { candidates: string[] }) => candidateProfiles(ctx.orgId, i.candidates),
+  },
+  {
     name: "cv_document_language",
     description:
       "CVs in the talent pool that are WRITTEN IN a language (the document's own language, detected from its text — not the languages the candidate speaks), optionally narrowed by keywords (e.g. RAN), with how the whole pool splits by CV language. Use for any question about the language a CV is written in.",
@@ -250,6 +262,7 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
     "- For 'how do I ...' questions use the USER MANUAL only; no tool is needed.",
     "- For future demand, always use demand_outlook and say how confident it is and why; separate the organisation's own trend from the market signal; if history is thin, say so.",
     "- For 'do we have enough people', use pool_coverage (and talent_availability for one role).",
+    "- To compare or describe specific candidates, call candidate_profiles once with all of them and answer with a small table (candidate, experience, location, key skills).",
     "- For how many CVs mention a skill or term, use cv_keyword_search (it already covers abbreviations and full names; never search them separately) and say in a few words what it searched as, e.g. RAN (Radio Access Network). Use cv_document_language only when the person asks about the language a CV is written in.",
     "- A CV 'written in' a language is about the document, not the candidate's spoken languages: use cv_document_language. talent_availability matches spoken languages and keywords only — never present its results as CVs written in a language. If cv_document_language finds none, say so plainly.",
     "- When the person wants work done, describe what you would hand over and call propose_agent_handoff; never claim the work has started.",
@@ -305,8 +318,14 @@ export async function runCopilotTurn(input: {
       thinking: "low",
     });
     if (!res.ok) return { answer: "", handoff: null, failed: res.message };
-    if (!res.toolCalls.length) {
+    if (!res.toolCalls.length || last) {
       const answer = res.text.trim();
+      if (!answer)
+        return {
+          answer: "",
+          handoff: state.handoff,
+          failed: "The copilot could not finish that answer. Try asking for fewer items at once.",
+        };
       const cut = res.stopReason === "max_tokens" && answer;
       return {
         answer: cut ? `${answer}…\n\n_(Answer cut short — ask for the rest.)_` : answer,
