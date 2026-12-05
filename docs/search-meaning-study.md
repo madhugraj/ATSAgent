@@ -118,18 +118,23 @@ Extend the recall gate:
 
 Each step lands behind the recall gate and must not raise cost by more than 10%.
 
-## 6. Step 1 results (competencies), 2026-12-05 — partial
+## 6. Step 1 results (competencies), 2026-12-05
 
-Run on 1,068 of 1,515 CVs; the remaining 447 failed when the AI provider's
-monthly spend cap was reached. Results are therefore partial.
+Competencies derived for all 1,516 CVs of the pilot tenant (one AI call per
+CV; about $0.004 per CV). A must-have met only by a competency counts as **half
+a hit** toward the review bar and ranks at 0.6 of a claim of the same strength
+(`DERIVED` in profile-match.server.ts).
 
-|                      | Good CVs sent for review (of 545) |   AI reviews | Missed CVs recovered (of 129) |
-| -------------------- | --------------------------------: | -----------: | ----------------------------: |
-| Without competencies |                               416 |        2,305 |                             0 |
-| With competencies    |                               444 | 2,744 (+19%) |                            35 |
-| Demonstrated only    |                               442 | 2,714 (+18%) |                            32 |
+| Competency weight on the must-have bar | Good CVs sent for review (of 545) | AI reviews | Reviews per good CV |
+| -------------------------------------- | --------------------------------: | ---------: | ------------------: |
+| Not used (baseline)                    |                               415 |      2,318 |                5.59 |
+| Full hit                               |                               465 |      2,960 |       6.37 (+14%) ✗ |
+| Demonstrated only, half hit            |                               453 |      2,737 |          6.04 (+8%) |
+| **All, half hit (shipped)**            |                           **460** |  **2,814** |    **6.12 (+9.5%)** |
+| All, third of a hit                    |                               415 |      2,258 |                5.44 |
 
-The recall gate fails on cost: reviews per good CV 6.18 against 5.59 (+10.6%,
-budget 10%). Not merged into the combined branch. Next: finish the 447 CVs
-once the cap allows, then let a competency count as partial evidence on the
-must-have bar instead of a full hit, and re-measure.
+The recall gate passes. Fixed searches compare the two word paths only; a
+competency hit is the meaning layer and is reported apart.
+
+What is still missed (85 good CVs): mostly facts derived from the CV (years
+per domain, degree level, shift history) and narrower concepts — steps 2–4.

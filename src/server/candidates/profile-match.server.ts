@@ -260,8 +260,19 @@ export function reviewReach(
 export function isLikelyMatch(r: CoarseResult): boolean {
   const must = r.requirementHits.filter((h) => h.kind === "must");
   if (!must.length) return r.score >= LIKELY.noMustFloor;
-  return must.filter((h) => h.score > 0).length / must.length >= LIKELY.mustShare;
+  const credit = must.reduce(
+    (n, h) => n + (h.score <= 0 ? 0 : h.derived ? DERIVED.mustCredit : 1),
+    0,
+  );
+  return credit / must.length >= LIKELY.mustShare;
 }
+/**
+ * Competencies (src/server/candidates/competencies.server.ts) count as partial
+ * evidence: a must-have met only by one counts `mustCredit` of a hit toward
+ * the review bar, and ranks at `weight` of a claim of the same strength.
+ * Tuned on the recall gate (docs/search-meaning-study.md §6).
+ */
+export const DERIVED = { weight: 0.6, mustCredit: 0.5 } as const;
 const STRENGTH_WEIGHT = { demonstrated: 1, listed: 0.6, inferred: 0.4 } as const;
 const TEXT_ONLY_WEIGHT = 0.35;
 const JUDGE_CLAIMS_CAP = 120;
@@ -343,6 +354,8 @@ export type CoarseResult = {
     kind: "must" | "nice";
     score: number;
     evidence: MatchEvidenceRef[];
+    /** Met only by a competency read from the work, not by the CV's own words. */
+    derived?: boolean;
   }[];
   knockouts: MatchKnockout[];
 };
@@ -359,6 +372,7 @@ export function coarseScore(
     const terms = [...new Set([...e.terms, ...local].map(normTerm).filter(Boolean))];
     const exact = e.exact ?? [];
     let best = 0;
+    let literal = false;
     let ev: MatchEvidenceRef[] = [];
     for (const cl of c.claims) {
       const hay = cl.hay ?? normTerm(`${cl.key} ${cl.passage}`);
@@ -367,18 +381,28 @@ export function coarseScore(
         !exact.some((a) => exactHit(`${cl.value ?? ""} ${cl.passage}`, a))
       )
         continue;
-      const w = STRENGTH_WEIGHT[cl.strength];
+      // A competency read from the work is weaker than the CV saying it.
+      if (!cl.derived) literal = true;
+      const w = STRENGTH_WEIGHT[cl.strength] * (cl.derived ? DERIVED.weight : 1);
       if (w > best) {
         best = w;
         ev = [{ claimId: cl.id, versionId: cl.versionId, passage: cl.passage }];
       }
     }
     if (
-      best === 0 &&
+      !literal &&
       (terms.some((t) => termHit(c.text, t)) || exact.some((a) => exactHit(c.raw ?? "", a)))
-    )
-      best = TEXT_ONLY_WEIGHT;
-    return { requirement: e.requirement, kind: e.kind, score: best, evidence: ev };
+    ) {
+      best = Math.max(best, TEXT_ONLY_WEIGHT);
+      literal = true;
+    }
+    return {
+      requirement: e.requirement,
+      kind: e.kind,
+      score: best,
+      evidence: ev,
+      ...(best > 0 && !literal ? { derived: true } : {}),
+    };
   });
   const avg = (k: "must" | "nice") => {
     const xs = hits.filter((h) => h.kind === k);
