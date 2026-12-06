@@ -183,6 +183,7 @@ const SECTIONS: ManualSection[] = [
       "A shared organisation pool with clear recruiter ownership, source history, duplicate control and freshness tracking.",
     steps: [
       "Add candidates individually or upload CVs in bulk (PDF/DOCX) on Talent pool (/candidates) — parsing fills name, contact, skills, experience and employment history automatically.",
+      'Search the pool by skill, term or phrase: it reads your glossary and the meaning of the words, so "RAN" also finds Radio Access Network and "team lead" finds CVs that describe the same thing in other words. Combine conditions with AND, OR, NOT and brackets, for example: (Java OR Kotlin) AND "Spring Boot" NOT intern.',
       "Use Mine, Unassigned or All to focus the list. Every candidate can have an owning recruiter; assignment and hand-over history remains visible.",
       "Review the master-detail view and filter it by skill, experience, location, source, added date, freshness, duplicates, owner and stage. Source identifies manual upload, LinkedIn capture, careers inbox, Naukri, Indeed, referral, consultant, campus or IJP.",
       "Freshness: fresh (updated within 90 days), aging (91-365 days), stale (over a year). Refresh or re-sync stale profiles before relying on them.",

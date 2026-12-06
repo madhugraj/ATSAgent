@@ -15,6 +15,7 @@ import { requireCapability } from "./capabilities.server";
 import type { Application, CandidateVerification, MatchScore } from "./data";
 import { findDuplicateGroups, freshness } from "./dedupe";
 import { loadPoolCandidates } from "./pool-list.server";
+import { isBooleanQuery, parseSearchQuery, type SearchNode, searchTerms } from "./search-query";
 import {
   buildPoolRows,
   filterPoolRows,
@@ -22,6 +23,7 @@ import {
   poolFiltersSchema,
   type PoolCandidate,
   type PoolRow,
+  type TextMode,
 } from "./pool-table";
 
 /** Rows per page in the list; CSV export asks for up to EXPORT_LIMIT. */
@@ -116,7 +118,7 @@ export const poolPage = createServerFn({ method: "POST" })
     const rows = await poolRows(context.orgId);
     const matched = filterPoolRows(rows, data.filters, {
       userId: context.userId,
-      textIds: await thesaurusHits(context.orgId, data.filters.q),
+      ...textFilter(await thesaurusHits(context.orgId, data.filters.q)),
     });
     return {
       total: rows.length,
@@ -134,7 +136,7 @@ export const poolMatches = createServerFn({ method: "POST" })
     const rows = await poolRows(context.orgId);
     return filterPoolRows(rows, data.filters, {
       userId: context.userId,
-      textIds: await thesaurusHits(context.orgId, data.filters.q),
+      ...textFilter(await thesaurusHits(context.orgId, data.filters.q)),
     }).map((r) => [r.candidate.id, r.primary?.id ?? null, r.candidate.created_at]);
   });
 
@@ -215,24 +217,57 @@ export const homePoolSummary = createServerFn({ method: "POST" })
     };
   });
 
+const textFilter = (h: { ids: Set<string>; mode: TextMode } | undefined) =>
+  h ? { textIds: h.ids, textMode: h.mode } : {};
+
 /**
- * People whose CV mentions the search as a glossary term — "RAN" also finds
- * Radio Access Network, and abbreviations match as written. Only when the
- * organisation's thesaurus knows the term (or it is an abbreviation), so a name
- * search never sweeps every CV that mentions the name.
+ * People whose CV answers the search box, read by thesaurus and meaning only
+ * (src/server/thesaurus/semantic-search.server.ts): the concept the words
+ * name, concepts and CV terms close to them by embedding, through the concept
+ * index. Boolean form (`Java AND (Kafka OR RabbitMQ) NOT intern`) reads each
+ * phrase the same way and combines the sets.
  */
-async function thesaurusHits(orgId: string, q: string): Promise<Set<string> | undefined> {
+async function thesaurusHits(
+  orgId: string,
+  q: string,
+): Promise<{ ids: Set<string>; mode: TextMode } | undefined> {
   const text = q.trim();
   if (text.length < 2) return undefined;
   try {
-    const { expandKeyword, keywordSql } = await import("../server/thesaurus/thesaurus.server");
-    const k = await expandKeyword(orgId, text);
-    if (!k.concept && !k.exact.length) return undefined;
-    const hits = await db
-      .select({ id: candidates.id })
-      .from(candidates)
-      .where(and(eq(candidates.orgId, orgId), isNull(candidates.mergedIntoId), keywordSql(k)));
-    return new Set(hits.map((h) => h.id));
+    const { semanticMatch } = await import("../server/thesaurus/semantic-search.server");
+    if (!isBooleanQuery(text)) {
+      return { ids: (await semanticMatch(orgId, text)).candidateIds, mode: "semantic" };
+    }
+    const tree = parseSearchQuery(text);
+    if (!tree) return undefined;
+    const terms = searchTerms(tree).slice(0, 12);
+    const sets = new Map(
+      await Promise.all(
+        terms.map(async (t) => [t, (await semanticMatch(orgId, t)).candidateIds] as const),
+      ),
+    );
+    let everyone: Set<string> | null = null;
+    const all = async () =>
+      (everyone ??= new Set(
+        (
+          await db
+            .select({ id: candidates.id })
+            .from(candidates)
+            .where(and(eq(candidates.orgId, orgId), isNull(candidates.mergedIntoId)))
+        ).map((r) => r.id),
+      ));
+    const evaluate = async (n: SearchNode): Promise<Set<string>> => {
+      if (n.kind === "term") return sets.get(n.text) ?? new Set();
+      if (n.kind === "not") {
+        const inner = await evaluate(n.node);
+        return new Set([...(await all())].filter((id) => !inner.has(id)));
+      }
+      const parts = await Promise.all(n.nodes.map(evaluate));
+      return n.kind === "or"
+        ? new Set(parts.flatMap((p) => [...p]))
+        : parts.reduce((acc, p) => new Set([...acc].filter((id) => p.has(id))));
+    };
+    return { ids: await evaluate(tree), mode: "boolean" };
   } catch {
     return undefined;
   }

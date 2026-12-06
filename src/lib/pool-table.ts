@@ -217,19 +217,64 @@ export function poolColumnOptions(rows: PoolRow[]) {
   };
 }
 
+/**
+ * How the server read the search box (src/lib/pool.functions.ts thesaurusHits):
+ * one phrase by thesaurus and meaning, or a boolean query.
+ */
+export type TextMode = "semantic" | "boolean";
+
+/** Lower-case words of a text, split on anything that is not a letter or digit. */
+export function wordsOf(text: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (const ch of text.toLowerCase()) {
+    const letter = ch.toUpperCase() !== ch.toLowerCase() || (ch >= "0" && ch <= "9");
+    if (letter) cur += ch;
+    else if (cur) {
+      out.push(cur);
+      cur = "";
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** The query's words appear together, in order, in the text ("RAN" never finds "Frank"). */
+export function hasWords(text: string | null | undefined, query: string[]): boolean {
+  if (!text || !query.length) return false;
+  const w = wordsOf(text);
+  for (let i = 0; i + query.length <= w.length; i++)
+    if (query.every((q, j) => w[i + j] === q)) return true;
+  return false;
+}
+
 export function filterPoolRows(
   rows: PoolRow[],
   f: PoolFilters,
-  ctx: { userId: string; now?: number; textIds?: Set<string> | undefined },
+  ctx: {
+    userId: string;
+    now?: number;
+    textIds?: Set<string> | undefined;
+    /** Defaults to "semantic" when textIds is given. */
+    textMode?: TextMode | undefined;
+  },
 ): PoolRow[] {
   const t = f.q.toLowerCase().trim();
-  const word =
-    t && ctx.textIds
-      ? new RegExp(
-          `(^|[^\\p{L}\\p{N}])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`,
-          "iu",
-        )
+  // Nothing found by thesaurus or meaning ("Mau" for Mauro): the plain field
+  // lookup below, partial names included.
+  const mode =
+    ctx.textIds && (ctx.textMode === "boolean" || ctx.textIds.size > 0)
+      ? (ctx.textMode ?? "semantic")
       : null;
+  const qWords = wordsOf(t);
+  // Names, employer, location and education match as whole words; the CV and
+  // skills were read by thesaurus and meaning on the server.
+  const fieldWords = (c: PoolCandidate) =>
+    hasWords(c.full_name, qWords) ||
+    hasWords(c.current_employer, qWords) ||
+    hasWords(c.location, qWords) ||
+    hasWords(c.education, qWords) ||
+    (t.includes("@") && (c.email ?? "").toLowerCase().includes(t));
   const weekAgo = (ctx.now ?? Date.now()) - 7 * 86_400_000;
   const fSource = new Set(f.fSource);
   const fEmployer = new Set(f.fEmployer);
@@ -249,12 +294,10 @@ export function filterPoolRows(
     const c = r.candidate;
     if (exact?.size) {
       if (!exact.has(c.id)) return false;
-    } else if (word && ctx.textIds) {
-      // A glossary term ("RAN"): the CV and skills were searched through the
-      // thesaurus on the server; names and emails match only as whole words, so
-      // "RAN" does not find "Frank".
-      const hit = ctx.textIds.has(c.id) || word.test(c.full_name) || word.test(c.email ?? "");
-      if (!hit) return false;
+    } else if (mode === "boolean" && ctx.textIds) {
+      if (!ctx.textIds.has(c.id)) return false;
+    } else if (mode === "semantic" && ctx.textIds) {
+      if (!(ctx.textIds.has(c.id) || fieldWords(c))) return false;
     } else if (t) {
       const hit =
         c.full_name.toLowerCase().includes(t) ||

@@ -5966,7 +5966,10 @@ export const candidateFormattedCvs = pgTable(
   (t) => [index("candidate_formatted_cvs_candidate_idx").on(t.orgId, t.candidateId, t.createdAt)],
 );
 
-/** Embedding of each distinct CV term per organisation (meaning search, 0121). */
+/**
+ * Embedding of each distinct CV term per organisation (meaning search, 0121).
+ * HNSW cosine index term_vectors_hnsw (0126) serves the search box's nearest-term lookup.
+ */
 export const termVectors = pgTable(
   "term_vectors",
   {
