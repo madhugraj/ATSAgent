@@ -20,7 +20,19 @@ import { ONTOLOGY_MONTHS, buildOrgOntology, type OrgOntology } from "../lib/org-
 import { loadConceptInputs } from "./ontology/concept-ontology.server";
 import { INDEX_SEARCH } from "./thesaurus/thesaurus.server";
 
+/**
+ * The organisation ontology as last built (org_insight_builds). It is built
+ * offline when new CVs or requisitions change its inputs
+ * (src/server/insights.server.ts), never per page view; the first view of an
+ * organisation that has none builds it once.
+ */
 export async function loadOntology(orgId: string): Promise<OrgOntology> {
+  const { storedOntology, buildOntologyNow } = await import("./insights.server");
+  return (await storedOntology(orgId)) ?? (await buildOntologyNow(orgId));
+}
+
+/** Build the ontology from its inputs now (the offline run and first view). */
+export async function buildOntologyFresh(orgId: string): Promise<OrgOntology> {
   const since = new Date();
   since.setUTCMonth(since.getUTCMonth() - ONTOLOGY_MONTHS);
   const [org, reqs, cands, confirmed, strong, ranked] = await Promise.all([

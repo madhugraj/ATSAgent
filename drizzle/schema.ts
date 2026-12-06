@@ -2374,6 +2374,11 @@ export const candidateCompetencyRuns = pgTable(
       .notNull()
       .references(() => candidateCvVersions.id, { onDelete: "cascade" }),
     vocabStamp: text("vocab_stamp").notNull(),
+    /** Requirement concepts the CV was last read against (a new one re-reads only that). */
+    vocabIds: uuid("vocab_ids")
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
     ranAt: timestamp("ran_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("candidate_competency_runs_org_idx").on(t.orgId)],
@@ -2485,6 +2490,20 @@ export const requirementConcepts = pgTable(
     index("requirement_concepts_org_idx").on(t.orgId, t.requisitionId),
   ],
 );
+
+/** Offline insight building per organisation (src/server/insights.server.ts). */
+export const orgInsightBuilds = pgTable("org_insight_builds", {
+  orgId: uuid("org_id")
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  /** An administrator's "Rebuild now": opens the offline window for this organisation. */
+  requestedAt: timestamp("requested_at", { withTimezone: true }),
+  requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+  /** The organisation ontology as last built, and the stamp of its inputs. */
+  ontology: jsonb("ontology"),
+  ontologyStamp: text("ontology_stamp"),
+  builtAt: timestamp("built_at", { withTimezone: true }),
+});
 
 export const ontologySnapshots = pgTable("ontology_snapshots", {
   id: uuid("id").primaryKey().defaultRandom(),

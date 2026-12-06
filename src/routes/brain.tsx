@@ -36,7 +36,13 @@ import {
   type RebuildResult,
   type TalentBrain,
 } from "@/lib/ontology.functions";
-import { readOrgOntology, readPoolGaps, type OrgOntology } from "@/lib/org-ontology.functions";
+import {
+  readInsightBuild,
+  readOrgOntology,
+  readPoolGaps,
+  requestInsightRebuild,
+  type OrgOntology,
+} from "@/lib/org-ontology.functions";
 import { OrgOntologyExplorer } from "@/components/OrgOntologyExplorer";
 import { downloadOntologyReport } from "@/lib/agent-reports";
 
@@ -163,6 +169,18 @@ function TalentBrainPage() {
     staleTime: 60_000,
     retry: false,
     enabled: scope === "org",
+  });
+  const build = useQuery({
+    queryKey: ["insight-build"],
+    queryFn: () => readInsightBuild(),
+    staleTime: 60_000,
+    retry: false,
+    enabled: scope === "org",
+  });
+  const rebuild = useMutation({
+    mutationFn: () => requestInsightRebuild(),
+    onSuccess: () => void build.refetch(),
+    onError: (e: Error) => toast.error(e.message),
   });
   const gaps = useQuery({
     queryKey: ["pool-gaps"],
@@ -350,6 +368,30 @@ function TalentBrainPage() {
                 hint="Press play to watch roles form month by month · click a new role to name and confirm it"
               >
                 <div className="p-3">
+                  {build.data && (
+                    <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+                      {build.data.builtAt && (
+                        <span>
+                          Built{" "}
+                          {new Date(build.data.builtAt).toLocaleString(undefined, {
+                            day: "numeric",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7"
+                        disabled={build.data.pending || rebuild.isPending}
+                        onClick={() => rebuild.mutate()}
+                      >
+                        {build.data.pending ? "Rebuilding…" : "Rebuild now"}
+                      </Button>
+                    </div>
+                  )}
                   {org.data ? (
                     <OrgOntologyExplorer ont={org.data} queryKey={["org-ontology"]} />
                   ) : (

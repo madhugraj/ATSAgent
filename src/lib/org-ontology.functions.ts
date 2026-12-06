@@ -28,6 +28,37 @@ export const readOrgOntology = createServerFn({ method: "POST" })
     return loadOntology(context.orgId);
   });
 
+/** When the stored insights were built, and whether a rebuild is pending. */
+export const readInsightBuild = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .handler(async ({ context }) => {
+    await assertRole(context.userId, context.orgId, [...ROLES]);
+    const { buildStatus } = await import("../server/insights.server");
+    return buildStatus(context.orgId);
+  });
+
+/**
+ * "Rebuild now": open the offline window for this organisation until its new
+ * CVs and requisitions are all read (src/server/insights.server.ts). Audited.
+ */
+export const requestInsightRebuild = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .handler(async ({ context }) => {
+    await assertRole(context.userId, context.orgId, [...ROLES]);
+    const { requestRebuild } = await import("../server/insights.server");
+    await requestRebuild(context.orgId, context.userId);
+    const { writeAudit } = await import("../server/audit");
+    await writeAudit({
+      actor: `user:${context.userId}`,
+      orgId: context.orgId,
+      actorUserId: context.userId,
+      action: "insights.rebuild_requested",
+      entityType: "organization",
+      detail: {},
+    });
+    return { ok: true as const };
+  });
+
 /** Search the ontology by meaning (nearest concepts) and by the words CVs use. */
 export const searchOntologyMeaning = createServerFn({ method: "POST" })
   .middleware([requireOrg])
@@ -107,6 +138,9 @@ export const confirmEmergingRole = createServerFn({ method: "POST" })
         requisitions: role.requisitions,
       },
     });
+    // a person's decision shows at once: rebuild the stored ontology now
+    const { buildOntologyNow } = await import("../server/insights.server");
+    await buildOntologyNow(context.orgId);
     if (data.suggested) {
       const { captureFeedback } = await import("../server/training/capture.server");
       await captureFeedback({

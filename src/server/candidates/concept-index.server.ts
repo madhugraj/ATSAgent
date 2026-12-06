@@ -295,6 +295,7 @@ export async function drainConceptIndex(opts: { orgId?: string; limit?: number }
       ).map((r) => r.org_id);
   let read = 0;
   let failed = 0;
+  const orgsRead: string[] = [];
   for (const orgId of orgs) {
     let fresh = 0;
     for (const id of await staleCandidates(orgId, opts.limit ?? 20)) {
@@ -304,13 +305,10 @@ export async function drainConceptIndex(opts: { orgId?: string; limit?: number }
         fresh++;
       } else if (++failed >= 3) break;
     }
-    // New terms get their meaning links: embed only what is new, relink, rebuild.
-    if (fresh) {
-      const { refreshMeaning } = await import("../thesaurus/meaning.server");
-      await refreshMeaning(orgId).catch(() => null);
-    }
+    if (fresh) orgsRead.push(orgId);
   }
-  return { read, failed };
+  // Meaning links for the new terms run once per insight run (src/server/insights.server.ts).
+  return { read, failed, orgs: orgsRead };
 }
 
 /** Index rows for these candidates, for matching. */

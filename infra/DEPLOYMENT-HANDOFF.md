@@ -233,6 +233,13 @@ see the SLOs on **Platform → Service health**. Support can find any request fr
 
 ## 8. Notes & gotchas
 
+- **Insight window vs. the night scaler.** Insight building runs only in
+  `INSIGHT_WINDOW` (default 21:00–07:00 IST plus weekends). If the CNPG
+  namespace scaler stops the database at night and at weekends, nothing is
+  built: set `INSIGHT_WINDOW` to a slot when the database is up and
+  `INSIGHT_WEEKENDS=off`, or keep the database up for the window. Migration
+  0122 adds `org_insight_builds`.
+
 - **Do not run `drizzle-kit migrate` against this database.** The schema path is
   `drizzle/pg-migrations/` + `scripts/migrate-pg.mjs` only. Future schema
   changes arrive as new numbered `.sql` files in that folder — just re-run the

@@ -236,3 +236,12 @@ linked concept. An abbreviation alone embeds poorly ("RAN" bare: nearest
 0.84. "LSTM" → Deep Learning, Machine Learning, Neural Networks; "RNN" → CNN,
 Neural Networks. RNN and LSTM are still not concepts of their own — glossary
 work (terms in CVs with no concept should be proposed as concepts).
+
+**CV words with no concept become concepts (same day).** The glossary's skill
+grouping (`groupSkills`, feature `thesaurus_link`) read only CVs' skill lists.
+It now also reads the terms the AI named in CVs' claims (`candidate_terms`)
+that nothing resolves — in at least 2 CVs, no label spells them, no meaning
+link reaches the bar — and files them like any skill: one standard name, its
+spellings and abbreviations (RNN → Recurrent Neural Network), ordinary words
+hidden. The sweep then embeds the new concepts and rebuilds the concept index,
+so search, matching and the ontology see them at once.

@@ -82,12 +82,18 @@ export function pickConcept(
   return id ? { id } : { create: name.trim() };
 }
 
-/** Derive and store one candidate's competencies from their latest accepted CV version. */
+/**
+ * Derive and store one candidate's competencies from their latest accepted CV
+ * version. With `only`, the CV is read against just those (new) requirement
+ * concepts and what it already has is kept.
+ */
 export async function deriveCompetencies(
   orgId: string,
   candidateId: string,
   vocab: Vocabulary,
+  opts: { only?: Vocabulary["concepts"] } = {},
 ): Promise<{ ok: boolean; competencies: number }> {
+  const ask = opts.only ?? vocab.concepts;
   const [version] = await db
     .select({ id: candidateCvVersions.id })
     .from(candidateCvVersions)
@@ -127,12 +133,23 @@ export async function deriveCompetencies(
   const markRun = () =>
     db
       .insert(candidateCompetencyRuns)
-      .values({ candidateId, orgId, versionId: version.id, vocabStamp: vocab.stamp })
+      .values({
+        candidateId,
+        orgId,
+        versionId: version.id,
+        vocabStamp: vocab.stamp,
+        vocabIds: vocab.concepts.map((c) => c.id),
+      })
       .onConflictDoUpdate({
         target: candidateCompetencyRuns.candidateId,
-        set: { versionId: version.id, vocabStamp: vocab.stamp, ranAt: new Date() },
+        set: {
+          versionId: version.id,
+          vocabStamp: vocab.stamp,
+          vocabIds: vocab.concepts.map((c) => c.id),
+          ranAt: new Date(),
+        },
       });
-  if (!claims.length || !vocab.concepts.length) {
+  if (!claims.length || !ask.length) {
     await markRun();
     return { ok: true, competencies: 0 };
   }
@@ -158,7 +175,7 @@ export async function deriveCompetencies(
       'their work, named as a recruiter would. Return ONLY JSON: {"items":[{"competency",' +
       '"claims":[numbers],"strength"}]}.',
     prompt:
-      `COMPETENCIES:\n${vocab.concepts.map((c) => c.label).join("\n")}\n\n` +
+      `COMPETENCIES:\n${ask.map((c) => c.label).join("\n")}\n\n` +
       untrusted(
         "cv_claims",
         claims
@@ -174,7 +191,7 @@ export async function deriveCompetencies(
     return { ok: false, competencies: 0 };
   }
 
-  const byName = new Map(vocab.concepts.map((c) => [c.label.toLowerCase(), c.id]));
+  const byName = new Map(ask.map((c) => [c.label.toLowerCase(), c.id]));
   const rows = new Map<string, typeof candidateCompetencies.$inferInsert>();
   let fresh = 0;
   for (const it of res.data.items) {
@@ -184,7 +201,8 @@ export async function deriveCompetencies(
     let conceptId: string;
     if ("id" in pick) conceptId = pick.id;
     else {
-      if (fresh >= MAX_NEW) continue;
+      // a partial read names only the new requirement concepts
+      if (opts.only || fresh >= MAX_NEW) continue;
       conceptId = await upsertConcept(orgId, pick.create);
       fresh++;
     }
@@ -202,6 +220,14 @@ export async function deriveCompetencies(
     });
   }
   await db.transaction(async (tx) => {
+    if (opts.only) {
+      if (rows.size)
+        await tx
+          .insert(candidateCompetencies)
+          .values([...rows.values()])
+          .onConflictDoNothing();
+      return;
+    }
     await tx
       .delete(candidateCompetencies)
       .where(
@@ -216,11 +242,8 @@ export async function deriveCompetencies(
   return { ok: true, competencies: rows.size };
 }
 
-/**
- * Candidates whose competencies are missing or stale: no run yet, a newer
- * accepted CV version, or a changed requirement vocabulary.
- */
-async function staleCandidates(orgId: string, stamp: string, limit: number): Promise<string[]> {
+/** Candidates with no run yet or a newer accepted CV version: read in full. */
+async function staleCandidates(orgId: string, limit: number): Promise<string[]> {
   return rowsOf<{ id: string }>(
     await db.execute(sql`
       select c.id from candidates c
@@ -230,13 +253,85 @@ async function staleCandidates(orgId: string, stamp: string, limit: number): Pro
         order by v.created_at desc limit 1) v on true
       left join candidate_competency_runs r on r.candidate_id = c.id
       where c.org_id = ${orgId}::uuid and c.merged_into_id is null
-        and (r.candidate_id is null or r.version_id <> v.id or r.vocab_stamp <> ${stamp})
+        and (r.candidate_id is null or r.version_id <> v.id)
       order by r.ran_at nulls first, c.created_at desc
       limit ${limit}`),
   ).map((r) => r.id);
 }
 
-/** Derive competencies for up to `limit` stale candidates of each organisation. */
+/** Below this, a CV term's meaning link does not suggest the CV may show the concept. */
+const MAY_SHOW = 0.7;
+
+/**
+ * The requirement vocabulary grew (a new requisition named new concepts): only
+ * CVs that may show a new concept — a term resolving to it or linked to it by
+ * meaning — are read again, and only against the new concepts. Every other
+ * CV just records the new vocabulary, with no AI call.
+ */
+async function vocabularyGrew(orgId: string, vocab: Vocabulary, limit: number) {
+  const runs = rowsOf<{ candidate_id: string; vocab_ids: string[] }>(
+    await db.execute(sql`
+      select r.candidate_id, r.vocab_ids from candidate_competency_runs r
+      join candidates c on c.id = r.candidate_id and c.org_id = r.org_id
+      where r.org_id = ${orgId}::uuid and r.vocab_stamp <> ${vocab.stamp}
+        and c.merged_into_id is null
+      limit 2000`),
+  );
+  if (!runs.length) return { read: 0, failed: 0, recorded: 0 };
+  const allNew = new Set<string>();
+  const newFor = new Map<string, Vocabulary["concepts"]>();
+  for (const r of runs) {
+    const had = new Set(r.vocab_ids);
+    // runs from before vocab_ids was kept: what they were read against is
+    // unknown, so they record the vocabulary rather than re-read every CV
+    const fresh = had.size ? vocab.concepts.filter((c) => !had.has(c.id)) : [];
+    newFor.set(r.candidate_id, fresh);
+    for (const c of fresh) allNew.add(c.id);
+  }
+  const ids = `{${[...allNew].join(",")}}`;
+  const may = new Set(
+    allNew.size
+      ? rowsOf<{ id: string }>(
+          await db.execute(sql`
+            select candidate_id as id from candidate_concepts
+            where org_id = ${orgId}::uuid and concept_id = any(${ids}::uuid[])
+            union
+            select t.candidate_id from candidate_terms t
+            join term_concept_links k on k.org_id = t.org_id and k.term_norm = t.term_norm
+            where t.org_id = ${orgId}::uuid and k.concept_id = any(${ids}::uuid[])
+              and k.similarity >= ${MAY_SHOW}`),
+        ).map((r) => r.id)
+      : [],
+  );
+  let read = 0,
+    failed = 0;
+  const record: string[] = [];
+  for (const r of runs) {
+    const fresh = newFor.get(r.candidate_id)!;
+    const only = fresh.length ? fresh : [];
+    if (!may.has(r.candidate_id) || !only.length) {
+      record.push(r.candidate_id);
+      continue;
+    }
+    if (read + failed >= limit) continue;
+    const res = await deriveCompetencies(orgId, r.candidate_id, vocab, { only });
+    if (res.ok) read++;
+    else if (++failed >= 3) break;
+  }
+  if (record.length)
+    await db
+      .update(candidateCompetencyRuns)
+      .set({ vocabStamp: vocab.stamp, vocabIds: vocab.concepts.map((c) => c.id) })
+      .where(
+        and(
+          eq(candidateCompetencyRuns.orgId, orgId),
+          inArray(candidateCompetencyRuns.candidateId, record),
+        ),
+      );
+  return { read, failed, recorded: record.length };
+}
+
+/** Derive competencies for new CVs, and for a grown vocabulary only where it may matter. */
 export async function drainCompetencies(opts: { orgId?: string; limit?: number } = {}) {
   const orgs = opts.orgId
     ? [opts.orgId]
@@ -245,16 +340,21 @@ export async function drainCompetencies(opts: { orgId?: string; limit?: number }
       ).map((r) => r.org_id);
   let derived = 0;
   let failed = 0;
+  let recorded = 0;
   for (const orgId of orgs) {
     const vocab = await vocabulary(orgId);
     if (!vocab.concepts.length) continue;
-    for (const id of await staleCandidates(orgId, vocab.stamp, opts.limit ?? 20)) {
+    for (const id of await staleCandidates(orgId, opts.limit ?? 20)) {
       const r = await deriveCompetencies(orgId, id, vocab);
       if (r.ok) derived++;
       else if (++failed >= 3) break;
     }
+    const g = await vocabularyGrew(orgId, vocab, opts.limit ?? 20);
+    derived += g.read;
+    failed += g.failed;
+    recorded += g.recorded;
   }
-  return { derived, failed };
+  return { derived, failed, recorded };
 }
 
 /** Competencies of these candidates, with every usable label of each concept, for matching. */

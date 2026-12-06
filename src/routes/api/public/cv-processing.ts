@@ -34,27 +34,24 @@ async function run(request: Request) {
     const { drainArchiveImports } = await import("@/server/candidates/archive-import.server");
     const { drainClaimsExtraction } = await import("@/server/candidates/versions.server");
     const { drainProfileMatches } = await import("@/server/candidates/profile-match.server");
-    const { drainThesaurus } = await import("@/server/thesaurus/thesaurus.server");
-    const { drainCompetencies } = await import("@/server/candidates/competencies.server");
-    const { drainConceptIndex } = await import("@/server/candidates/concept-index.server");
+    const { drainInsights } = await import("@/server/insights.server");
     // The three stages drain independent queues, so they run side by side; each
     // works through its batch with bounded parallel AI calls. Ranking holds off
     // for an organisation until its import and evidence queues are empty.
     const { asBulkWork } = await import("@/server/ai-priority");
     // Bulk: per organisation these AI calls yield to the ones people and agents wait on.
-    // The thesaurus sweep reads new CVs and roles (never throws, never blocks);
-    // competencies are derived for new CVs and when the requirement vocabulary changes.
-    const [archive, claims, matching, thesaurus, competencies, conceptIndex] = await asBulkWork(() =>
+    // Insight building (thesaurus, CV terms, competencies, meaning links, the
+    // ontology) runs only in the offline window or after "Rebuild now", and only
+    // on new input (src/server/insights.server.ts); it never throws.
+    const [archive, claims, matching, insights] = await asBulkWork(() =>
       Promise.all([
         drainArchiveImports({ limit: Math.min(opts.max ?? 24, 48), concurrency: CONCURRENCY }),
         drainClaimsExtraction({ limit: opts.max ?? 24, concurrency: CONCURRENCY }),
         drainProfileMatches({ limit: 2 }),
-        drainThesaurus({ limit: 300 }),
-        drainCompetencies({ limit: 20 }).catch(() => ({ derived: 0, failed: 1 })),
-        drainConceptIndex({ limit: 20 }).catch(() => ({ read: 0, failed: 1 })),
+        drainInsights(),
       ]),
     );
-    return Response.json({ archive, claims, matching, thesaurus, competencies, conceptIndex });
+    return Response.json({ archive, claims, matching, insights });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : "Failed" }, { status: 500 });
   }

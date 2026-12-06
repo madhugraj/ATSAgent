@@ -727,6 +727,8 @@ export async function learnFromMiss(
 
 /** A CV skill spelling is grouped once it appears in this many CVs. */
 export const SKILL_MIN_CVS = 2;
+/** Same as MEANING.bar (meaning.server.ts): a CV term linked this close already resolves. */
+const MEANING_BAR = 0.85;
 /** Small enough that the grouped answer fits the model's output limit. */
 const SKILL_BATCH = 80;
 
@@ -776,14 +778,37 @@ async function unjudgedSkills(orgId: string, limit: number): Promise<SkillRow[]>
         from candidates c, unnest(c.skills) x
         where c.org_id = ${orgId}::uuid and c.merged_into_id is null
           and length(trim(x)) between 1 and 60
+      ),
+      listed as (
+        select key, mode() within group (order by raw) as display, count(distinct id)::int as cvs
+        from s group by key
+        having count(distinct id) >= ${SKILL_MIN_CVS}
+      ),
+      -- what the AI named in CVs' claims (the concept index) and nothing yet
+      -- resolves: no label spells it and no meaning link is close enough
+      named as (
+        select t.term_norm as key, mode() within group (order by t.term) as display,
+          count(distinct t.candidate_id)::int as cvs
+        from candidate_terms t
+        where t.org_id = ${orgId}::uuid and length(t.term_norm) between 2 and 60
+        group by t.term_norm
+        having count(distinct t.candidate_id) >= ${SKILL_MIN_CVS}
+      ),
+      unresolved as (
+        select n.* from named n
+        where not exists (select 1 from listed l where l.key = n.key)
+          and not exists (
+            select 1 from thesaurus_labels l
+            where l.text_norm = n.key and (l.org_id = ${orgId}::uuid or l.org_id is null))
+          and not exists (
+            select 1 from term_concept_links k
+            where k.org_id = ${orgId}::uuid and k.term_norm = n.key and k.similarity >= ${MEANING_BAR})
       )
-      select key, mode() within group (order by raw) as display, count(distinct id)::int as cvs
-      from s
+      select key, display, cvs from (
+        select * from listed union all select * from unresolved) u
       where not exists (
         select 1 from thesaurus_documents d
-        where d.kind = 'skill' and d.doc_id = md5(${orgId}::text || '|' || s.key)::uuid)
-      group by key
-      having count(distinct id) >= ${SKILL_MIN_CVS}
+        where d.kind = 'skill' and d.doc_id = md5(${orgId}::text || '|' || u.key)::uuid)
       order by key
       limit ${limit}`),
   );
@@ -1298,15 +1323,20 @@ async function translateOrg(orgId: string) {
  * link roles that have no links, translate for new languages. Bounded per tick;
  * never throws into the caller.
  */
-export async function drainThesaurus(opts: { limit?: number } = {}) {
+export async function drainThesaurus(opts: { limit?: number; orgId?: string } = {}) {
   try {
-    const docs = await readNewDocuments({ limit: opts.limit ?? 300 });
-    const linked = await linkUnlinked({ limit: 3 });
+    const scope = opts.orgId ? { orgId: opts.orgId } : {};
+    const docs = await readNewDocuments({ ...scope, limit: opts.limit ?? 300 });
+    const linked = await linkUnlinked({ ...scope, limit: 3 });
     let translations = 0;
     let skills = 0;
+    const conceptOrgs: string[] = [];
     for (const org of new Set([...docs.orgs, ...linked.orgs])) {
       // New CVs may bring spellings that now reach SKILL_MIN_CVS: one batch per tick.
-      skills += (await groupSkills(org, { batches: 1 })).skills;
+      const grouped = await groupSkills(org, { batches: 1 });
+      skills += grouped.skills;
+      // new concepts reach the concept index once per insight run (insights.server.ts)
+      if (grouped.concepts) conceptOrgs.push(org);
       await screenConcepts(org, { batches: 1 });
       const { verifyLabels } = await import("./verify.server");
       await verifyLabels(org, { batches: 1 });
@@ -1319,6 +1349,7 @@ export async function drainThesaurus(opts: { limit?: number } = {}) {
       linkedRequisitions: linked.requisitions,
       skills,
       translations,
+      conceptOrgs,
     };
   } catch (e) {
     log.warn("thesaurus.drain_failed", { error: e as Error });

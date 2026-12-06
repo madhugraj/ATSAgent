@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-155 tables across 9 domains.
+156 tables across 9 domains.
 
 ## Identity & access
 
@@ -1404,6 +1404,8 @@ erDiagram
 | `org_context_sources` | `created_by` | `users` | no action |
 | `org_context_sources` | `deleted_by` | `users` | no action |
 | `org_context_sources` | `org_id` | `organizations` | cascade |
+| `org_insight_builds` | `org_id` | `organizations` | cascade |
+| `org_insight_builds` | `requested_by` | `users` | no action |
 | `org_job_distribution` | `org_id` | `organizations` | cascade |
 | `org_linkedin_connections` | `org_id` | `organizations` | cascade |
 | `org_members` | `org_id` | `organizations` | cascade |
@@ -1616,7 +1618,7 @@ erDiagram
 | `candidate_assessments` | Candidates & pipeline | 23 | (token) |
 | `candidate_claims` | — | 13 | — |
 | `candidate_competencies` | — | 9 | — |
-| `candidate_competency_runs` | — | 5 | — |
+| `candidate_competency_runs` | — | 6 | — |
 | `candidate_concepts` | — | 4 | — |
 | `candidate_cv_versions` | — | 15 | — |
 | `candidate_formatted_cvs` | — | 12 | — |
@@ -1671,6 +1673,7 @@ erDiagram
 | `org_agent_grants` | — | 7 | — |
 | `org_agreements` | Organisations & masters | 10 | — |
 | `org_context_sources` | Organisations & masters | 17 | — |
+| `org_insight_builds` | — | 6 | — |
 | `org_job_distribution` | — | 7 | — |
 | `org_linkedin_connections` | Organisations & masters | 11 | — |
 | `org_members` | Organisations & masters | 12 | (orgId+email) |

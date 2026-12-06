@@ -52,7 +52,7 @@ export async function embedTerms(orgId: string, limit = 100_000) {
         and not exists (select 1 from term_vectors v where v.org_id = t.org_id and v.term_norm = t.term_norm)
       limit ${limit}`),
   ).map((r) => ({ key: r.n, text: r.n }));
-  return embedInto(orgId, terms, async (rows) => {
+  const res = await embedInto(orgId, terms, async (rows) => {
     await db.execute(sql`
       insert into term_vectors (org_id, term_norm, embedding)
       values ${sql.join(
@@ -61,6 +61,7 @@ export async function embedTerms(orgId: string, limit = 100_000) {
       )}
       on conflict do nothing`);
   });
+  return { ...res, keys: terms.slice(0, res.embedded).map((t) => t.key) };
 }
 
 /** Embed the organisation's (and platform) concepts not embedded yet. */
@@ -98,13 +99,21 @@ const LINK_BATCH = 2000;
  * come from the HNSW index unfiltered (a filter would force a full scan); the
  * outer query keeps the closest one this organisation may use.
  */
-export async function linkTerms(orgId: string) {
-  await db.execute(sql`delete from term_concept_links where org_id = ${orgId}::uuid`);
-  const terms = rowsOf<{ n: string }>(
+export async function linkTerms(orgId: string, only?: string[]) {
+  const list = (xs: string[]) => `{${xs.map((x) => `"${x.replace(/["\\]/g, "\\$&")}"`).join(",")}}`;
+  if (only) {
+    if (!only.length) return { links: 0 };
     await db.execute(
-      sql`select term_norm as n from term_vectors where org_id = ${orgId}::uuid order by 1`,
-    ),
-  ).map((r) => r.n);
+      sql`delete from term_concept_links where org_id = ${orgId}::uuid and term_norm = any(${list(only)}::text[])`,
+    );
+  } else await db.execute(sql`delete from term_concept_links where org_id = ${orgId}::uuid`);
+  const terms =
+    only ??
+    rowsOf<{ n: string }>(
+      await db.execute(
+        sql`select term_norm as n from term_vectors where org_id = ${orgId}::uuid order by 1`,
+      ),
+    ).map((r) => r.n);
   for (let i = 0; i < terms.length; i += LINK_BATCH) {
     const part = terms.slice(i, i + LINK_BATCH);
     await db.transaction(async (tx) => {
@@ -135,12 +144,27 @@ export async function linkTerms(orgId: string) {
 }
 
 /** Embed what is new, relink, and rebuild the organisation's concept index. */
-export async function refreshMeaning(orgId: string) {
+export async function refreshMeaning(orgId: string, opts: { conceptsChanged?: boolean } = {}) {
   const c = await embedConcepts(orgId);
   const t = await embedTerms(orgId);
   if (c.failed || t.failed) return { ok: false as const, concepts: c.embedded, terms: t.embedded };
-  const { links } = await linkTerms(orgId);
   const { rebuildIndex } = await import("../candidates/concept-index.server");
-  await rebuildIndex(orgId);
-  return { ok: true as const, concepts: c.embedded, terms: t.embedded, links };
+  // New concepts (or labels) can change where any term resolves: relink and
+  // rebuild everything, once. Otherwise only the new terms are linked and only
+  // the CVs that use them rebuilt — nothing is recomputed without new input.
+  if (c.embedded || opts.conceptsChanged) {
+    const { links } = await linkTerms(orgId);
+    await rebuildIndex(orgId);
+    return { ok: true as const, concepts: c.embedded, terms: t.embedded, links, scope: "all" };
+  }
+  if (!t.keys.length) return { ok: true as const, concepts: 0, terms: 0, links: 0, scope: "none" };
+  const { links } = await linkTerms(orgId, t.keys);
+  const ids = rowsOf<{ id: string }>(
+    await db.execute(sql`
+      select distinct candidate_id as id from candidate_terms
+      where org_id = ${orgId}::uuid
+        and term_norm = any(${`{${t.keys.map((x) => `"${x.replace(/["\\]/g, "\\$&")}"`).join(",")}}`}::text[])`),
+  ).map((r) => r.id);
+  if (ids.length) await rebuildIndex(orgId, ids);
+  return { ok: true as const, concepts: 0, terms: t.embedded, links, scope: "new" };
 }
