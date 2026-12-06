@@ -77,6 +77,10 @@ type FixSource = Pick<TalentBrain, "insights" | "stats"> & {
   counts?: { listed: boolean };
 };
 
+/** The pool search for a skill; a requirement sentence is no search term, so none. */
+const poolSearch = (name: string) =>
+  name.trim().split(/\s+/).length <= 4 ? { q: name.trim() } : undefined;
+
 export function ontologyFixes(d: FixSource, org?: OrgOntology): FixRow[] {
   const fixes: FixRow[] = [];
   for (const e of org?.emerging ?? []) {
@@ -107,7 +111,7 @@ export function ontologyFixes(d: FixSource, org?: OrgOntology): FixRow[] {
       what: `${n.name}: asked for ${n.demand}×, nobody in your pool`,
       why: "Every requisition needing this skill depends on new sourcing.",
       agents: [n.name],
-      next: { label: "Source candidates", to: "/candidates", search: { q: n.name } },
+      next: { label: "Source candidates", to: "/candidates", search: poolSearch(n.name) },
     });
   for (const n of active
     .filter((x) => x.demand > 0 && x.supply > 0 && x.scarcity >= 70)
@@ -117,7 +121,7 @@ export function ontologyFixes(d: FixSource, org?: OrgOntology): FixRow[] {
       what: `${n.name} is scarce (${n.supply} in pool for ${n.demand} asks)`,
       why: "Thin cover — one withdrawal leaves a requisition without a candidate.",
       agents: [n.name],
-      next: { label: "Source candidates", to: "/candidates", search: { q: n.name } },
+      next: { label: "Source candidates", to: "/candidates", search: poolSearch(n.name) },
     });
   for (const ins of d.insights.filter((i) => i.severity !== "low").slice(0, 5))
     fixes.push({

@@ -188,7 +188,22 @@ const loadSources = createServerOnlyFn(async function loadSources(orgId: string 
     if (entry.category || entry.aliases?.length) curated[n.slug] = entry;
   }
 
-  return { candidates: candidatesOut, demand, previous, curated, snapshots: snaps };
+  // people who meet each stated requirement (review verdicts, else the concept index)
+  const requirementSupply = orgId
+    ? await (
+        await import("../server/ontology/requirement-supply.server")
+      )
+        .requirementSupply(orgId)
+        .catch(() => ({}))
+    : {};
+  return {
+    candidates: candidatesOut,
+    demand,
+    previous,
+    curated,
+    snapshots: snaps,
+    requirementSupply,
+  };
 });
 
 function history(snapshots: Array<typeof ontologySnapshots.$inferSelect>) {
@@ -232,6 +247,7 @@ function cachedBuild(orgId: string | null) {
       candidates: src.candidates,
       demand: src.demand,
       previous: src.previous,
+      requirementSupply: src.requirementSupply,
       aiCategories: src.curated,
     });
     return { src, build };
@@ -481,6 +497,7 @@ export const rebuildTalentBrain = createServerFn({ method: "POST" })
       candidates: src.candidates,
       demand: src.demand,
       previous: src.previous,
+      requirementSupply: src.requirementSupply,
       aiCategories: src.curated,
     });
 
@@ -532,6 +549,7 @@ export const rebuildTalentBrain = createServerFn({ method: "POST" })
           candidates: src.candidates,
           demand: src.demand,
           previous: src.previous,
+          requirementSupply: src.requirementSupply,
           aiCategories,
         });
       }

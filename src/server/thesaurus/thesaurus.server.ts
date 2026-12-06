@@ -1271,6 +1271,48 @@ async function mergeConcept(orgId: string, from: string, to: string) {
 /* ------------------------------------------- build and continuous growth */
 
 /** Link every requisition's latest requirement profile that has no links yet. */
+/**
+ * Link the skills a requisition states in its own fields (must-have and
+ * good-to-have) when the parsed JD worded them differently, so every stated
+ * requirement reaches concepts. Each text is tried once (thesaurus_documents
+ * kind 'link'), whatever the answer.
+ */
+export async function linkStatedSkills(opts: { orgId?: string; limit?: number } = {}) {
+  const scope = opts.orgId ? sql`and r.org_id = ${opts.orgId}::uuid` : sql``;
+  const rows = rowsOf<{ id: string; org_id: string; title: string; text: string }>(
+    await db.execute(sql`
+      select r.id, r.org_id, r.title, x as text
+      from requisitions r,
+        unnest(coalesce(r.must_have_skills, '{}') || coalesce(r.good_to_have_skills, '{}')) x
+      where length(trim(x)) between 2 and 300 ${scope}
+        and not exists (select 1 from requirement_concepts rc
+          where rc.requisition_id = r.id and rc.requirement = x)
+        and not exists (select 1 from thesaurus_documents d
+          where d.kind = 'link' and d.doc_id = md5(r.id::text || '|' || x)::uuid)
+      limit ${opts.limit ?? 60}`),
+  );
+  if (!rows.length) return { texts: 0, links: 0 };
+  await db
+    .insert(thesaurusDocuments)
+    .values(
+      rows.map((r) => ({
+        orgId: r.org_id,
+        kind: "link" as const,
+        docId: md5Uuid(`${r.id}|${r.text}`),
+      })),
+    )
+    .onConflictDoNothing();
+  const byReq = new Map<string, { org: string; title: string; texts: string[] }>();
+  for (const r of rows) {
+    const g = byReq.get(r.id) ?? { org: r.org_id, title: r.title, texts: [] };
+    g.texts.push(r.text);
+    byReq.set(r.id, g);
+  }
+  let links = 0;
+  for (const [id, g] of byReq) links += await linkRequirements(g.org, id, g.title, g.texts);
+  return { texts: rows.length, links };
+}
+
 async function linkUnlinked(opts: { orgId?: string; limit: number }) {
   const scope = opts.orgId ? sql`and p.org_id = ${opts.orgId}::uuid` : sql``;
   const todo = rowsOf<{ requisition_id: string; org_id: string; profile: RequirementProfileLike }>(
@@ -1328,6 +1370,7 @@ export async function drainThesaurus(opts: { limit?: number; orgId?: string } = 
     const scope = opts.orgId ? { orgId: opts.orgId } : {};
     const docs = await readNewDocuments({ ...scope, limit: opts.limit ?? 300 });
     const linked = await linkUnlinked({ ...scope, limit: 3 });
+    await linkStatedSkills({ ...scope, limit: 60 });
     let translations = 0;
     let skills = 0;
     const conceptOrgs: string[] = [];

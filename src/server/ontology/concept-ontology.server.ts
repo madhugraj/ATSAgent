@@ -136,6 +136,7 @@ export async function loadConceptInputs(
   for (const v of rowsOf<{ concept_id: string; e: string }>(vecRows))
     vectors.set(v.concept_id, unit(Float32Array.from(JSON.parse(v.e) as number[])));
   const families = groupByMeaning(used, vectors);
+  placeByCompany(used, families, candidates);
   return {
     requisitions,
     candidates,
@@ -147,6 +148,44 @@ export async function loadConceptInputs(
       aliases,
     },
   };
+}
+
+/**
+ * Concepts with no vector yet (embeddings unavailable, or not run): placed in
+ * the family their CVs' other concepts mostly sit in — the company a skill
+ * keeps in this organisation's own CVs. No AI; vectors replace it when the
+ * offline run embeds them.
+ */
+export function placeByCompany(
+  used: Used[],
+  families: { names: string[]; of: Map<string, string> },
+  candidates: { skills: string[] }[],
+) {
+  const idOf = new Map(used.map((u) => [u.label, u.id]));
+  const open = new Set(used.filter((u) => !families.of.has(u.id)).map((u) => u.label));
+  if (!open.size) return;
+  const votes = new Map<string, Map<string, number>>();
+  for (const c of candidates) {
+    const placed = c.skills
+      .map((l) => families.of.get(idOf.get(l) ?? ""))
+      .filter((f): f is string => !!f);
+    if (!placed.length) continue;
+    for (const l of c.skills) {
+      if (!open.has(l)) continue;
+      const v = votes.get(l) ?? new Map<string, number>();
+      for (const f of placed) v.set(f, (v.get(f) ?? 0) + 1 / placed.length);
+      votes.set(l, v);
+    }
+  }
+  for (const [l, v] of votes) {
+    const best = [...v.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (best) families.of.set(idOf.get(l)!, best[0]);
+  }
+  if (!used.some((u) => !families.of.has(u.id)))
+    families.names.splice(
+      families.names.indexOf(OTHER) >>> 0,
+      families.names.includes(OTHER) ? 1 : 0,
+    );
 }
 
 function unit(v: Float32Array) {
@@ -331,6 +370,9 @@ export async function searchMeaning(orgId: string, q: string): Promise<MeaningHi
       .filter((c) => c.supply > 0)
       .slice(0, 6);
   }
+  // no embedding (provider down or without one): the concepts that keep company
+  // with the typed word in this organisation's CVs, most distinctive first
+  if (!emb.ok) concepts = await companyOf(orgId, word);
   const hits = {
     concepts,
     terms: termRows.map((t) => ({ term: t.term, candidates: t.n, concept: t.concept })),
@@ -338,4 +380,35 @@ export async function searchMeaning(orgId: string, q: string): Promise<MeaningHi
   if (hitCache.size > 2000) hitCache.clear();
   hitCache.set(key, { at: Date.now(), hits });
   return hits;
+}
+
+/** Concepts over-represented among the CVs whose terms contain the word (no AI). */
+async function companyOf(orgId: string, word: string): Promise<MeaningHits["concepts"]> {
+  const rows = rowsOf<{ name: string; n: number; supply: number; base: number }>(
+    await db.execute(sql`
+      with hit as (
+        select distinct candidate_id from candidate_terms
+        where org_id = ${orgId}::uuid and term_norm ~ ${word}),
+      total as (select count(distinct candidate_id)::float as n from candidate_concepts
+        where org_id = ${orgId}::uuid)
+      select c.label as name, count(*)::int as n,
+        (select count(*)::int from candidate_concepts x
+          where x.org_id = ${orgId}::uuid and x.concept_id = c.id) as supply,
+        (select count(*)::float from hit) as base
+      from candidate_concepts cc
+      join hit h on h.candidate_id = cc.candidate_id
+      join thesaurus_concepts c on c.id = cc.concept_id
+      where cc.org_id = ${orgId}::uuid
+        and c.kind <> all(${`{${NOT_SKILLS.join(",")},language}`}::text[])
+      group by c.id, c.label
+      order by count(*) * ln((select n from total) / greatest(1,
+        (select count(*) from candidate_concepts x
+          where x.org_id = ${orgId}::uuid and x.concept_id = c.id))) desc
+      limit 6`),
+  );
+  return rows.map((r) => ({
+    name: r.name,
+    similarity: r.base ? Math.min(0.99, r.n / r.base) : 0,
+    supply: r.supply,
+  }));
 }

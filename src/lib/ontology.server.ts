@@ -391,6 +391,12 @@ export function buildOntology(input: {
     lastSeenAt: string;
   }>;
   aiCategories?: Record<string, { category?: string; aliases?: string[] }>;
+  /**
+   * People who meet each stated requirement, by slug (requirement-supply.server.ts).
+   * A requirement is a sentence no CV skill list spells, so without this its
+   * supply would read 0 — "nobody in your pool" when many meet it.
+   */
+  requirementSupply?: Record<string, number> | undefined;
   now?: number;
 }): OntologyBuild {
   const now = input.now ?? Date.now();
@@ -534,10 +540,12 @@ export function buildOntology(input: {
         : acc.demand > 0
           ? "dormant"
           : "retired";
-    const supply = acc.supply;
+    const met = input.requirementSupply?.[acc.slug] ?? 0;
+    const supply = Math.max(acc.supply, met);
     const demand = acc.demand;
     // Scarcity: how badly demand outruns live, decayed supply (0 = comfortable).
-    const scarcity = demand === 0 ? 0 : Math.round((demand / (demand + acc.weight)) * 100);
+    const scarcity =
+      demand === 0 ? 0 : Math.round((demand / (demand + Math.max(acc.weight, met))) * 100);
     built.push({
       slug: acc.slug,
       name: bestSurface ? bestSurface.replace(/\s+/g, " ").trim() : prettyName(acc.slug),

@@ -229,6 +229,11 @@ const loadCapabilities = createServerOnlyFn(async function loadCapabilities(
       open: ["approved", "pending_dh", "pending_hr", "pending_cbo"].includes(String(r.status)),
     })),
     previous: [],
+    requirementSupply: await (
+      await import("../server/ontology/requirement-supply.server")
+    )
+      .requirementSupply(orgId)
+      .catch(() => ({})),
   });
   return { nodes: build.nodes, open: openCount };
 });
