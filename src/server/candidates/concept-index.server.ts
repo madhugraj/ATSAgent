@@ -332,8 +332,9 @@ export function labelMatcher(
 }
 
 /**
- * A requirement concept's own label found as a whole phrase in a claim of the
- * latest accepted CV — what words would find, without AI. Case-sensitive labels
+ * Any usable concept's own label found as a whole phrase in a claim of the
+ * latest accepted CV — what words would find, without AI. Every concept, not
+ * only those a requirement names, so the search box reads the index alone. Case-sensitive labels
  * (abbreviations) match their exact case only. One hash lookup per word
  * sequence, so the whole tenant takes seconds.
  */
@@ -342,8 +343,8 @@ export async function labelHits(orgId: string, candidateIds?: string[]) {
     await db.execute(sql`
       select distinct l.concept_id, l.text, l.case_sensitive
       from thesaurus_labels l
-      join requirement_concepts rc on rc.concept_id = l.concept_id and rc.org_id = ${orgId}::uuid
       join thesaurus_concepts c on c.id = l.concept_id and c.kind not in ('organisation', 'language')
+        and (c.org_id = ${orgId}::uuid or c.org_id is null)
       where (l.org_id = ${orgId}::uuid or l.org_id is null) and ${USABLE_L}
         and length(l.text) >= 2`),
   );
