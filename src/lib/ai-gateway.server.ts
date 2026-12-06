@@ -72,6 +72,8 @@ export type AiConfig = {
   apiKey: string | null;
   /** This is the organisation's secondary provider, used after the primary failed. */
   fallback?: boolean;
+  /** Reach the model through Vertex AI (Google Cloud sign-in) instead of an API key. */
+  vertex?: VoiceVertex;
 };
 
 /** Token usage as reported by the provider — null when no usage frame arrived. */
@@ -191,6 +193,73 @@ export async function resolveFallbackConfig(
 }
 
 /**
+ * The third provider: the organisation's Gemini model on Vertex AI, billed to
+ * Google Cloud rather than an API key's quota. It signs in only with the
+ * Vertex AI service account the organisation itself saved (Integrations → AI
+ * voice) — never a platform identity. VERTEX_FALLBACK_MODEL picks the model
+ * (default the Gemini default); VERTEX_FALLBACK=off disables it.
+ */
+export async function resolveThirdConfig(
+  orgId: string,
+  used: (AiConfig | null)[],
+): Promise<AiConfig | null> {
+  if (process.env["VERTEX_FALLBACK"] === "off") return null;
+  try {
+    const model = process.env["VERTEX_FALLBACK_MODEL"]?.trim() || DEFAULT_MODEL.google;
+    const saved = await readVoiceServiceAccount(orgId);
+    if (!saved?.project || !saved.serviceAccount) return null;
+    if (used.some((c) => c?.vertex && c.model === model)) return null;
+    return {
+      provider: "google",
+      model,
+      apiKey: null,
+      fallback: true,
+      vertex: {
+        project: saved.project,
+        location: saved.location,
+        serviceAccount: saved.serviceAccount,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+const saTokens = new Map<string, { token: string; until: number }>();
+
+/** An access token for the organisation's Vertex service account (cached 50 minutes). */
+async function vertexToken(v: VoiceVertex): Promise<string> {
+  const now = Date.now();
+  const hit = saTokens.get(v.serviceAccount.client_email);
+  if (hit && hit.until > now) return hit.token;
+  const token = await vertexAccessToken(v.serviceAccount);
+  saTokens.set(v.serviceAccount.client_email, { token, until: now + 50 * 60_000 });
+  return token;
+}
+/** URL and auth headers for a Gemini call, by API key or through Vertex AI. */
+async function googleTarget(cfg: AiConfig, method: string) {
+  const v = cfg.vertex;
+  if (!v)
+    return {
+      url: `${GOOGLE_ENDPOINT}/${encodeURIComponent(cfg.model)}:${method}`,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey ?? "" },
+    };
+  const host =
+    v.location === "global"
+      ? "aiplatform.googleapis.com"
+      : `${v.location}-aiplatform.googleapis.com`;
+  return {
+    url:
+      `https://${host}/v1/projects/${encodeURIComponent(v.project)}/locations/` +
+      `${encodeURIComponent(v.location)}/publishers/google/models/${encodeURIComponent(cfg.model)}:${method}`,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${await vertexToken(v)}`,
+    },
+  };
+}
+
+/**
  * Whether a failed request should be retried on the secondary provider: any
  * provider-side failure (no or rejected key, spending cap or rate limit, outage,
  * timeout, unknown model). Not this organisation's own monthly token cap — that
@@ -235,10 +304,28 @@ async function withFallback<R extends { ok: boolean; status?: number; message?: 
 ): Promise<R> {
   const key = opts.orgId ? `${opts.orgId}:${opts.feature}` : "";
   const state = key ? breaker.get(key) : undefined;
+  // After the secondary, the third (Vertex AI) gets one try of its own.
+  const thenThird = async (fb: AiConfig | null, prev: R): Promise<R> => {
+    if (!opts.orgId || !shouldFailOver(prev)) return prev;
+    const primary = await resolveAiConfig(opts.orgId);
+    const third = await resolveThirdConfig(opts.orgId, [primary, fb]);
+    if (!third) return prev;
+    const { log } = await import("../server/log");
+    log.warn("ai.fallback_third", {
+      org_id: opts.orgId,
+      feature: opts.feature,
+      status: prev.status ?? null,
+      reason: (prev.message ?? "").slice(0, 200),
+    });
+    return run(third);
+  };
   if (!opts.config && opts.orgId && state && state.openUntil > Date.now()) {
     const primary = await resolveAiConfig(opts.orgId);
     const fb = await resolveFallbackConfig(opts.orgId, primary);
-    if (fb) return run(fb);
+    if (fb) {
+      const second = await run(fb);
+      return second.ok ? second : thenThird(fb, second);
+    }
   }
   const first = await run(opts.config);
   if (first.ok || opts.config || !opts.orgId) {
@@ -248,7 +335,7 @@ async function withFallback<R extends { ok: boolean; status?: number; message?: 
   if (!shouldFailOver(first)) return first;
   const primary = await resolveAiConfig(opts.orgId);
   const fb = await resolveFallbackConfig(opts.orgId, primary);
-  if (!fb) return first;
+  if (!fb) return thenThird(null, first);
   const failures = (state?.failures ?? 0) + 1;
   const open = failures >= BREAKER_FAILURES;
   breaker.set(key, { failures, openUntil: open ? Date.now() + BREAKER_OPEN_MS : 0 });
@@ -260,7 +347,8 @@ async function withFallback<R extends { ok: boolean; status?: number; message?: 
     reason: (first.message ?? "").slice(0, 200),
     breaker_open: open ? true : undefined,
   });
-  return run(fb);
+  const second = await run(fb);
+  return second.ok ? second : thenThird(fb, second);
 }
 
 export type ProviderModel = { id: string; label: string; created: string | null };
@@ -668,7 +756,7 @@ async function aiJsonOnce<T>(
 ): Promise<AiJsonResult<T>> {
   const cfg = opts.config ?? (await resolveAiConfig(opts.orgId));
 
-  if (!cfg.apiKey) {
+  if (!cfg.apiKey && !cfg.vertex) {
     return {
       ok: false,
       status: 401,
@@ -749,7 +837,7 @@ async function aiJsonOnce<T>(
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (isAnthropic) {
-    headers["x-api-key"] = cfg.apiKey;
+    headers["x-api-key"] = cfg.apiKey ?? "";
     headers["anthropic-version"] = "2023-06-01";
   } else {
     headers["Authorization"] = `Bearer ${cfg.apiKey}`;
@@ -918,15 +1006,13 @@ async function callGoogleStream(
     },
     ...(opts.search ? { tools: [{ google_search: {} }] } : {}),
   };
-  return fetch(
-    `${GOOGLE_ENDPOINT}/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey ?? "" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(opts.search ? RESEARCH_TIMEOUT_MS : (opts.timeoutMs ?? 120_000)),
-    },
-  );
+  const target = await googleTarget(cfg, "streamGenerateContent?alt=sse");
+  return fetch(target.url, {
+    method: "POST",
+    headers: target.headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(opts.search ? RESEARCH_TIMEOUT_MS : (opts.timeoutMs ?? 120_000)),
+  });
 }
 
 /**
@@ -1648,7 +1734,7 @@ async function aiAgentStepCall(opts: {
   thinking?: "low";
 }): Promise<AgentStepResult> {
   const cfg = opts.config ?? (await resolveAiConfig(opts.orgId));
-  if (!cfg.apiKey) return NO_KEY_ERROR;
+  if (!cfg.apiKey && !cfg.vertex) return NO_KEY_ERROR;
   const capped = await capRefusal(opts);
   if (capped) return capped;
 
@@ -1670,11 +1756,12 @@ async function aiAgentStepCall(opts: {
   let body: unknown;
   if (cfg.provider === "anthropic") {
     url = ANTHROPIC_ENDPOINT;
-    headers = { ...headers, "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01" };
+    headers = { ...headers, "x-api-key": cfg.apiKey ?? "", "anthropic-version": "2023-06-01" };
     body = anthropicAgentBody(cfg, opts.system, opts.messages, tools, opts.maxOutputTokens);
   } else if (cfg.provider === "google") {
-    url = `${GOOGLE_ENDPOINT}/${encodeURIComponent(cfg.model)}:generateContent`;
-    headers = { ...headers, "x-goog-api-key": cfg.apiKey };
+    const target = await googleTarget(cfg, "generateContent");
+    url = target.url;
+    headers = target.headers;
     body = googleAgentBody(
       opts.system,
       opts.messages,

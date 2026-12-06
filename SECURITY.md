@@ -545,6 +545,10 @@ mandatory document type has been validated.
 - A request fails over at most once, and only on provider-side failures. The
   organisation's own monthly AI limit is never bypassed by failing over, and calls
   that force a config (model test, evals) never fail over.
+- A third try (2026-12-06), only when the secondary also fails over: the organisation's
+  Gemini model on Vertex AI, signed in with the Vertex service account the organisation
+  itself stored (Integrations → AI voice, encrypted). No platform identity or key is ever
+  used; without a stored account there is no third try. `VERTEX_FALLBACK=off` disables it.
 - Every fallback request is its own `ai_usage_events` row with `served_by_fallback`;
   setting or clearing the fallback is audited (`ai.settings.save`).
 

@@ -7,13 +7,14 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 
-import { aiSettings, aiUsageEvents, organizations } from "../drizzle/schema";
+import { aiProviderCredentials, aiSettings, aiUsageEvents, organizations } from "../drizzle/schema";
 import {
   aiAgentStep,
   aiJson,
   resetFailoverBreaker,
   shouldFailOver,
   writeProviderKey,
+  writeVoiceServiceAccount,
 } from "../src/lib/ai-gateway.server";
 import { SPEND_CAP_MESSAGE } from "../src/server/ai-spend-cap";
 import { db } from "../src/server/db";
@@ -208,6 +209,71 @@ describe("AI fallback provider", () => {
     expect(res.ok && res.data.name).toBe("from the fallback");
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(hosts).toEqual(["generativelanguage.googleapis.com", "api.anthropic.com"]);
+  });
+
+  test("without a stored Vertex account there is no third try", async () => {
+    const hosts = stubProviders(503);
+    globalThis.fetch = (async (url: string) => {
+      hosts.push(new URL(String(url)).host);
+      return new Response("{}", { status: 503 });
+    }) as typeof fetch;
+    expect((await step()).ok).toBe(false);
+    expect(hosts).toEqual(["generativelanguage.googleapis.com", "api.anthropic.com"]);
+  });
+
+  test("when the secondary fails too, Vertex AI answers as the third provider", async () => {
+    const { generateKeyPairSync } = await import("node:crypto");
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    await writeVoiceServiceAccount(orgId, {
+      project: "test-project",
+      location: "us-central1",
+      serviceAccount: {
+        client_email: `sa-${stamp}@test-project.iam.gserviceaccount.com`,
+        private_key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      },
+    });
+    const hosts: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const u = new URL(String(url));
+      hosts.push(u.host);
+      if (u.host === "oauth2.googleapis.com")
+        return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }));
+      if (u.host === "us-central1-aiplatform.googleapis.com") {
+        expect(u.pathname).toContain("/projects/test-project/locations/us-central1/");
+        expect((init?.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok");
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "from vertex" }] }, finishReason: "STOP" }],
+            usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7 },
+          }),
+        );
+      }
+      return new Response(JSON.stringify({ error: { message: "down" } }), { status: 503 });
+    }) as typeof fetch;
+    try {
+      const res = await step();
+      expect(res.ok && res.text).toBe("from vertex");
+      expect(hosts).toEqual([
+        "generativelanguage.googleapis.com",
+        "api.anthropic.com",
+        "oauth2.googleapis.com",
+        "us-central1-aiplatform.googleapis.com",
+      ]);
+      expect((await ledger()).at(-1)).toEqual({
+        provider: "google",
+        status: "ok",
+        servedByFallback: true,
+      });
+    } finally {
+      await db
+        .delete(aiProviderCredentials)
+        .where(
+          and(
+            eq(aiProviderCredentials.orgId, orgId),
+            eq(aiProviderCredentials.provider, "google_vertex"),
+          ),
+        );
+    }
   });
 
   test("the organisation's own token cap and schema failures do not fail over", () => {
