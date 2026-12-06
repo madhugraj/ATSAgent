@@ -233,6 +233,9 @@ see the SLOs on **Platform → Service health**. Support can find any request fr
 
 ## 8. Notes & gotchas
 
+- Third AI try (migration 0123): set `VERTEX_PROJECT=atsiq-508808` on the app and grant the
+  pod's workload-identity service account `roles/aiplatform.user`; then switch it on per
+  organisation in the platform console (Manning Global is already on in the local copies).
 - **Insight window vs. the night scaler.** Insight building runs only in
   `INSIGHT_WINDOW` (default 21:00–07:00 IST plus weekends). If the CNPG
   namespace scaler stops the database at night and at weekends, nothing is
