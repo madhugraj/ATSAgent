@@ -233,7 +233,9 @@ see the SLOs on **Platform → Service health**. Support can find any request fr
 
 ## 8. Notes & gotchas
 
-- Third AI try (migration 0123): set `VERTEX_PROJECT=atsiq-508808` on the app and grant the
+- Third AI try (migration 0123): set `VERTEX_PROJECT=atsiq-508808`, `VERTEX_LOCATION=global` and
+  `VERTEX_FALLBACK_MODEL=gemini-3-flash-preview` on the app (the only combination the
+  project can reach; the Vertex AI API was enabled 2026-12-06) and grant the
   pod's workload-identity service account `roles/aiplatform.user`; then switch it on per
   organisation in the platform console (Manning Global is already on in the local copies).
 - **Insight window vs. the night scaler.** Insight building runs only in
