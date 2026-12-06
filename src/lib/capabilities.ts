@@ -398,6 +398,7 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   "org-agreements.functions.ts": null, // governance
   "org-context.functions.ts": null, // org profile reads (agents + governance)
   "org-ontology.functions.ts": null, // Talent Brain / ontology (governance)
+  "glossary.functions.ts": null, // Search vocabulary (exempt nav; writes assertRole + audited)
   "org-workflows.functions.ts": null, // /w/:id — grant-gated server-side already
   "pay-settings.functions.ts": null, // pay conventions gate (governance)
   "labour-policy.functions.ts": null, // cross-cutting policy sources
