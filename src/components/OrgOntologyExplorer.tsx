@@ -15,6 +15,7 @@ import type { OntologyFocus, OntologyLayers, OntologyRecorder } from "@/componen
 import { roleHasSkill, roleSkillNodes } from "@/lib/org-ontology";
 import {
   confirmEmergingRole,
+  searchOntologyMeaning,
   suggestRoleName,
   type EmergingRole,
   type OrgOntology,
@@ -174,6 +175,31 @@ export function OrgOntologyExplorer({
     }
     return scored.sort((a, b) => a.rank - b.rank).slice(0, 10);
   })();
+  // by meaning: nearest concepts and the CV words containing it (server side)
+  const [meaning, setMeaning] = useState<{
+    q: string;
+    concepts: { name: string; similarity: number; supply: number }[];
+    terms: { term: string; candidates: number; concept: string | null }[];
+  } | null>(null);
+  useEffect(() => {
+    if (!ont.index || q.length < 2) return;
+    const id = setTimeout(() => {
+      searchOntologyMeaning({ data: { q } })
+        .then((r) => setMeaning({ q, ...r }))
+        .catch(() => setMeaning(null));
+    }, 350);
+    return () => clearTimeout(id);
+  }, [q, ont.index]);
+  const skillNamed = (name: string) =>
+    options.find((o) => o.focus?.kind === "skill" && o.label.toLowerCase() === name.toLowerCase());
+  const shown = new Set(matches.map((m) => m.o.label.toLowerCase()));
+  const nearby =
+    meaning?.q === q
+      ? meaning.concepts
+          .map((c) => ({ c, o: skillNamed(c.name) }))
+          .filter((x) => x.o && !shown.has(x.c.name.toLowerCase()))
+      : [];
+  const inCvs = meaning?.q === q ? meaning.terms : [];
   const choose = (o: (typeof options)[number]) => {
     const k = o.focus!.kind;
     setLayers((l) => ({
@@ -244,21 +270,22 @@ export function OrgOntologyExplorer({
               </Suspense>
             )}
             {!expanded && (
-              <div className="absolute left-3 top-3 w-[calc(100%-10rem)] max-w-64 space-y-2">
+              <div className="absolute left-3 top-3 z-20 w-[calc(100%-10rem)] max-w-64 space-y-2">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-white/60" />
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && matches[0]) choose(matches[0].o);
+                      const first = matches[0]?.o ?? nearby[0]?.o;
+                      if (e.key === "Enter" && first) choose(first);
                       if (e.key === "Escape") setQuery("");
                     }}
                     placeholder="Find a role or skill"
                     aria-label="Find a role or skill"
                     className="w-full rounded-lg border border-white/15 bg-black/40 py-1.5 pl-8 pr-2 text-xs text-white placeholder:text-white/50 backdrop-blur focus:outline-none focus:ring-1 focus:ring-white/40"
                   />
-                  {matches.length > 0 && (
+                  {(matches.length > 0 || nearby.length > 0 || inCvs.length > 0) && (
                     <ul className="absolute z-10 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-white/15 bg-slate-900/95 py-1 text-xs text-white shadow-lg backdrop-blur">
                       {matches.map(({ o, via }) => (
                         <li key={o.kind + o.label}>
@@ -275,6 +302,51 @@ export function OrgOntologyExplorer({
                           </button>
                         </li>
                       ))}
+                      {nearby.length > 0 && (
+                        <li className="px-2.5 pb-0.5 pt-1.5 text-[0.65rem] uppercase tracking-wide text-white/40">
+                          By meaning
+                        </li>
+                      )}
+                      {nearby.map(({ c, o }) => (
+                        <li key={"m" + c.name}>
+                          <button
+                            type="button"
+                            onClick={() => choose(o!)}
+                            className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-white/10"
+                          >
+                            <span className="truncate">{c.name}</span>
+                            <span className="shrink-0 text-[0.65rem] text-white/50">
+                              {Math.round(c.similarity * 100)}%
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                      {inCvs.length > 0 && (
+                        <li className="px-2.5 pb-0.5 pt-1.5 text-[0.65rem] uppercase tracking-wide text-white/40">
+                          In CVs
+                        </li>
+                      )}
+                      {inCvs.map((t) => {
+                        const o = t.concept ? skillNamed(t.concept) : undefined;
+                        return (
+                          <li key={"t" + t.term}>
+                            <button
+                              type="button"
+                              disabled={!o}
+                              onClick={() => o && choose(o)}
+                              className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left enabled:hover:bg-white/10 disabled:cursor-default"
+                            >
+                              <span className="truncate">
+                                {t.term}
+                                {o && <span className="text-white/50"> → {t.concept}</span>}
+                              </span>
+                              <span className="shrink-0 text-[0.65rem] text-white/50">
+                                {t.candidates} CV{t.candidates === 1 ? "" : "s"}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>

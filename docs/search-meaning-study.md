@@ -226,3 +226,13 @@ Known gaps: the thesaurus has no broader/narrower relations yet, so families
 are one level deep; some families are named after a tool (Linux, Microsoft
 Excel) when no domain concept sits at the centre; duplicate concepts such as
 "Radio Access Network (RAN)" next to "Radio Access Network" are glossary work.
+
+**Search by meaning (same day).** Typed text is embedded once through the
+gateway (`term_embed`, cached 10 minutes) together with the words the
+organisation's CVs use alongside it in the same claims, and matched to the
+nearest concepts (floor 0.6); the CV words containing it are listed with their
+linked concept. An abbreviation alone embeds poorly ("RAN" bare: nearest
+"computer-assisted translation"); with its CV context: Radio Access Network
+0.84. "LSTM" → Deep Learning, Machine Learning, Neural Networks; "RNN" → CNN,
+Neural Networks. RNN and LSTM are still not concepts of their own — glossary
+work (terms in CVs with no concept should be proposed as concepts).

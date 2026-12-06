@@ -22,8 +22,8 @@ import type { OntologyCandidate, OntologyConcepts, OntologyRequisition } from "@
 
 /** Concept kinds that are not skills on the map. */
 const NOT_SKILLS = ["organisation", "title"];
-/** A concept only CVs show needs this many candidates to be on the map at all. */
-export const MIN_SUPPLY = 3;
+/** A concept only CVs show needs this many candidates to be in the index at all. */
+export const MIN_SUPPLY = 1;
 const COLORS = [
   "#c06cff",
   "#6c8cff",
@@ -254,4 +254,88 @@ export function groupByMeaning(
   names.push(...kindNames);
   if (used.some((u) => !of.has(u.id))) names.push(OTHER);
   return { names, of };
+}
+
+export type MeaningHits = {
+  /** Concepts nearest in meaning to what was typed, with their pool counts. */
+  concepts: { name: string; similarity: number; supply: number }[];
+  /** CV words containing what was typed, and the concept each is linked to, if any. */
+  terms: { term: string; candidates: number; concept: string | null }[];
+};
+
+const hitCache = new Map<string, { at: number; hits: MeaningHits }>();
+const HIT_TTL = 10 * 60_000;
+/** Nearest concepts must be at least this close to count. */
+export const SEARCH_FLOOR = 0.6;
+
+/**
+ * Search the ontology by meaning: what was typed is embedded once (gateway,
+ * `term_embed`) and matched to the nearest concepts the organisation uses,
+ * plus the raw CV words that contain it — so "LSTM" finds Neural Networks and
+ * "RNN" shows the CVs that name it even before it is a concept.
+ */
+export async function searchMeaning(orgId: string, q: string): Promise<MeaningHits> {
+  const text = q.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 80);
+  if (text.length < 2) return { concepts: [], terms: [] };
+  const key = `${orgId}:${text}`;
+  const cached = hitCache.get(key);
+  if (cached && Date.now() - cached.at < HIT_TTL) return cached.hits;
+
+  const esc = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const word = `(^|[^a-z0-9])${esc}s?([^a-z0-9]|$)`;
+  const termRows = rowsOf<{ term: string; n: number; concept: string | null }>(
+    await db.execute(sql`
+      select t.term_norm as term, count(distinct t.candidate_id)::int as n,
+        (select c.label from term_concept_links k join thesaurus_concepts c on c.id = k.concept_id
+          where k.org_id = t.org_id and k.term_norm = t.term_norm
+          order by k.similarity desc limit 1) as concept
+      from candidate_terms t
+      where t.org_id = ${orgId}::uuid and t.term_norm ~ ${word}
+      group by t.org_id, t.term_norm order by n desc limit 8`),
+  );
+
+  // context from the organisation's own CVs: the words used in the same claims
+  // as the typed one — an abbreviation alone (RAN, RNN) says too little
+  const ctx = rowsOf<{ term: string }>(
+    await db.execute(sql`
+      select o.term_norm as term from candidate_terms t
+      join candidate_terms o on o.claim_id = t.claim_id and o.org_id = t.org_id
+        and o.term_norm !~ ${word}
+      where t.org_id = ${orgId}::uuid and t.term_norm ~ ${word}
+      group by o.term_norm order by count(*) desc limit 8`),
+  ).map((r) => r.term);
+  let concepts: MeaningHits["concepts"] = [];
+  const { aiEmbed } = await import("@/lib/ai-gateway.server");
+  const emb = await aiEmbed({
+    orgId,
+    feature: "term_embed",
+    texts: [ctx.length ? `${text} (with ${ctx.join(", ")})` : text],
+  });
+  if (emb.ok && emb.vectors[0]) {
+    const v = `[${emb.vectors[0].join(",")}]`;
+    concepts = rowsOf<{ name: string; similarity: number; supply: number }>(
+      await db.execute(sql`
+        select near.label as name, near.similarity,
+          (select count(*)::int from candidate_concepts cc
+            where cc.org_id = ${orgId}::uuid and cc.concept_id = near.id) as supply
+        from (
+          select c.id, c.label, c.org_id, c.kind,
+            (1 - (v.embedding <=> ${v}::vector))::float as similarity
+          from concept_vectors v join thesaurus_concepts c on c.id = v.concept_id
+          order by v.embedding <=> ${v}::vector limit 60) near
+        where (near.org_id = ${orgId}::uuid or near.org_id is null)
+          and near.kind <> all(${`{${NOT_SKILLS.join(",")}}`}::text[])
+          and near.similarity >= ${SEARCH_FLOOR}
+        order by near.similarity desc limit 12`),
+    )
+      .filter((c) => c.supply > 0)
+      .slice(0, 6);
+  }
+  const hits = {
+    concepts,
+    terms: termRows.map((t) => ({ term: t.term, candidates: t.n, concept: t.concept })),
+  };
+  if (hitCache.size > 2000) hitCache.clear();
+  hitCache.set(key, { at: Date.now(), hits });
+  return hits;
 }

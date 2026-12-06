@@ -28,6 +28,16 @@ export const readOrgOntology = createServerFn({ method: "POST" })
     return loadOntology(context.orgId);
   });
 
+/** Search the ontology by meaning (nearest concepts) and by the words CVs use. */
+export const searchOntologyMeaning = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((input: unknown) => z.object({ q: z.string().trim().min(2).max(80) }).parse(input))
+  .handler(async ({ context, data }) => {
+    await assertRole(context.userId, context.orgId, [...ROLES]);
+    const { searchMeaning } = await import("../server/ontology/concept-ontology.server");
+    return searchMeaning(context.orgId, data.q);
+  });
+
 /** Suggest a clear, conventional name for an emerging role. The person decides. */
 export const suggestRoleName = createServerFn({ method: "POST" })
   .middleware([requireOrg])

@@ -865,7 +865,7 @@ export function OrgOntology3D({
   return (
     <div
       ref={host}
-      className="relative w-full overflow-hidden rounded-xl"
+      className="relative isolate w-full overflow-hidden rounded-xl"
       style={{
         height,
         background:
