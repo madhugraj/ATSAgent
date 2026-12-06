@@ -238,6 +238,10 @@ see the SLOs on **Platform → Service health**. Support can find any request fr
   global region; the Vertex AI API was enabled 2026-12-06) and grant the
   pod's workload-identity service account `roles/aiplatform.user`; then switch it on per
   organisation in the platform console (Manning Global is already on in the local copies).
+  The same switch (or an organisation's own stored Vertex account) makes Vertex AI the main route
+  for all its Gemini calls and embeddings. Embeddings are regional: they run at `us-central1`
+  when `VERTEX_LOCATION=global` (`VERTEX_EMBED_LOCATION` overrides); `gemini-embedding-2-preview`
+  is served there and matches the stored vectors.
 - **Insight window vs. the night scaler.** Insight building runs only in
   `INSIGHT_WINDOW` (default 21:00–07:00 IST plus weekends). If the CNPG
   namespace scaler stops the database at night and at weekends, nothing is

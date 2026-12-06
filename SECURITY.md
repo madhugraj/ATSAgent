@@ -555,6 +555,15 @@ mandatory document type has been validated.
   deliberate exception to "no deployment-level AI credential": it is opt-in per organisation
   by a super user, billed to the platform project, and every request is its own
   `ai_usage_events` row. `VERTEX_FALLBACK=off` disables it everywhere.
+- Google models go through Vertex AI first (2026-12-06, `resolveVertex`). When an
+  organisation's provider (primary or secondary) is Google, every Gemini call (JSON,
+  research, agent steps, transcription, embeddings) is sent to Vertex AI, not the
+  generativelanguage API-key endpoint, whenever a Vertex route exists: the Vertex service
+  account the organisation stored (Integrations → AI voice, encrypted; billed to its own
+  Google Cloud project), else, only for organisations a super user switched on
+  (`organizations.ai_third_fallback`, audited), the platform's Google Cloud account. Without
+  either, its API key is used as before. The model name never leaves the server, and each
+  request is still its own `ai_usage_events` row with the tokens Vertex reports.
 - Every fallback request is its own `ai_usage_events` row with `served_by_fallback`;
   setting or clearing the fallback is audited (`ai.settings.save`).
 

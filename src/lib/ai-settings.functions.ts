@@ -225,14 +225,16 @@ export const testAiModel = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((data: unknown) => TestInput.parse(data))
   .handler(async ({ context, data }) => {
-    const { aiJson, resolveAiConfig, readProviderKey, DEFAULT_MODEL } =
+    const { aiJson, resolveAiConfig, resolveVertex, readProviderKey, DEFAULT_MODEL } =
       await import("./ai-gateway.server");
     let cfg = await resolveAiConfig(context.orgId);
     if (data && (data.provider || data.model || data.apiKey !== undefined)) {
       const provider = data.provider ?? cfg.provider;
       const model = data.model?.trim() || DEFAULT_MODEL[provider];
       const apiKey = data.apiKey?.trim() || (await readProviderKey(context.orgId, provider));
-      cfg = { provider, model, apiKey };
+      // Test the route real calls take: Google models through Vertex AI when it is available.
+      const vertex = provider === "google" ? await resolveVertex(context.orgId) : null;
+      cfg = vertex ? { provider, model, apiKey, vertex } : { provider, model, apiKey };
     }
     const started = Date.now();
     const res = await aiJson<{ ok: boolean }>({

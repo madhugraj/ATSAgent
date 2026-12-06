@@ -160,9 +160,48 @@ export async function resolveAiConfig(orgId?: string | null): Promise<AiConfig> 
         .limit(1);
       storedKey = cred?.apiKey ? decryptSecret(cred.apiKey) : null;
     }
-    return { provider, model, apiKey: storedKey };
+    const vertex = provider === "google" && orgId ? await resolveVertex(orgId) : null;
+    return vertex
+      ? { provider, model, apiKey: storedKey, vertex }
+      : { provider, model, apiKey: storedKey };
   } catch {
     return fallback;
+  }
+}
+
+/**
+ * How this organisation reaches Google models on Vertex AI — the main route
+ * for every Gemini call (generation, research, agent steps, transcription and
+ * embeddings) whenever it is available; the generativelanguage API key is used
+ * only when it is not. Signs in with the Vertex AI service account the
+ * organisation saved (Integrations → AI voice), billed to its own Google
+ * Cloud project; else, only for organisations a platform super user switched
+ * on (organizations.ai_third_fallback, audited), the platform's Google Cloud
+ * account: VERTEX_PROJECT / VERTEX_LOCATION with Application Default
+ * Credentials. VERTEX_FALLBACK=off turns the platform route off everywhere.
+ */
+export async function resolveVertex(
+  orgId: string,
+): Promise<NonNullable<AiConfig["vertex"]> | null> {
+  try {
+    const saved = await readVoiceServiceAccount(orgId);
+    if (saved?.project && saved.serviceAccount) return saved;
+    if (process.env["VERTEX_FALLBACK"] === "off") return null;
+    const project = process.env["VERTEX_PROJECT"]?.trim();
+    if (!project) return null;
+    const [org] = await db
+      .select({ on: organizations.aiThirdFallback })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    if (!org?.on) return null;
+    return {
+      project,
+      location: process.env["VERTEX_LOCATION"]?.trim() || "us-central1",
+      serviceAccount: null,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -185,6 +224,8 @@ export async function resolveFallbackConfig(
     const model = row?.model?.trim() || DEFAULT_MODEL[provider];
     if (primary && primary.provider === provider && primary.model === model) return null;
     const apiKey = await readProviderKey(orgId, provider);
+    const vertex = provider === "google" ? await resolveVertex(orgId) : null;
+    if (vertex) return { provider, model, apiKey, fallback: true, vertex };
     if (!apiKey) return null;
     return { provider, model, apiKey, fallback: true };
   } catch {
@@ -216,22 +257,8 @@ export async function resolveThirdConfig(
       .limit(1);
     if (!org?.on) return null;
     if (used.some((c) => c?.vertex && c.model === model)) return null;
-    const saved = await readVoiceServiceAccount(orgId);
-    if (saved?.project && saved.serviceAccount)
-      return { provider: "google", model, apiKey: null, fallback: true, vertex: saved };
-    const project = process.env["VERTEX_PROJECT"]?.trim();
-    if (!project) return null;
-    return {
-      provider: "google",
-      model,
-      apiKey: null,
-      fallback: true,
-      vertex: {
-        project,
-        location: process.env["VERTEX_LOCATION"]?.trim() || "us-central1",
-        serviceAccount: null,
-      },
-    };
+    const vertex = await resolveVertex(orgId);
+    return vertex ? { provider: "google", model, apiKey: null, fallback: true, vertex } : null;
   } catch {
     return null;
   }
@@ -2606,7 +2633,7 @@ export async function aiTranscribe(opts: {
       message:
         "The configured AI model cannot transcribe audio. Type the answers in, or switch the AI provider on Integrations.",
     };
-  if (!cfg.apiKey)
+  if (!cfg.apiKey && !cfg.vertex)
     return {
       ok: false,
       status: 400,
@@ -2673,7 +2700,14 @@ async function transcribeCall(
 
   // Google's own API has no OpenAI-style transcription route, so a BYO Gemini
   // key transcribes through its chat endpoint with inline audio instead.
-  const model = cfg.provider === "google" ? GEMINI_TRANSCRIBE_MODEL : OPENAI_TRANSCRIBE_MODEL;
+  // On Vertex AI the organisation's own Gemini model listens: the API-key
+  // transcription model is not served there.
+  const model =
+    cfg.provider === "google"
+      ? cfg.vertex
+        ? cfg.model
+        : GEMINI_TRANSCRIBE_MODEL
+      : OPENAI_TRANSCRIBE_MODEL;
 
   const fail = async (
     message: string,
@@ -2688,26 +2722,31 @@ async function transcribeCall(
     let transcript = "";
     if (cfg.provider === "google") {
       const base64 = Buffer.from(opts.bytes).toString("base64");
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey! },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: "user",
-                parts: [
-                  {
-                    text: "Transcribe this screening call verbatim. Label each speaker as Recruiter: or Candidate: when you can tell them apart. Return the transcript only.",
-                  },
-                  { inlineData: { mimeType: opts.contentType, data: base64 } },
-                ],
-              },
-            ],
-          }),
-        },
-      );
+      const target = await googleTarget({ ...cfg, model }, "generateContent");
+      const res = await fetch(target.url, {
+        method: "POST",
+        headers: target.headers,
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: "Transcribe this screening call verbatim. Label each speaker as Recruiter: or Candidate: when you can tell them apart. Return the transcript only.",
+                },
+                { inlineData: { mimeType: opts.contentType, data: base64 } },
+              ],
+            },
+          ],
+          // Same thinking setting as every other Gemini call (callGoogleStream):
+          // newer models on Vertex AI are only served when it is given.
+          generationConfig: {
+            thinkingConfig: /^gemini-(1\.|2\.)/.test(model)
+              ? { thinkingBudget: 0 }
+              : { thinkingLevel: "low" },
+          },
+        }),
+      });
       if (!res.ok) {
         const raw = await res.text().catch(() => "");
         return fail(`Transcription failed (${res.status}): ${raw.slice(0, 300)}`);
@@ -2872,9 +2911,28 @@ export const EMBED_DIMS = 768;
 const EMBED_BATCH = 100;
 const embedModels = new Map<string, string>();
 
+/**
+ * Gemini embedding model on Vertex AI. The stored vectors (term_vectors,
+ * concept_vectors) were made with it, and vectors from different models
+ * cannot be compared, so changing it means re-embedding every stored vector.
+ */
+const VERTEX_EMBED_MODEL = () =>
+  process.env["VERTEX_EMBED_MODEL"]?.trim() || "gemini-embedding-2-preview";
+
+/**
+ * Where embeddings run on Vertex AI: the Gemini embedding models are regional
+ * (not served at the `global` location text generation uses).
+ */
+function embedLocation(v: NonNullable<AiConfig["vertex"]>): string {
+  const own = process.env["VERTEX_EMBED_LOCATION"]?.trim();
+  if (own) return own;
+  return v.location === "global" ? "us-central1" : v.location;
+}
+
 /** The organisation's provider's embedding model (discovered from the provider's own list). */
 async function embeddingModel(cfg: AiConfig): Promise<string | null> {
   if (cfg.provider === "openai") return "text-embedding-3-small";
+  if (cfg.provider === "google" && cfg.vertex) return VERTEX_EMBED_MODEL();
   if (cfg.provider !== "google" || !cfg.apiKey) return null;
   const cached = embedModels.get(cfg.apiKey);
   if (cached) return cached;
@@ -2917,7 +2975,7 @@ export async function aiEmbed(opts: {
 }): Promise<AiEmbedResult> {
   const run = async (cfg: AiConfig): Promise<AiEmbedResult & { provider?: string }> => {
     const model = await embeddingModel(cfg);
-    if (!model || !cfg.apiKey)
+    if (!model || (!cfg.apiKey && !cfg.vertex))
       return { ok: false, message: "This provider has no embedding model." };
     const vectors: number[][] = [];
     for (let i = 0; i < opts.texts.length; i += EMBED_BATCH) {
@@ -2926,28 +2984,35 @@ export async function aiEmbed(opts: {
       const embedCfg = { ...cfg, model };
       let res: Response;
       try {
-        res =
+        const requests = batch.map((text) => ({
+          ...(cfg.vertex ? {} : { model: `models/${model}` }),
+          content: { role: "user", parts: [{ text }] },
+          taskType: "SEMANTIC_SIMILARITY",
+          outputDimensionality: EMBED_DIMS,
+        }));
+        const target =
           cfg.provider === "google"
-            ? await fetch(`${GOOGLE_ENDPOINT}/${model}:batchEmbedContents`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey },
-                body: JSON.stringify({
-                  requests: batch.map((text) => ({
-                    model: `models/${model}`,
-                    content: { parts: [{ text }] },
-                    taskType: "SEMANTIC_SIMILARITY",
-                    outputDimensionality: EMBED_DIMS,
-                  })),
-                }),
-              })
-            : await fetch("https://api.openai.com/v1/embeddings", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${cfg.apiKey}`,
-                },
-                body: JSON.stringify({ model, input: batch, dimensions: EMBED_DIMS }),
-              });
+            ? await googleTarget(
+                cfg.vertex
+                  ? { ...embedCfg, vertex: { ...cfg.vertex, location: embedLocation(cfg.vertex) } }
+                  : embedCfg,
+                "batchEmbedContents",
+              )
+            : null;
+        res = target
+          ? await fetch(target.url, {
+              method: "POST",
+              headers: target.headers,
+              body: JSON.stringify({ requests }),
+            })
+          : await fetch("https://api.openai.com/v1/embeddings", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${cfg.apiKey}`,
+              },
+              body: JSON.stringify({ model, input: batch, dimensions: EMBED_DIMS }),
+            });
       } catch (e) {
         const message = e instanceof Error ? e.message : "Network error";
         await logUsage(opts.feature, embedCfg, opts.orgId, {
@@ -2990,10 +3055,23 @@ export async function aiEmbed(opts: {
     }
     return { ok: true, vectors };
   };
+  // Same order as every gateway call: primary, secondary, then the third.
+  // Only providers whose vectors match the stored ones may answer, so the
+  // chain moves on only to a provider with the same embedding model.
   const primary = await resolveAiConfig(opts.orgId);
+  const want = await embeddingModel(primary);
   const first = await run(primary);
   if (first.ok) return first;
   const fb = await resolveFallbackConfig(opts.orgId, primary);
-  if (fb && (await embeddingModel(fb))) return run({ ...fb, fallback: true });
-  return first;
+  let last: AiEmbedResult = first;
+  if (fb && (await embeddingModel(fb)) === want) {
+    last = await run({ ...fb, fallback: true });
+    if (last.ok) return last;
+  }
+  const third = await resolveThirdConfig(opts.orgId, [primary, fb]);
+  if (third && !primary.vertex && (await embeddingModel(third)) === want) {
+    const r = await run(third);
+    if (r.ok) return r;
+  }
+  return last;
 }

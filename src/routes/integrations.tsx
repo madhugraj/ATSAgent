@@ -2144,9 +2144,10 @@ function VoiceCredentialBlock({ voice }: { voice: { serviceAccount: boolean; api
         </Badge>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        Phone screening talks through Google Gemini Live. It uses your Google Cloud (Vertex AI)
-        service account if you store one here, otherwise the Google Gemini API key above. Like your
-        other keys, it is billed to your account only, stored encrypted and never shown again.
+        Phone screening talks through Google Gemini Live. A Google Cloud (Vertex AI) service account
+        stored here is also used for every other Google model call, before the Google Gemini API key
+        above. Like your other keys, it is billed to your account only, stored encrypted and never
+        shown again.
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <div className="space-y-1.5 sm:col-span-2">

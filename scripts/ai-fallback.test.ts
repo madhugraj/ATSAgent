@@ -9,6 +9,7 @@ import { and, eq } from "drizzle-orm";
 
 import { aiProviderCredentials, aiSettings, aiUsageEvents, organizations } from "../drizzle/schema";
 import {
+  aiEmbed,
   aiAgentStep,
   aiJson,
   resetFailoverBreaker,
@@ -243,7 +244,7 @@ describe("AI fallback provider", () => {
     expect(hosts).toEqual(["generativelanguage.googleapis.com", "api.anthropic.com"]);
   });
 
-  test("when the secondary fails too, Vertex AI answers as the third provider", async () => {
+  test("a saved Vertex AI account makes Vertex the main route for Gemini", async () => {
     const { generateKeyPairSync } = await import("node:crypto");
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     await writeVoiceServiceAccount(orgId, {
@@ -275,17 +276,28 @@ describe("AI fallback provider", () => {
     try {
       const res = await step();
       expect(res.ok && res.text).toBe("from vertex");
-      expect(hosts).toEqual([
-        "generativelanguage.googleapis.com",
-        "api.anthropic.com",
-        "oauth2.googleapis.com",
-        "us-central1-aiplatform.googleapis.com",
+      // Never the API-key endpoint: the primary goes straight to Vertex AI.
+      expect(hosts).toEqual(["oauth2.googleapis.com", "us-central1-aiplatform.googleapis.com"]);
+      expect(await ledger()).toEqual([
+        { provider: "google", status: "ok", servedByFallback: false },
       ]);
-      expect((await ledger()).at(-1)).toEqual({
-        provider: "google",
-        status: "ok",
-        servedByFallback: true,
-      });
+
+      // Embeddings take the same route, at a regional location.
+      hosts.length = 0;
+      globalThis.fetch = (async (url: string) => {
+        const u = new URL(String(url));
+        hosts.push(u.host);
+        expect(u.pathname).toEndWith(":batchEmbedContents");
+        return new Response(
+          JSON.stringify({ embeddings: [{ values: [0.1, 0.2] }, { values: [0.3, 0.4] }] }),
+        );
+      }) as typeof fetch;
+      const emb = await aiEmbed({ orgId, feature: "term_embed", texts: ["java", "kafka"] });
+      expect(emb.ok && emb.vectors).toEqual([
+        [0.1, 0.2],
+        [0.3, 0.4],
+      ]);
+      expect(hosts).toEqual(["us-central1-aiplatform.googleapis.com"]);
     } finally {
       await db
         .delete(aiProviderCredentials)

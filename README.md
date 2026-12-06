@@ -72,7 +72,7 @@ ATSIQ by Yavar AI is an enterprise recruiting intelligence platform. It combines
 - PostgreSQL as the system of record, accessed with Drizzle ORM
 - First-party password authentication with a shared password policy, database-backed HttpOnly cookie sessions
 - S3-compatible private object storage for CVs and screening recordings
-- Organisation-supplied AI provider credentials encrypted at rest; there is no shared AI-key fallback except the third AI try (Vertex AI on the platform's Google Cloud account) that a platform super user switches on per organisation, and vendor/model names are never exposed outside the organisation's own integrations settings
+- Organisation-supplied AI provider credentials encrypted at rest; Gemini is reached through Vertex AI (the organisation's stored Google Cloud service account, else the platform's account for organisations a platform super user switched on) before any API key; there is no shared AI-key fallback except that platform Vertex route and the third AI try, and vendor/model names are never exposed outside the organisation's own integrations settings
 - Every AI provider request is recorded in the `ai_usage_events` ledger (feature, provider, model, tokens, attempt, latency) and aggregated in the platform super admin's `/platform-ai-usage` console
 - Tenant authorization enforced in server middleware and repeated in every tenant query with an explicit organisation predicate
 
