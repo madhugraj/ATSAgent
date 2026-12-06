@@ -51,6 +51,8 @@ import {
 
 export type PlatformOrg = {
   id: string;
+  /** Third AI try on Vertex AI (migration 0123). */
+  aiThirdFallback: boolean;
   name: string;
   slug: string;
   industry: string | null;
@@ -244,6 +246,7 @@ export const listAllOrganizations = createServerFn({ method: "GET" })
         .pop();
       return {
         id: o.id,
+        aiThirdFallback: o.aiThirdFallback,
         name: o.name,
         slug: o.slug,
         industry: o.industry,
@@ -307,6 +310,31 @@ export const setOrganizationStatus = createServerFn({ method: "POST" })
       entityType: "organization",
       entityId: data.orgId,
       detail: { status: data.status, reason: data.reason },
+    });
+    return { ok: true };
+  });
+
+/**
+ * Turn the third AI try (Gemini on Vertex AI, after the primary and secondary
+ * providers fail) on or off for an organisation. Platform super users only;
+ * audited.
+ */
+export const setOrgAiThirdFallback = createServerFn({ method: "POST" })
+  .middleware([requirePlatformAdmin])
+  .validator((data: unknown) => z.object({ orgId: z.string().uuid(), on: z.boolean() }).parse(data))
+  .handler(async ({ data, context }) => {
+    await db
+      .update(organizations)
+      .set({ aiThirdFallback: data.on })
+      .where(eq(organizations.id, data.orgId));
+    await writeAudit({
+      actor: context.email,
+      actorUserId: context.userId,
+      orgId: data.orgId,
+      action: "platform.org.ai_third_fallback",
+      entityType: "organization",
+      entityId: data.orgId,
+      detail: { on: data.on },
     });
     return { ok: true };
   });

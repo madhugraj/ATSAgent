@@ -90,6 +90,7 @@ beforeAll(async () => {
     fallbackModel: "claude-secondary",
   });
   await writeProviderKey(orgId, "google", "google-key");
+  await db.update(organizations).set({ aiThirdFallback: true }).where(eq(organizations.id, orgId));
   await writeProviderKey(orgId, "anthropic", "anthropic-key");
 });
 
@@ -211,7 +212,28 @@ describe("AI fallback provider", () => {
     expect(hosts).toEqual(["generativelanguage.googleapis.com", "api.anthropic.com"]);
   });
 
-  test("without a stored Vertex account there is no third try", async () => {
+  test("switched off by the super user, there is no third try even with an account", async () => {
+    await db
+      .update(organizations)
+      .set({ aiThirdFallback: false })
+      .where(eq(organizations.id, orgId));
+    try {
+      const hosts: string[] = [];
+      globalThis.fetch = (async (url: string) => {
+        hosts.push(new URL(String(url)).host);
+        return new Response("{}", { status: 503 });
+      }) as typeof fetch;
+      expect((await step()).ok).toBe(false);
+      expect(hosts).toEqual(["generativelanguage.googleapis.com", "api.anthropic.com"]);
+    } finally {
+      await db
+        .update(organizations)
+        .set({ aiThirdFallback: true })
+        .where(eq(organizations.id, orgId));
+    }
+  });
+
+  test("without a stored Vertex account or platform project there is no third try", async () => {
     const hosts = stubProviders(503);
     globalThis.fetch = (async (url: string) => {
       hosts.push(new URL(String(url)).host);

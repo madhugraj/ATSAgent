@@ -19,7 +19,7 @@ import { z } from "zod";
 
 import { db } from "../server/db";
 import { voiceDebug } from "../server/voice/debug";
-import { aiProviderCredentials, aiSettings } from "@db/schema";
+import { aiProviderCredentials, aiSettings, organizations } from "@db/schema";
 
 const OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions";
 const ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1/messages";
@@ -73,7 +73,7 @@ export type AiConfig = {
   /** This is the organisation's secondary provider, used after the primary failed. */
   fallback?: boolean;
   /** Reach the model through Vertex AI (Google Cloud sign-in) instead of an API key. */
-  vertex?: VoiceVertex;
+  vertex?: { project: string; location: string; serviceAccount: VertexServiceAccount | null };
 };
 
 /** Token usage as reported by the provider — null when no usage frame arrived. */
@@ -194,10 +194,13 @@ export async function resolveFallbackConfig(
 
 /**
  * The third provider: the organisation's Gemini model on Vertex AI, billed to
- * Google Cloud rather than an API key's quota. It signs in only with the
- * Vertex AI service account the organisation itself saved (Integrations → AI
- * voice) — never a platform identity. VERTEX_FALLBACK_MODEL picks the model
- * (default the Gemini default); VERTEX_FALLBACK=off disables it.
+ * Google Cloud rather than an API key's quota. Only when a platform super user
+ * turned it on for the organisation (organizations.ai_third_fallback). It signs
+ * in with the Vertex AI service account the organisation saved (Integrations →
+ * AI voice), else the platform's Google Cloud account: VERTEX_PROJECT /
+ * VERTEX_LOCATION with Application Default Credentials (GKE workload identity,
+ * or a local gcloud login). VERTEX_FALLBACK_MODEL picks the model;
+ * VERTEX_FALLBACK=off disables it everywhere.
  */
 export async function resolveThirdConfig(
   orgId: string,
@@ -206,18 +209,27 @@ export async function resolveThirdConfig(
   if (process.env["VERTEX_FALLBACK"] === "off") return null;
   try {
     const model = process.env["VERTEX_FALLBACK_MODEL"]?.trim() || DEFAULT_MODEL.google;
-    const saved = await readVoiceServiceAccount(orgId);
-    if (!saved?.project || !saved.serviceAccount) return null;
+    const [org] = await db
+      .select({ on: organizations.aiThirdFallback })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    if (!org?.on) return null;
     if (used.some((c) => c?.vertex && c.model === model)) return null;
+    const saved = await readVoiceServiceAccount(orgId);
+    if (saved?.project && saved.serviceAccount)
+      return { provider: "google", model, apiKey: null, fallback: true, vertex: saved };
+    const project = process.env["VERTEX_PROJECT"]?.trim();
+    if (!project) return null;
     return {
       provider: "google",
       model,
       apiKey: null,
       fallback: true,
       vertex: {
-        project: saved.project,
-        location: saved.location,
-        serviceAccount: saved.serviceAccount,
+        project,
+        location: process.env["VERTEX_LOCATION"]?.trim() || "us-central1",
+        serviceAccount: null,
       },
     };
   } catch {
@@ -227,14 +239,58 @@ export async function resolveThirdConfig(
 
 const saTokens = new Map<string, { token: string; until: number }>();
 
-/** An access token for the organisation's Vertex service account (cached 50 minutes). */
-async function vertexToken(v: VoiceVertex): Promise<string> {
+/**
+ * An access token for a Vertex config (cached 50 minutes): the organisation's
+ * service account, else the platform's Application Default Credentials — a
+ * key file (GOOGLE_APPLICATION_CREDENTIALS or the gcloud default) when present,
+ * else the GKE metadata server.
+ */
+async function vertexToken(v: NonNullable<AiConfig["vertex"]>): Promise<string> {
   const now = Date.now();
-  const hit = saTokens.get(v.serviceAccount.client_email);
+  const key = v.serviceAccount?.client_email ?? "platform";
+  const hit = saTokens.get(key);
   if (hit && hit.until > now) return hit.token;
-  const token = await vertexAccessToken(v.serviceAccount);
-  saTokens.set(v.serviceAccount.client_email, { token, until: now + 50 * 60_000 });
+  const token = v.serviceAccount
+    ? await vertexAccessToken(v.serviceAccount)
+    : await platformAccessToken();
+  saTokens.set(key, { token, until: now + 50 * 60_000 });
   return token;
+}
+
+async function platformAccessToken(): Promise<string> {
+  const { readFile } = await import("node:fs/promises");
+  const { homedir } = await import("node:os");
+  const path =
+    process.env["GOOGLE_APPLICATION_CREDENTIALS"] ||
+    `${homedir()}/.config/gcloud/application_default_credentials.json`;
+  const file = await readFile(path, "utf8").then(
+    (t) => JSON.parse(t) as Record<string, string>,
+    () => null,
+  );
+  if (file?.["type"] === "service_account")
+    return vertexAccessToken(file as unknown as VertexServiceAccount);
+  if (file?.["type"] === "authorized_user") {
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: file["client_id"] ?? "",
+        client_secret: file["client_secret"] ?? "",
+        refresh_token: file["refresh_token"] ?? "",
+      }),
+    });
+    const out = (await res.json().catch(() => ({}))) as { access_token?: string };
+    if (!res.ok || !out.access_token) throw new Error(`cloud sign-in failed (${res.status})`);
+    return out.access_token;
+  }
+  const res = await fetch(
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+    { headers: { "Metadata-Flavor": "Google" }, signal: AbortSignal.timeout(3000) },
+  );
+  const out = (await res.json().catch(() => ({}))) as { access_token?: string };
+  if (!res.ok || !out.access_token) throw new Error(`cloud sign-in failed (${res.status})`);
+  return out.access_token;
 }
 /** URL and auth headers for a Gemini call, by API key or through Vertex AI. */
 async function googleTarget(cfg: AiConfig, method: string) {

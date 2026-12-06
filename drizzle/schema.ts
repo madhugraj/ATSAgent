@@ -208,6 +208,8 @@ export const organizations = pgTable(
     hiringSlaDays: smallint("hiring_sla_days").notNull().default(5),
     /** Requisition approval levels: 3 = DH → HR → CBO, 1 = DH is final (migration 0106). */
     reqApprovalLevels: smallint("req_approval_levels").notNull().default(3),
+    /** Third AI try on Vertex AI; set only by a platform super user (migration 0123). */
+    aiThirdFallback: boolean("ai_third_fallback").notNull().default(false),
     fiscalYearStartMonth: smallint("fiscal_year_start_month").notNull().default(4),
     careersEmail: text("careers_email"),
     onboardingStep: text("onboarding_step").notNull().default("profile"),

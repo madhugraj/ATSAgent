@@ -48,7 +48,8 @@ We credit reporters in release notes on request.
   person's click (claimed once); the client never supplies the goal.
 - Secrets: `SECRET_ENCRYPTION_KEY` encrypts stored credentials (AES-256-GCM); OAuth state
   is HMAC-signed with required secrets; no secret values are committed. Every organisation supplies
-  its own AI provider key, and no deployment-level AI key is used as a fallback. That includes the
+  its own AI provider key, and no deployment-level AI key is used as a fallback (sole exception: the
+  third AI try a platform super user may switch on per organisation — see "AI fallback provider"). That includes the
   AI voice for phone screening: the organisation's Google API key or a Vertex AI service-account key
   it uploads (validated, stored encrypted, reported to the browser only as "stored"; saving and
   removing it are audited `ai.voice_credential.save` / `.remove`). The PBX extension the voice
@@ -545,10 +546,15 @@ mandatory document type has been validated.
 - A request fails over at most once, and only on provider-side failures. The
   organisation's own monthly AI limit is never bypassed by failing over, and calls
   that force a config (model test, evals) never fail over.
-- A third try (2026-12-06), only when the secondary also fails over: the organisation's
-  Gemini model on Vertex AI, signed in with the Vertex service account the organisation
-  itself stored (Integrations → AI voice, encrypted). No platform identity or key is ever
-  used; without a stored account there is no third try. `VERTEX_FALLBACK=off` disables it.
+- A third try (2026-12-06, migration 0123), only when the secondary also fails over and only
+  for organisations a platform super user switched on (`organizations.ai_third_fallback`,
+  set by `setOrgAiThirdFallback` behind `requirePlatformAdmin`, audited
+  `platform.org.ai_third_fallback`; off by default): Gemini on Vertex AI, signed in with the
+  Vertex service account the organisation stored (Integrations → AI voice, encrypted), else
+  the platform's Google Cloud account (`VERTEX_PROJECT`, workload identity). This is the one
+  deliberate exception to "no deployment-level AI credential": it is opt-in per organisation
+  by a super user, billed to the platform project, and every request is its own
+  `ai_usage_events` row. `VERTEX_FALLBACK=off` disables it everywhere.
 - Every fallback request is its own `ai_usage_events` row with `served_by_fallback`;
   setting or clearing the fallback is audited (`ai.settings.save`).
 

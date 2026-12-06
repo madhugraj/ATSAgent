@@ -19,6 +19,7 @@ import {
   removePlatformAdmin,
   reviewOrganization,
   setOrganizationStatus,
+  setOrgAiThirdFallback,
   updateOrganizationAsSuperUser,
   type WorkflowProfileRead,
 } from "@/lib/platform.functions";
@@ -29,6 +30,7 @@ import { EmptyState, PageHeader, StatCard } from "@/components/ats";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -69,6 +71,7 @@ function Platform() {
   const addAdmin = useServerFn(addPlatformAdmin);
   const dropAdmin = useServerFn(removePlatformAdmin);
   const setStatus = useServerFn(setOrganizationStatus);
+  const setThird = useServerFn(setOrgAiThirdFallback);
   const review = useServerFn(reviewOrganization);
   const updateOrg = useServerFn(updateOrganizationAsSuperUser);
   const fetchOrgUsers = useServerFn(listOrgUsersAsSuperUser);
@@ -305,6 +308,7 @@ function Platform() {
                   <th className="p-2.5 text-right font-medium">Offers</th>
                   <th className="p-2.5 text-right font-medium">Hires</th>
                   <th className="p-2.5 text-left font-medium">Registered</th>
+                  <th className="p-2.5 text-center font-medium">3rd AI fallback</th>
                   <th className="p-2.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
@@ -337,6 +341,20 @@ function Platform() {
                     <td className="num p-2.5 text-right">{o.hires}</td>
                     <td className="num p-2.5 text-xs text-muted-foreground">
                       {new Date(o.createdAt).toLocaleDateString()}
+                    </td>
+                    <td className="p-2.5 text-center">
+                      <Switch
+                        aria-label={`Third AI fallback for ${o.name}`}
+                        checked={o.aiThirdFallback}
+                        disabled={busy === `ai3:${o.id}`}
+                        onCheckedChange={(on) =>
+                          run(
+                            `ai3:${o.id}`,
+                            () => setThird({ data: { orgId: o.id, on } }),
+                            on ? "Third AI fallback on" : "Third AI fallback off",
+                          )
+                        }
+                      />
                     </td>
                     <td className="p-2.5">
                       <div className="flex justify-end gap-1">
