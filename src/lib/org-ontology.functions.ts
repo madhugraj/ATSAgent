@@ -142,61 +142,61 @@ export const readPoolGaps = createServerFn({ method: "POST" })
     await assertRole(context.userId, context.orgId, [...ROLES]);
     const { and, eq, sql } = await import("drizzle-orm");
     const { profileMatchScores, requisitions } = await import("@db/schema");
-    const rows = await db
-      .select({
-        requisitionId: profileMatchScores.requisitionId,
-        title: requisitions.title,
-        code: requisitions.code,
-        requirements: profileMatchScores.requirements,
-        overall: profileMatchScores.overallScore,
-      })
-      .from(profileMatchScores)
-      .innerJoin(requisitions, eq(requisitions.id, profileMatchScores.requisitionId))
-      .where(
-        and(
-          eq(profileMatchScores.orgId, context.orgId),
-          eq(requisitions.orgId, context.orgId),
-          eq(profileMatchScores.reviewStage, "judged"),
-          sql`${requisitions.status} not in ('closed', 'rejected')`,
-        ),
-      );
-    const byReq = new Map<
-      string,
-      { title: string; code: string; reviewed: number; strong: number; tally: Map<string, number> }
-    >();
-    for (const r of rows) {
-      const g = byReq.get(r.requisitionId) ?? {
+    // Counted in Postgres: the requirement verdicts run to megabytes for a
+    // large pool, and only the per-role tallies are needed.
+    const open = and(
+      eq(profileMatchScores.orgId, context.orgId),
+      eq(requisitions.orgId, context.orgId),
+      eq(profileMatchScores.reviewStage, "judged"),
+      sql`${requisitions.status} not in ('closed', 'rejected')`,
+    );
+    const [roles, tallies] = await Promise.all([
+      db
+        .select({
+          requisitionId: profileMatchScores.requisitionId,
+          title: requisitions.title,
+          code: requisitions.code,
+          reviewed: sql<number>`count(*)::int`,
+          strong: sql<number>`(count(*) filter (where coalesce(${profileMatchScores.overallScore}, 0) >= 70))::int`,
+        })
+        .from(profileMatchScores)
+        .innerJoin(requisitions, eq(requisitions.id, profileMatchScores.requisitionId))
+        .where(open)
+        .groupBy(profileMatchScores.requisitionId, requisitions.title, requisitions.code),
+      db
+        .select({
+          requisitionId: profileMatchScores.requisitionId,
+          requirement: sql<string>`q->>'requirement'`,
+          met: sql<number>`(count(*) filter (where q->>'verdict' = 'met'))::int`,
+        })
+        .from(profileMatchScores)
+        .innerJoin(requisitions, eq(requisitions.id, profileMatchScores.requisitionId))
+        .innerJoin(
+          sql`jsonb_array_elements(case when jsonb_typeof(${profileMatchScores.requirements}) = 'array' then ${profileMatchScores.requirements} else '[]'::jsonb end) as q`,
+          sql`true`,
+        )
+        .where(and(open, sql`q->>'kind' = 'must'`, sql`coalesce(q->>'requirement', '') <> ''`))
+        .groupBy(profileMatchScores.requisitionId, sql`q->>'requirement'`),
+    ]);
+    const byReq = new Map<string, PoolGap[]>();
+    for (const t of tallies) {
+      const list = byReq.get(t.requisitionId) ?? [];
+      list.push({ requirement: t.requirement, met: t.met, metPct: 0 });
+      byReq.set(t.requisitionId, list);
+    }
+    return roles
+      .map((r) => ({
+        requisitionId: r.requisitionId,
         title: r.title,
         code: r.code,
-        reviewed: 0,
-        strong: 0,
-        tally: new Map<string, number>(),
-      };
-      g.reviewed += 1;
-      if ((r.overall ?? 0) >= 70) g.strong += 1;
-      for (const q of r.requirements ?? []) {
-        if (q.kind !== "must" || !q.requirement) continue;
-        g.tally.set(
-          q.requirement,
-          (g.tally.get(q.requirement) ?? 0) + (q.verdict === "met" ? 1 : 0),
-        );
-      }
-      byReq.set(r.requisitionId, g);
-    }
-    return [...byReq.entries()]
-      .map(([requisitionId, g]) => ({
-        requisitionId,
-        title: g.title,
-        code: g.code,
-        reviewed: g.reviewed,
-        strong: g.strong,
-        gaps: [...g.tally.entries()]
-          .map(([requirement, met]) => ({
-            requirement,
-            met,
-            metPct: Math.round((100 * met) / Math.max(1, g.reviewed)),
-          }))
-          .sort((a, b) => a.metPct - b.metPct),
+        reviewed: r.reviewed,
+        strong: r.strong,
+        gaps: (byReq.get(r.requisitionId) ?? [])
+          .map((g) => ({ ...g, metPct: Math.round((100 * g.met) / Math.max(1, r.reviewed)) }))
+          .sort((a, b) => a.metPct - b.metPct || a.requirement.localeCompare(b.requirement)),
       }))
-      .sort((a, b) => (a.gaps[0]?.metPct ?? 100) - (b.gaps[0]?.metPct ?? 100));
+      .sort(
+        (a, b) =>
+          (a.gaps[0]?.metPct ?? 100) - (b.gaps[0]?.metPct ?? 100) || a.title.localeCompare(b.title),
+      );
   });

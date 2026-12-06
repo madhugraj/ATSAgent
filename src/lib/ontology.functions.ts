@@ -21,6 +21,7 @@ import {
   prettyName,
   type OntologyBuild,
   type OntologyDemandRow,
+  type OntologyNode,
   type OntologySourceRow,
 } from "./ontology.server";
 
@@ -268,6 +269,196 @@ export const readTalentBrain = createServerFn({ method: "POST" })
     };
   });
 
+export type RebuildResult = Pick<TalentBrain, "stats" | "diff" | "narrative" | "history">;
+
+/** A skill as the page shows it: the table row plus its detail strip. */
+export type BrainSkill = Pick<
+  OntologyNode,
+  | "slug"
+  | "name"
+  | "category"
+  | "aliases"
+  | "supply"
+  | "demand"
+  | "evidence"
+  | "status"
+  | "firstSeenAt"
+  | "scarcity"
+> & {
+  /** Up to six skills most often found alongside it (reskilling paths). */
+  with: string[];
+};
+
+/**
+ * What the Talent Brain page needs, computed on the server. The full graph runs
+ * to tens of thousands of skills (8.6 MB for 1,500 CVs); the page shows the
+ * twenty most pressured, the fix list and counts, and searches the rest
+ * through talentBrainSkills.
+ */
+export type TalentBrainView = Omit<TalentBrain, "nodes" | "edges" | "diff"> & {
+  /** The fix list's gaps and scarce skills, plus the twenty most pressured. */
+  nodes: BrainSkill[];
+  counts: {
+    active: number;
+    gaps: number;
+    scarce: number;
+    dormant: number;
+    covered: number;
+    /** Some requisition lists skills that the graph knows. */
+    listed: boolean;
+  };
+  newInPeriod: { count: number; names: string[] };
+};
+
+const brainScope = z.enum(["org", "platform"]).default("org");
+
+async function brainFor(
+  context: { userId: string; claims?: { email?: string | null } | null },
+  scope: "org" | "platform",
+) {
+  const access = await requireBrainAccess(context.userId, context.claims?.email ?? null);
+  const platform = scope === "platform" && access.superUser;
+  if (scope === "platform" && !access.superUser) {
+    throw new Error("Cross-organisation view is limited to the product super admin.");
+  }
+  const orgId = platform ? null : access.orgId;
+  if (!platform && !orgId) throw new Error("You are not part of an organisation yet.");
+  const { src, build } = await cachedBuild(orgId);
+  return { access, platform, src, build };
+}
+
+/** Active skills, most pressured first — the order of the page's skills table. */
+const pressuredCache = new WeakMap<OntologyBuild, OntologyNode[]>();
+function pressured(build: OntologyBuild) {
+  let out = pressuredCache.get(build);
+  if (!out) {
+    out = build.nodes
+      .filter((n) => n.status !== "retired")
+      .sort((a, b) => b.scarcity - a.scarcity || b.demand - a.demand || b.supply - a.supply);
+    pressuredCache.set(build, out);
+  }
+  return out;
+}
+
+const neighbourCache = new WeakMap<OntologyBuild, (slug: string) => string[]>();
+function neighbours(build: OntologyBuild) {
+  let fn = neighbourCache.get(build);
+  if (!fn) {
+    const name = new Map(build.nodes.map((n) => [n.slug, n.name]));
+    const bySlug = new Map<string, OntologyBuild["edges"]>();
+    for (const e of build.edges) {
+      for (const k of [e.from, e.to]) {
+        const list = bySlug.get(k) ?? [];
+        list.push(e);
+        bySlug.set(k, list);
+      }
+    }
+    fn = (slug) =>
+      (bySlug.get(slug) ?? [])
+        .slice()
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 6)
+        .map((e) => name.get(e.from === slug ? e.to : e.from) ?? "?");
+    neighbourCache.set(build, fn);
+  }
+  return fn;
+}
+
+function brainSkill(build: OntologyBuild, n: OntologyNode): BrainSkill {
+  return {
+    slug: n.slug,
+    name: n.name,
+    category: n.category,
+    aliases: n.aliases,
+    supply: n.supply,
+    demand: n.demand,
+    evidence: n.evidence,
+    status: n.status,
+    firstSeenAt: n.firstSeenAt,
+    scarcity: n.scarcity,
+    with: neighbours(build)(n.slug),
+  };
+}
+
+export const readTalentBrainView = createServerFn({ method: "POST" })
+  .middleware([requireIdentity])
+  .validator((input: unknown) =>
+    z
+      .object({ scope: brainScope, from: z.string().datetime(), to: z.string().datetime() })
+      .parse(input),
+  )
+  .handler(async ({ data, context }): Promise<TalentBrainView> => {
+    const { access, platform, src, build } = await brainFor(context, data.scope);
+    const active = pressured(build);
+    const asked = active.filter((n) => n.demand > 0);
+    // The fix list names the first six gaps and four scarce skills in graph
+    // order; the table shows the twenty most pressured. Counts cover the rest.
+    const inGraphOrder = build.nodes.filter((n) => n.status !== "retired" && n.demand > 0);
+    const shown = new Map<string, OntologyNode>();
+    for (const n of [
+      ...inGraphOrder.filter((x) => x.supply === 0).slice(0, 6),
+      ...inGraphOrder.filter((x) => x.supply > 0 && x.scarcity >= 70).slice(0, 4),
+      ...active.slice(0, 20),
+    ])
+      shown.set(n.slug, n);
+    const from = Date.parse(data.from),
+      to = Date.parse(data.to);
+    const fresh = build.nodes.filter((n) => {
+      const t = Date.parse(n.firstSeenAt);
+      return t >= from && t <= to;
+    });
+    // diff lists every added slug (11k on a large pool); the page does not show it.
+    const { nodes: _nodes, edges: _edges, diff: _diff, ...rest } = build;
+    return {
+      ...rest,
+      nodes: [...shown.values()].map((n) => brainSkill(build, n)),
+      counts: {
+        active: active.length,
+        gaps: asked.filter((n) => n.supply === 0).length,
+        scarce: asked.filter((n) => n.supply > 0 && n.scarcity >= 70).length,
+        dormant: active.filter((n) => n.status === "dormant").length,
+        covered: asked.filter((n) => n.supply >= n.demand).length,
+        listed: asked.length > 0,
+      },
+      newInPeriod: { count: fresh.length, names: fresh.slice(0, 8).map((n) => n.name) },
+      scope: platform ? "platform" : "org",
+      orgName: platform ? "All organisations" : access.orgName,
+      builtAt: src.snapshots[0]?.createdAt.toISOString() ?? null,
+      history: history(src.snapshots),
+      narrative: null,
+    };
+  });
+
+/** The skills table beyond the top twenty: search by name, family or alias, paged. */
+export const talentBrainSkills = createServerFn({ method: "POST" })
+  .middleware([requireIdentity])
+  .validator((input: unknown) =>
+    z
+      .object({
+        scope: brainScope,
+        q: z.string().max(100).default(""),
+        offset: z.number().int().min(0).default(0),
+        limit: z.number().int().min(1).max(200).default(100),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }): Promise<{ total: number; rows: BrainSkill[] }> => {
+    const { build } = await brainFor(context, data.scope);
+    const needle = data.q.trim().toLowerCase();
+    const matches = needle
+      ? pressured(build).filter(
+          (n) =>
+            n.name.toLowerCase().includes(needle) ||
+            n.category.toLowerCase().includes(needle) ||
+            n.aliases.some((a) => a.toLowerCase().includes(needle)),
+        )
+      : pressured(build);
+    return {
+      total: matches.length,
+      rows: matches.slice(data.offset, data.offset + data.limit).map((n) => brainSkill(build, n)),
+    };
+  });
+
 /**
  * Rebuild and persist the ontology: canonicalise skills with the configured model,
  * store nodes/edges/evidence, then record a snapshot so growth and shrink are auditable.
@@ -275,7 +466,7 @@ export const readTalentBrain = createServerFn({ method: "POST" })
 export const rebuildTalentBrain = createServerFn({ method: "POST" })
   .middleware([requireIdentity])
   .validator((input: unknown) => z.object({}).parse(input ?? {}))
-  .handler(async ({ context }): Promise<TalentBrain> => {
+  .handler(async ({ context }): Promise<RebuildResult> => {
     const email = context.claims?.email ?? null;
     const access = await requireBrainAccess(context.userId, email);
     const orgId = access.orgId;
@@ -434,14 +625,12 @@ export const rebuildTalentBrain = createServerFn({ method: "POST" })
       .orderBy(desc(ontologySnapshots.createdAt))
       .limit(12);
 
+    // The page reloads its view; the full graph runs to megabytes on a large pool.
     return {
-      ...build,
+      stats: build.stats,
       diff: { ...build.diff, retired: [...new Set([...build.diff.retired, ...gone])] },
-      scope: "org",
-      orgName: access.orgName,
-      builtAt: now.toISOString(),
-      history: history(snaps),
       narrative,
+      history: history(snaps),
     };
   });
 
