@@ -2440,12 +2440,14 @@ export const candidateConcepts = pgTable(
   "candidate_concepts",
   {
     ...candidateRefs(),
+    // Null for a label found in the CV text outside any claim (migration 0124).
+    claimId: uuid("claim_id").references(() => candidateClaims.id, { onDelete: "cascade" }),
     conceptId: uuid("concept_id")
       .notNull()
       .references(() => thesaurusConcepts.id, { onDelete: "cascade" }),
     term: text("term").notNull(),
     strength: text("strength").$type<"demonstrated" | "listed" | "inferred">().notNull(),
-    source: text("source").$type<"claim" | "ai" | "competency" | "meaning">().notNull(),
+    source: text("source").$type<"claim" | "ai" | "competency" | "meaning" | "label">().notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.candidateId, t.conceptId] }),

@@ -280,11 +280,12 @@ const JUDGE_CLAIMS_CAP = 120;
 /* ------------------------------------------------------------ inputs */
 
 export type IndexHit = {
-  claimId: string;
+  /** Null when the concept's label was found in the CV text outside any claim. */
+  claimId: string | null;
   versionId: string;
   term: string;
   strength: keyof typeof STRENGTH_WEIGHT;
-  source: "claim" | "ai" | "competency" | "meaning";
+  source: "claim" | "ai" | "competency" | "meaning" | "label";
 };
 
 /**
@@ -292,7 +293,7 @@ export type IndexHit = {
  * the CV, or both (a hit either way). Set by the recall gate to compare paths.
  */
 export const MATCHING = {
-  by: (process.env["CONCEPT_INDEX"] === "on" ? "both" : "words") as "index" | "words" | "both",
+  by: (process.env["CONCEPT_INDEX"] !== "off" ? "both" : "words") as "index" | "words" | "both",
 };
 
 export type PoolCandidate = {
@@ -399,8 +400,13 @@ export function coarseScore(
         const h = c.concepts.get(id);
         if (!h) continue;
         const comp = h.source === "competency";
-        const w = STRENGTH_WEIGHT[h.strength] * (comp ? DERIVED.weight : 1);
         if (!comp) literal = true;
+        // CV text outside any claim: weighed like words' text-only hit, nothing to cite.
+        if (!h.claimId) {
+          best = Math.max(best, TEXT_ONLY_WEIGHT);
+          continue;
+        }
+        const w = STRENGTH_WEIGHT[h.strength] * (comp ? DERIVED.weight : 1);
         if (w > best) {
           best = w;
           const cl = c.claims.find((x) => x.id === h.claimId);

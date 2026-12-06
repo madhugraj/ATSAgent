@@ -197,7 +197,7 @@ Where the index still misses what words find (817 must-have hits):
   (a TOGAF architect counted for "customer-facing"; "MS Office" hit by a line
   about CloudRAN projects); the AI review then rates the CV on everything else.
 
-Switch for local testing: `CONCEPT_INDEX=on` makes search (`keywordSql`,
+Switch (on by default since §9; `CONCEPT_INDEX=off` reverts): search (`keywordSql`,
 Talent pool filter) and matching read the index alongside words.
 
 Next: computed facts (years per domain, shifts, degree) from the parsed CV;
@@ -245,3 +245,40 @@ link reaches the bar — and files them like any skill: one standard name, its
 spellings and abbreviations (RNN → Recurrent Neural Network), ordinary words
 hidden. The sweep then embeds the new concepts and rebuilds the concept index,
 so search, matching and the ontology see them at once.
+
+## 9. One search path everywhere, 2026-12-06 — switched on
+
+**Decision:** search, the Talent pool, Aditi, matching and the organisation map
+read **words and the concept index together** (a hit either way) by default.
+`CONCEPT_INDEX=off` falls back to words only.
+
+Pilot tenant, 545 CVs the AI review rated good:
+
+| Path                        | Good CVs found | AI reviews | Reviews per good CV |
+| --------------------------- | -------------: | ---------: | ------------------: |
+| Words                       |            461 |      2,889 |                6.27 |
+| Index only (§8)             |            269 |        657 |                2.44 |
+| Index only, with label pass |            326 |        855 |                2.62 |
+| **Words + index (shipped)** |        **461** |  **3,028** |    **6.57 (+7.3%)** |
+
+The cost is measured against 6.12, accepted when competencies shipped (§6); the
+recall gate baseline is re-accepted at this state.
+
+**Label pass (migration 0124):** the index rebuild also records a requirement
+concept's own label found as a whole phrase in a claim or in the CV text and
+skills list (source `label`; a CV-text hit has no claim and weighs like words'
+text-only hit). No AI, one hash lookup per word sequence: the whole tenant
+rebuilds in about 9 s.
+
+**Agreement:** the recall gate's matching side now reads the requirement's
+concept as search does (it measured words only before). Search, Aditi's CV
+count and the Talent pool return identical CVs for 17 fixed searches (RAN,
+LSTM, RNN, K8s, CI/CD, …).
+
+**Why index alone still finds less:** of the remaining must-have hits words
+make and the index does not, 159 are spoken-language requirements (languages
+are facts, not index concepts) and most of the rest are loose word hits that
+are not evidence ("project", "engineering", "24", "go", "design", "safe"), or
+labels the glossary hides as too ambiguous alone ("Agile"). Closing that gap
+means computed facts (languages, years per domain, shifts) — the next step —
+not copying words' loose hits into the index.

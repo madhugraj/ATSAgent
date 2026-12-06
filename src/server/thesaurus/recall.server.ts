@@ -134,6 +134,8 @@ export async function measureRecall(
         terms: r?.terms ?? [term.toLowerCase()],
         exact: r?.exact ?? [],
         byLang: r?.byLang ?? {},
+        // the concept too, so matching reads the index exactly as search does
+        ...(r?.concepts ? { concepts: r.concepts } : {}),
       },
     ];
     // Words only: a competency read from the work is the meaning layer, not

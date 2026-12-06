@@ -1277,6 +1277,7 @@ erDiagram
 | `candidate_competency_runs` | `candidate_id` | `candidates` | cascade |
 | `candidate_competency_runs` | `org_id` | `organizations` | cascade |
 | `candidate_competency_runs` | `version_id` | `candidate_cv_versions` | cascade |
+| `candidate_concepts` | `claim_id` | `candidate_claims` | cascade |
 | `candidate_concepts` | `concept_id` | `thesaurus_concepts` | cascade |
 | `candidate_cv_versions` | `candidate_id` | `candidates` | cascade |
 | `candidate_cv_versions` | `org_id` | `organizations` | cascade |
@@ -1620,7 +1621,7 @@ erDiagram
 | `candidate_claims` | — | 13 | — |
 | `candidate_competencies` | — | 9 | — |
 | `candidate_competency_runs` | — | 6 | — |
-| `candidate_concepts` | — | 4 | — |
+| `candidate_concepts` | — | 5 | — |
 | `candidate_cv_versions` | — | 15 | — |
 | `candidate_formatted_cvs` | — | 12 | — |
 | `candidate_identity_keys` | — | 7 | — |

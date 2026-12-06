@@ -266,7 +266,147 @@ export async function rebuildIndex(orgId: string, candidateIds?: string[]) {
       ) x
       order by x.candidate_id, x.concept_id, x.rank desc,
         (x.source = 'competency'), (x.source = 'meaning')`);
+    const hits = await labelHits(orgId, candidateIds);
+    for (let i = 0; i < hits.length; i += 2000) {
+      const part = hits.slice(i, i + 2000);
+      await tx.execute(sql`
+        insert into candidate_concepts
+          (org_id, candidate_id, concept_id, claim_id, version_id, term, strength, source)
+        values ${sql.join(
+          part.map(
+            (h) =>
+              sql`(${orgId}::uuid, ${h.candidateId}::uuid, ${h.conceptId}::uuid, ${h.claimId}::uuid, ${h.versionId}::uuid, ${h.term}, ${h.strength}, 'label')`,
+          ),
+          sql`, `,
+        )}
+        on conflict (candidate_id, concept_id) do nothing`);
+    }
   });
+}
+
+/** Words of a text as label-comparable tokens (keeps C++, CI/CD, Node.js whole). */
+export function labelTokens(text: string): string[] {
+  return (
+    text
+      .normalize("NFD")
+      .replace(/\p{M}+/gu, "")
+      .match(/[\p{L}\p{N}][\p{L}\p{N}+#./&-]*/gu) ?? []
+  ).map((t) => t.replace(/[./&-]+$/, ""));
+}
+
+/**
+ * A requirement concept's own label found as a whole phrase in a claim of the
+ * latest accepted CV — what words would find, without AI. Case-sensitive labels
+ * (abbreviations) match their exact case only. One hash lookup per word
+ * sequence, so the whole tenant takes seconds.
+ */
+export async function labelHits(orgId: string, candidateIds?: string[]) {
+  const labels = rowsOf<{ concept_id: string; text: string; case_sensitive: boolean }>(
+    await db.execute(sql`
+      select distinct l.concept_id, l.text, l.case_sensitive
+      from thesaurus_labels l
+      join requirement_concepts rc on rc.concept_id = l.concept_id and rc.org_id = ${orgId}::uuid
+      join thesaurus_concepts c on c.id = l.concept_id and c.kind not in ('organisation', 'language')
+      where (l.org_id = ${orgId}::uuid or l.org_id is null) and ${USABLE_L}
+        and length(l.text) >= 2`),
+  );
+  const ci = new Map<string, Set<string>>();
+  const cs = new Map<string, Set<string>>();
+  let maxN = 1;
+  for (const l of labels) {
+    const toks = labelTokens(l.text);
+    if (!toks.length) continue;
+    maxN = Math.max(maxN, toks.length);
+    const map = l.case_sensitive ? cs : ci;
+    const key = l.case_sensitive ? toks.join(" ") : toks.join(" ").toLowerCase();
+    const set = map.get(key) ?? new Set<string>();
+    set.add(l.concept_id);
+    map.set(key, set);
+  }
+  maxN = Math.min(maxN, 6);
+  if (!ci.size && !cs.size) return [];
+  const only = candidateIds
+    ? sql`and c.candidate_id = any(${`{${candidateIds.join(",")}}`}::uuid[])`
+    : sql``;
+  const claims = rowsOf<{
+    id: string;
+    candidate_id: string;
+    version_id: string;
+    text: string;
+    strength: Strength;
+  }>(
+    await db.execute(sql`
+      select c.id, c.candidate_id, c.version_id, c.normalised_value || ' ' || c.passage as text,
+        c.evidence_strength as strength
+      from candidate_claims c
+      join lateral (
+        select v.id from candidate_cv_versions v
+        where v.org_id = c.org_id and v.candidate_id = c.candidate_id and v.accepted
+        order by v.created_at desc limit 1) v on v.id = c.version_id
+      where c.org_id = ${orgId}::uuid ${only}`),
+  );
+  const best = new Map<
+    string,
+    {
+      candidateId: string;
+      conceptId: string;
+      claimId: string | null;
+      versionId: string;
+      term: string;
+      strength: Strength;
+    }
+  >();
+  // The CV text and skills list, outside any claim: listed, nothing to cite.
+  const texts = rowsOf<{ candidate_id: string; version_id: string; text: string }>(
+    await db.execute(sql`
+      select c.id as candidate_id, v.id as version_id,
+        left(coalesce(c.resume_text, ''), 30000) || ' ' || array_to_string(coalesce(c.skills, '{}'), ' · ') as text
+      from candidates c
+      join lateral (
+        select v.id from candidate_cv_versions v
+        where v.org_id = c.org_id and v.candidate_id = c.id and v.accepted
+        order by v.created_at desc limit 1) v on true
+      where c.org_id = ${orgId}::uuid and c.merged_into_id is null
+        ${candidateIds ? sql`and c.id = any(${`{${candidateIds.join(",")}}`}::uuid[])` : sql``}`),
+  );
+  const all: {
+    id: string | null;
+    candidate_id: string;
+    version_id: string;
+    text: string;
+    strength: Strength;
+  }[] = [...claims, ...texts.map((t) => ({ ...t, id: null, strength: "listed" as Strength }))];
+  for (const cl of all) {
+    const whole = labelTokens(cl.text);
+    // Also the parts of joined words ("Agile/Scrum" → Agile, Scrum); CI/CD still matches whole.
+    const parts = whole.flatMap((t) => t.split(/[/&]+/).filter(Boolean));
+    for (const toks of parts.length === whole.length ? [whole] : [whole, parts]) {
+      const lower = toks.map((t) => t.toLowerCase());
+      for (let i = 0; i < toks.length; i++) {
+        for (let n = 1; n <= maxN && i + n <= toks.length; n++) {
+          const exact = toks.slice(i, i + n).join(" ");
+          const found = [
+            ...(cs.get(exact) ?? []),
+            ...(ci.get(lower.slice(i, i + n).join(" ")) ?? []),
+          ];
+          for (const conceptId of found) {
+            const k = `${cl.candidate_id}|${conceptId}`;
+            const prev = best.get(k);
+            if (prev && STRENGTH_RANK[prev.strength] >= STRENGTH_RANK[cl.strength]) continue;
+            best.set(k, {
+              candidateId: cl.candidate_id,
+              conceptId,
+              claimId: cl.id,
+              versionId: cl.version_id,
+              term: exact.slice(0, 200),
+              strength: cl.strength,
+            });
+          }
+        }
+      }
+    }
+  }
+  return [...best.values()];
 }
 
 /** Candidates whose terms are missing or from an older CV version. */
@@ -316,21 +456,21 @@ export async function conceptsFor(orgId: string, candidateIds: string[]) {
   const out: {
     candidateId: string;
     conceptId: string;
-    claimId: string;
+    claimId: string | null;
     versionId: string;
     term: string;
     strength: Strength;
-    source: "claim" | "ai" | "competency" | "meaning";
+    source: "claim" | "ai" | "competency" | "meaning" | "label";
   }[] = [];
   for (let i = 0; i < candidateIds.length; i += 1000) {
     const part = rowsOf<{
       candidate_id: string;
       concept_id: string;
-      claim_id: string;
+      claim_id: string | null;
       version_id: string;
       term: string;
       strength: Strength;
-      source: "claim" | "ai" | "competency" | "meaning";
+      source: "claim" | "ai" | "competency" | "meaning" | "label";
     }>(
       await db.execute(sql`
         select candidate_id, concept_id, claim_id, version_id, term, strength, source

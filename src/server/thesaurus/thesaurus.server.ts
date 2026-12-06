@@ -1490,11 +1490,13 @@ export async function expandKeyword(orgId: string, keyword: string): Promise<Key
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Search reads the concept index once it finds at least what words find on the
- * recall gate (docs/search-meaning-study.md §7). Switched with matching
- * (MATCHING in profile-match.server.ts) so both paths agree.
+ * Search reads the concept index alongside words (a hit either way). On by
+ * default since 2026-12-06: words + index find every good CV words find for
+ * +3% reviews (docs/search-meaning-study.md §9). CONCEPT_INDEX=off falls back
+ * to words. Switched with matching (MATCHING in profile-match.server.ts) so
+ * every surface agrees.
  */
-export const INDEX_SEARCH = { on: process.env["CONCEPT_INDEX"] === "on" };
+export const INDEX_SEARCH = { on: process.env["CONCEPT_INDEX"] !== "off" };
 
 /** SQL: the candidate's CV text or skills mention the keyword in any of its forms. */
 export function keywordSql(k: Keyword) {
