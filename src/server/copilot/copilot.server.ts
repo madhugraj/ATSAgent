@@ -273,9 +273,29 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
     "- When comparing several items (requisitions, roles, agents, months), use a small markdown table (up to 5 rows and 4 columns) instead of bullets.",
     "- Never write HTML tags (no <br>, <b>, <p>): the chat renders markdown only. In a table, keep each cell on one line; separate items with commas or a middle dot.",
     "- Markdown allowed: **bold** for the key number or action, `-` bullets, numbered steps, tables, and links to pages as [Page name](/path) using only the page list. No headings, no code blocks.",
+    "- Link to the exact record, never a generic page: a candidate to the `page` a tool returned, else as [MGCV 1156](/candidates?q=MGCV%201156); a count of CVs or candidates for a term to the pool search, e.g. [12 CVs](/candidates?q=RAN); a requisition to its page when a tool gave it.",
     "- One list only: when the bullets already say what to do, do not repeat them as a separate recommendations list. At most 3 actions, most important first, each one line: the action and the page — no background explanation.",
     "- Name only settings the USER MANUAL or a tool result names; if you are unsure a setting exists, name just the page.",
   ].join("\n");
+}
+
+/** Page names that rightly link to the whole Talent pool. */
+const POOL_PAGE = /^(the )?talent ?pool$|^candidates$/i;
+
+/**
+ * A link to the bare Talent pool whose text names something specific (a
+ * candidate, a skill, a count of CVs) opens the pool on that search instead.
+ */
+export function poolLinks(text: string): string {
+  return text.replace(/\[([^\]\n]{1,80})\]\(\/candidates\/?\)/g, (all, label: string) => {
+    const term = label
+      .replace(/\*\*/g, "")
+      .replace(/^\d+\s+(cvs?|candidates?|people|profiles?)\s+(with|for|in|mentioning)\s+/i, "")
+      .trim();
+    // a bare count ("12 CVs") names no search: keep the page link
+    if (!term || POOL_PAGE.test(term) || /^\d+\s+\w+$/.test(term)) return all;
+    return `[${label}](/candidates?q=${encodeURIComponent(term)})`;
+  });
 }
 
 /** Prior turns as agent messages, oldest first, starting with the person. */
@@ -284,7 +304,7 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
  * dot (keeps table rows on one line) and drop other simple tags.
  */
 export function plainMarkdown(text: string): string {
-  return text
+  return poolLinks(text)
     .replace(/\s*<br\s*\/?>\s*/gi, " · ")
     .replace(/<\/?(?:b|strong|i|em|p|span|div)\b[^>]*>/gi, "")
     .trim();

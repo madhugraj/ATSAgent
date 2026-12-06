@@ -430,4 +430,17 @@ describe("copilot answers are plain markdown", () => {
       "| 42.8 yrs · Swindon, UK | RAN |",
     );
   });
+
+  test("a bare Talent pool link naming something opens that search", async () => {
+    const { poolLinks } = await import("../src/server/copilot/copilot.server");
+    expect(poolLinks("see [MGCV 1156](/candidates)")).toBe(
+      "see [MGCV 1156](/candidates?q=MGCV%201156)",
+    );
+    expect(poolLinks("[12 CVs with RAN](/candidates)")).toBe(
+      "[12 CVs with RAN](/candidates?q=RAN)",
+    );
+    expect(poolLinks("open [Talent pool](/candidates)")).toBe("open [Talent pool](/candidates)");
+    expect(poolLinks("[12 CVs](/candidates)")).toBe("[12 CVs](/candidates)");
+    expect(poolLinks("[MGCV 1156](/candidates/abc)")).toBe("[MGCV 1156](/candidates/abc)");
+  });
 });

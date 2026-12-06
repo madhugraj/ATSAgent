@@ -74,6 +74,11 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 export const Route = createFileRoute("/candidates/")({
+  // ?q= opens the pool on a search (links from Aditi and the Talent Brain)
+  validateSearch: (s: Record<string, unknown>): { q?: string } =>
+    s["q"] === undefined || s["q"] === null || s["q"] === ""
+      ? {}
+      : { q: String(s["q"]).slice(0, 120) },
   beforeLoad: requireRouteCapability,
   head: () => ({
     meta: [
@@ -233,7 +238,11 @@ function Candidates() {
     staleTime: 300_000,
   });
 
-  const [q, setQ] = useState("");
+  const linked = Route.useSearch();
+  const [q, setQ] = useState(linked.q ?? "");
+  useEffect(() => {
+    if (linked.q !== undefined) setQ(linked.q);
+  }, [linked.q]);
   const [view, setView] = useState<ViewId>("all");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [reqFilter, setReqFilter] = useState("all");
@@ -872,7 +881,16 @@ function Candidates() {
       ) : pool.isPending ? (
         <p className="p-6 text-sm text-muted-foreground">Loading the talent pool…</p>
       ) : filtered.length === 0 ? (
-        <EmptyState title="No candidates match" hint="Change the view or clear the filters." />
+        q ? (
+          <div className="panel flex flex-col items-center gap-2 p-10 text-center">
+            <p className="font-medium">No candidates match “{q}”</p>
+            <Button size="sm" variant="outline" onClick={() => setQ("")}>
+              Clear search
+            </Button>
+          </div>
+        ) : (
+          <EmptyState title="No candidates match" hint="Change the view or clear the filters." />
+        )
       ) : (
         <div className="panel flex flex-col overflow-hidden lg:h-[calc(100dvh-15rem)] lg:min-h-[540px] lg:flex-row">
           {/* Left: focused candidate list */}
