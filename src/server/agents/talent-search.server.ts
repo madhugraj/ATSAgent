@@ -294,6 +294,8 @@ export async function searchPoolBySkills(
         )})`,
       ),
     )
+    // A fixed order, so the same 500 are read every time on a broad search.
+    .orderBy(candidates.id)
     .limit(500);
   const matches = rankPool(
     pool.map((p) => ({

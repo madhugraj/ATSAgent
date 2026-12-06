@@ -10,7 +10,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -152,6 +152,13 @@ async function conceptByLabel(orgId: string, text: string): Promise<string | nul
         sql`${thesaurusLabels.trust} <> 'blocked'`,
       ),
     )
+    // Fixed order, so a label two concepts share always names the same one:
+    // a person's approval first, then the most evidence.
+    .orderBy(
+      sql`(${thesaurusLabels.trust} = 'approved') desc`,
+      desc(thesaurusLabels.evidence),
+      thesaurusLabels.conceptId,
+    )
     .limit(5);
   const hit = rows.find((r) => !r.cs || r.t === text.trim());
   if (hit) return hit.id;
@@ -164,6 +171,7 @@ async function conceptByLabel(orgId: string, text: string): Promise<string | nul
         sql`lower(${thesaurusConcepts.label}) = ${text.trim().toLowerCase()}`,
       ),
     )
+    .orderBy(thesaurusConcepts.id)
     .limit(1);
   return c?.id ?? null;
 }
@@ -456,25 +464,29 @@ type LabelRow = {
 
 async function labelsFor(orgId: string, conceptIds: string[]): Promise<LabelRow[]> {
   if (!conceptIds.length) return [];
-  return db
-    .select({
-      conceptId: thesaurusLabels.conceptId,
-      text: thesaurusLabels.text,
-      textNorm: thesaurusLabels.textNorm,
-      lang: thesaurusLabels.lang,
-      type: thesaurusLabels.type,
-      caseSensitive: thesaurusLabels.caseSensitive,
-      trust: thesaurusLabels.trust,
-      source: thesaurusLabels.source,
-    })
-    .from(thesaurusLabels)
-    .where(
-      and(
-        inArray(thesaurusLabels.conceptId, conceptIds),
-        or(eq(thesaurusLabels.orgId, orgId), isNull(thesaurusLabels.orgId)),
-        isNull(thesaurusLabels.clientId),
-      ),
-    );
+  return (
+    db
+      .select({
+        conceptId: thesaurusLabels.conceptId,
+        text: thesaurusLabels.text,
+        textNorm: thesaurusLabels.textNorm,
+        lang: thesaurusLabels.lang,
+        type: thesaurusLabels.type,
+        caseSensitive: thesaurusLabels.caseSensitive,
+        trust: thesaurusLabels.trust,
+        source: thesaurusLabels.source,
+      })
+      .from(thesaurusLabels)
+      .where(
+        and(
+          inArray(thesaurusLabels.conceptId, conceptIds),
+          or(eq(thesaurusLabels.orgId, orgId), isNull(thesaurusLabels.orgId)),
+          isNull(thesaurusLabels.clientId),
+        ),
+      )
+      // Fixed order: callers keep the first N terms, which must be the same N every time.
+      .orderBy(desc(thesaurusLabels.evidence), thesaurusLabels.textNorm, thesaurusLabels.text)
+  );
 }
 
 /** Fold a concept's labels into search terms. */
