@@ -6,15 +6,12 @@
  * people who fit it are already in the pool, before anyone opens a
  * requisition. Neither tool changes anything; a person decides what happens.
  */
-import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 
-import { db } from "../db";
-import { candidates } from "@db/schema";
 import { findRoleProfile } from "@/lib/org-ontology";
 import { loadOntology } from "../org-ontology.server";
 import { registerTool } from "./registry";
-import { searchPoolBySkills } from "./talent-search.server";
+import { poolSkillSearch } from "../candidates/pool-skill-search.server";
 
 export function registerOntologyTools(): void {
   registerTool({
@@ -57,8 +54,11 @@ export function registerOntologyTools(): void {
 /**
  * Strong and partial fits for a role in the talent pool, how many are
  * internal and the best five. Shared by the agent tool above and the HR
- * copilot. Candidate names and reasons are third-party text: callers must
- * fence them as untrusted before they reach a prompt.
+ * copilot, on the same deterministic search as cv_keyword_search
+ * (src/server/candidates/pool-skill-search.server.ts): the skills are read
+ * through the thesaurus only, the whole pool is counted, and the title is a
+ * label — the same skills and filters always give the same numbers and names.
+ * Candidate names are third-party text: callers fence them as untrusted.
  */
 export async function talentAvailability(
   orgId: string,
@@ -70,53 +70,28 @@ export async function talentAvailability(
     location?: string | undefined;
   },
 ) {
-  const res = await searchPoolBySkills(
-    orgId,
-    {
-      title: i.title,
-      mustHave: i.skills,
-      location: i.location ?? null,
-      experienceMin: i.experienceMin ?? 0,
-      experienceMax: i.experienceMax ?? 40,
-    },
-    50,
-  );
-  const total = Math.max(res.searchedFor.length, 1);
-  const scored = res.matches.map((m) => ({
-    ...m,
-    coverage: (m.skillHits.length + m.textHits.length) / total,
-  }));
-  const fitting = scored.filter((m) => m.coverage >= 0.5);
-  const internal = fitting.length
-    ? await db
-        .select({ id: candidates.id })
-        .from(candidates)
-        .where(
-          and(
-            eq(candidates.orgId, orgId),
-            eq(candidates.isInternal, true),
-            inArray(
-              candidates.id,
-              fitting.map((m) => m.candidateId),
-            ),
-          ),
-        )
-    : [];
-  const internalIds = new Set(internal.map((r) => r.id));
+  const res = await poolSkillSearch(orgId, {
+    skills: i.skills,
+    match: "most",
+    experienceMin: i.experienceMin,
+    experienceMax: i.experienceMax,
+    location: i.location,
+    limit: 5,
+  });
   return {
-    searchedFor: res.searchedFor.map((g) => g.skill),
-    strong: scored.filter((m) => m.coverage >= 0.8).length,
-    partial: scored.filter((m) => m.coverage >= 0.5 && m.coverage < 0.8).length,
-    internal: fitting.filter((m) => internalIds.has(m.candidateId)).length,
-    best: fitting
-      .sort((a, b) => b.coverage - a.coverage || b.score - a.score)
-      .slice(0, 5)
-      .map((m) => ({
-        candidateId: m.candidateId,
-        name: m.name,
-        coverage: `${Math.round(m.coverage * 100)}%`,
-        internal: internalIds.has(m.candidateId),
-        why: m.why,
-      })),
+    searchedFor: res.searchedAs.map((s) => s.keyword),
+    searchedAs: res.searchedAs,
+    filters: res.filters,
+    strong: res.strong,
+    partial: res.partial,
+    internal: res.internal,
+    best: res.rows.map((m) => ({
+      candidateId: m.candidateId,
+      name: m.name,
+      coverage: `${Math.round(m.coverage * 100)}%`,
+      experienceYears: m.experienceYears,
+      internal: m.internal,
+      why: `shows ${m.matched.join(", ")}`,
+    })),
   };
 }

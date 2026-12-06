@@ -8,6 +8,7 @@ import { and, eq, isNotNull, ne, or, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import { candidates } from "@db/schema";
 import { CV_LANGUAGE_NAMES, cvLanguageCode, detectCvLanguage } from "./cv-language";
+import { poolSkillSearch, type PoolSkillQuery } from "./pool-skill-search.server";
 
 /** Re-detect the CV language of every candidate in the org whose text changed. */
 export async function refreshCvLanguages(orgId: string): Promise<number> {
@@ -98,48 +99,31 @@ export async function cvLanguageSearch(
 }
 
 /**
- * CVs in the talent pool that mention every keyword, read through the
- * organisation thesaurus ("RAN" also finds Radio Access Network; abbreviations
- * match as written). Counts, how they split by CV language, and a few examples.
+ * CVs in the talent pool that mention the keywords (every one by default),
+ * read through the organisation thesaurus ("RAN" also finds Radio Access
+ * Network; abbreviations match as written). The true count, how it splits by
+ * CV language, and one page of the CVs in a fixed order — the same question
+ * always gives the same answer (src/server/candidates/pool-skill-search.server.ts).
  */
-export async function cvKeywordSearch(orgId: string, i: { keywords: string[] }) {
-  const keywords = i.keywords
-    .map((k) => k.trim())
-    .filter(Boolean)
-    .slice(0, 6);
-  const { expandKeyword, keywordSql } = await import("../thesaurus/thesaurus.server");
-  const expanded = await Promise.all(keywords.map((k) => expandKeyword(orgId, k)));
-  const where = and(
-    eq(candidates.orgId, orgId),
-    isNull(candidates.mergedIntoId),
-    ...expanded.map(keywordSql),
-  );
-  const split = await db
-    .select({ lang: candidates.cvLanguage, n: sql<number>`count(*)::int` })
-    .from(candidates)
-    .where(where)
-    .groupBy(candidates.cvLanguage);
-  const examples = await db
-    .select({
-      candidateId: candidates.id,
-      name: candidates.fullName,
-      location: candidates.location,
-      experienceYears: candidates.experienceYears,
-    })
-    .from(candidates)
-    .where(where)
-    .orderBy(sql`${candidates.experienceYears} desc nulls last`)
-    .limit(10);
+export async function cvKeywordSearch(
+  orgId: string,
+  i: Omit<PoolSkillQuery, "skills"> & { keywords: string[] },
+) {
+  const res = await poolSkillSearch(orgId, { ...i, skills: i.keywords });
   return {
-    searchedAs: expanded.map((k) => ({
-      keyword: k.asked,
-      means: k.concept,
-      forms: [...k.exact, ...k.texts].slice(0, 8),
+    searchedAs: res.searchedAs,
+    match: res.match,
+    filters: res.filters,
+    cvs: res.total,
+    byCvLanguage: res.byCvLanguage,
+    offset: res.offset,
+    nextOffset: res.nextOffset,
+    candidates: res.rows.map((r) => ({
+      candidateId: r.candidateId,
+      name: r.name,
+      experienceYears: r.experienceYears,
+      location: r.location,
+      shows: r.matched,
     })),
-    cvs: split.reduce((s, x) => s + x.n, 0),
-    byCvLanguage: Object.fromEntries(
-      split.map((s) => [s.lang ? (CV_LANGUAGE_NAMES[s.lang] ?? s.lang) : "unclear", s.n]),
-    ),
-    examples,
   };
 }

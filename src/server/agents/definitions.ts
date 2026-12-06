@@ -39,7 +39,10 @@ export function registerPhase1Agents(): void {
     // 1.3.4: request_approval gained the shortlist subject (tool contract); no behaviour change.
     // 1.3.5: check_talent_availability reads skills through the organisation thesaurus
     // (abbreviations match as written, RAN finds Radio Access Network); same contract.
-    version: "1.3.5",
+    // 1.3.6: check_talent_availability is deterministic — skills read through the thesaurus
+    // only (no AI expansion), the whole pool counted (no top-50 cap), the title only a label;
+    // same contract, same numbers and names for the same skills and filters.
+    version: "1.3.6",
     owner: "hr_head",
     responsibility:
       "Turns a person's request into work for the specialist agents and starts them only after the person confirms.",

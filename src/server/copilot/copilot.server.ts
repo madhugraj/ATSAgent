@@ -149,27 +149,52 @@ export const COPILOT_TOOLS: CopilotTool[] = [
   {
     name: "talent_availability",
     description:
-      "How many people in the talent pool fit a role (strong / partial, how many internal) and the best five by name. Give the title and must-have skills.",
+      'How many people in the talent pool fit a role by skill coverage: strong (at least 80% of the skills), partial (50–79%), how many of them are internal, and the best five by name. Counts the whole pool; the title is only a label. Give the must-have skills in the person\'s own words, and minimum/maximum years and location as filters. For the full list, use cv_keyword_search with match "most" (the same people as strong + partial).',
     input: z.object({
       title: z.string().min(2).max(120),
       skills: z.array(z.string().min(1).max(80)).min(1).max(12),
+      experienceMin: z.number().min(0).max(60).optional(),
+      experienceMax: z.number().min(0).max(60).optional(),
       location: z.string().max(120).optional(),
     }),
     allowed: (s) => s.pool,
     untrusted: true,
-    run: (ctx, i: { title: string; skills: string[]; location?: string }) =>
-      talentAvailability(ctx.orgId, i),
+    run: (
+      ctx,
+      i: {
+        title: string;
+        skills: string[];
+        experienceMin?: number;
+        experienceMax?: number;
+        location?: string;
+      },
+    ) => talentAvailability(ctx.orgId, i),
   },
   {
     name: "cv_keyword_search",
     description:
-      "How many CVs in the talent pool mention a skill, technology, certification or term (every keyword given), in any language, read through the organisation's glossary — so an abbreviation also finds its full name (RAN → Radio Access Network) and vice versa. Returns the count, how the CVs split by the language they are written in, what each keyword was searched as, and examples.",
+      'CVs in the talent pool that mention skills, technologies, certifications or terms, in any language, read through the organisation\'s glossary — so an abbreviation also finds its full name (RAN → Radio Access Network) and vice versa. match: "all" (default) every keyword, "most" at least half (the strong + partial fits of talent_availability), "any" at least one. Minimum/maximum years and location are filters applied to the whole pool. Returns the exact count, how the CVs split by the language they are written in, what each keyword was searched as, and one page of up to 25 CVs (most keywords shown, then most years) with the keywords each shows; pass nextOffset as offset for the next page.',
     input: z.object({
-      keywords: z.array(z.string().min(1).max(60)).min(1).max(6),
+      keywords: z.array(z.string().min(1).max(60)).min(1).max(12),
+      match: z.enum(["all", "most", "any"]).optional(),
+      experienceMin: z.number().min(0).max(60).optional(),
+      experienceMax: z.number().min(0).max(60).optional(),
+      location: z.string().max(120).optional(),
+      offset: z.number().int().min(0).optional(),
     }),
     allowed: (s) => s.pool,
     untrusted: true,
-    run: (ctx, i: { keywords: string[] }) => cvKeywordSearch(ctx.orgId, i),
+    run: (
+      ctx,
+      i: {
+        keywords: string[];
+        match?: "all" | "most" | "any";
+        experienceMin?: number;
+        experienceMax?: number;
+        location?: string;
+        offset?: number;
+      },
+    ) => cvKeywordSearch(ctx.orgId, i),
   },
   {
     name: "candidate_profiles",
@@ -264,6 +289,9 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
     "- For 'do we have enough people', use pool_coverage (and talent_availability for one role).",
     "- To compare or describe specific candidates, call candidate_profiles once with all of them and answer with a small table (candidate, experience, location, key skills).",
     "- For how many CVs mention a skill or term, use cv_keyword_search (it already covers abbreviations and full names; never search them separately) and say in a few words what it searched as, e.g. RAN (Radio Access Network). Use cv_document_language only when the person asks about the language a CV is written in.",
+    "- Same question, same answer. Pass the person's own terms as the keywords — never add, swap or drop terms by your own reading (\"3G\" stays 3G; the glossary expands it). Years of experience and location always go into the tool's filters, never judged from the names shown. Report the tool's count exactly and say which test it is: every keyword (match all), most of them (strong + partial), or any.",
+    "- A follow-up narrows the previous search: repeat its keywords and filters and add the new one, so the count can only stay or shrink. Never mix counts from cv_keyword_search and talent_availability in one answer unless you say what each measures.",
+    "- When the person wants to see everyone, list them from cv_keyword_search page by page (offset = nextOffset) with the same keywords, match and filters; never run a different search to show 'the rest'.",
     "- A CV 'written in' a language is about the document, not the candidate's spoken languages: use cv_document_language. talent_availability matches spoken languages and keywords only — never present its results as CVs written in a language. If cv_document_language finds none, say so plainly.",
     "- When the person wants work done, describe what you would hand over and call propose_agent_handoff; never claim the work has started.",
     "- Say a cause only when a tool returned data that shows it. If the data shows the symptom but not the cause, say the cause is unknown and name the one page or record that would show it. Never present a guess as a finding.",
