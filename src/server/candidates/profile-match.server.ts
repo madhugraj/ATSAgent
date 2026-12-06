@@ -30,6 +30,7 @@
  * anyone or contacts anyone. Recruiters decide on the shortlist page.
  */
 import { createHash } from "node:crypto";
+import { type CandidateFacts, factRule, factsFor, meetsRule } from "./cv-facts.server";
 
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -320,6 +321,8 @@ export type PoolCandidate = {
   raw?: string;
   /** Concept index (src/server/candidates/concept-index.server.ts), by concept id. */
   concepts?: Map<string, IndexHit>;
+  /** Facts from the CV: years per field, degree, shifts (cv-facts.server.ts). */
+  facts?: CandidateFacts;
   stamp: string;
 };
 
@@ -327,6 +330,8 @@ export type Expansion = {
   requirement: string;
   kind: "must" | "nice";
   terms: string[];
+  /** Spoken-language concepts the requirement names (checked against the index). */
+  languages?: string[];
   /** Thesaurus translations, searched only in CVs written in that language. */
   byLang?: Record<string, string[]>;
   /** Abbreviations (RAN), matched case-sensitively as whole words in the raw text. */
@@ -412,6 +417,27 @@ export function coarseScore(
           const cl = c.claims.find((x) => x.id === h.claimId);
           ev = [{ claimId: h.claimId, versionId: h.versionId, passage: cl?.passage ?? h.term }];
         }
+      }
+    }
+    // A fact the requirement asks (years in a field, degree, shifts, spoken
+    // languages), checked against facts computed from the CV.
+    if (MATCHING.by !== "words") {
+      const rule = factRule(e.requirement, e.languages);
+      if (
+        rule &&
+        meetsRule(
+          rule,
+          c.facts,
+          e.concepts ?? [],
+          (id) => !!c.concepts?.has(id),
+          e.languages,
+          c.experienceYears,
+        )
+      ) {
+        // Like a competency: counts half toward the must-have bar unless the CV
+        // also says it outright (a fact most of the pool meets would otherwise
+        // send far more CVs for review).
+        best = Math.max(best, STRENGTH_WEIGHT.listed * DERIVED.weight);
       }
     }
     for (const cl of MATCHING.by === "index" ? [] : c.claims) {
@@ -846,9 +872,11 @@ export async function withThesaurus(
       langs,
     );
   const final = langs.length ? await t.resolveRequirements(orgId, requisitionId) : resolved;
+  const spoken = await t.requirementLanguages(orgId, requisitionId);
   return base.map((e) => {
     const r = final.get(e.requirement);
-    if (!r) return e;
+    const languages = spoken.get(e.requirement);
+    if (!r) return languages ? { ...e, languages } : e;
     // An abbreviation is searched only as written ("RAN"): drop its lower-case
     // twin from the AI word list, which also matched the verb "ran".
     const abbr = new Set(r.exact.map((a) => normTerm(a)));
@@ -859,6 +887,7 @@ export async function withThesaurus(
       exact: r.exact,
       byLang: r.byLang,
       concepts: r.concepts,
+      ...(languages ? { languages } : {}),
     };
   });
 }
@@ -968,6 +997,7 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
     if (!m) index.set(k.candidateId, (m = new Map()));
     m.set(k.conceptId, k);
   }
+  const facts = MATCHING.by !== "words" ? await factsFor(orgId, ids) : new Map();
   const { competenciesFor } = await import("./competencies.server");
   const comps = new Map<string, Awaited<ReturnType<typeof competenciesFor>>>();
   for (const k of await competenciesFor(orgId, ids)) {
@@ -992,6 +1022,7 @@ export async function loadPool(orgId: string, requisitionId: string): Promise<Po
       raw: `${(r.resumeText ?? "").slice(0, 30000)} ${(r.skills ?? []).join(" ")}`,
       cvLanguage: r.cvLanguage,
       concepts: index.get(r.id) ?? new Map(),
+      facts: facts.get(r.id),
       claims: cl
         .map((c) => ({
           id: c.id,

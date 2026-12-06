@@ -413,6 +413,22 @@ export async function linkRequirements(
   return links;
 }
 
+/** Spoken-language concepts each requirement of a requisition names (for the fact check). */
+export async function requirementLanguages(
+  orgId: string,
+  requisitionId: string,
+): Promise<Map<string, string[]>> {
+  const rows = rowsOf<{ requirement: string; concept_id: string }>(
+    await db.execute(sql`
+      select rc.requirement, rc.concept_id from requirement_concepts rc
+      join thesaurus_concepts c on c.id = rc.concept_id and c.kind = 'language'
+      where rc.org_id = ${orgId}::uuid and rc.requisition_id = ${requisitionId}::uuid`),
+  );
+  const out = new Map<string, string[]>();
+  for (const r of rows) out.set(r.requirement, [...(out.get(r.requirement) ?? []), r.concept_id]);
+  return out;
+}
+
 /* -------------------------------------------------------------- lookup */
 
 export type Resolved = {

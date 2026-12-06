@@ -282,3 +282,37 @@ are not evidence ("project", "engineering", "24", "go", "design", "safe"), or
 labels the glossary hides as too ambiguous alone ("Agile"). Closing that gap
 means computed facts (languages, years per domain, shifts) — the next step —
 not copying words' loose hits into the index.
+
+## 10. Facts computed from the CV, 2026-12-06 — shipped
+
+`candidate_facts` (migration 0125), rebuilt with the concept index, no AI
+(`src/server/candidates/cv-facts.server.ts`, about 3 s for the pilot tenant):
+
+- **Years per field:** months in dated roles (97% of role claims carry dates)
+  whose title, employer, passage or terms show the field or a close concept
+  (concept vectors ≥ 0.75: a RAN Engineer role counts for Telecommunications);
+  plus total years.
+- **Degree level** from education (1 bachelor, 2 master, 3 doctorate).
+- **Shift / 24/7 / on-call** work in the CV.
+- **Spoken languages:** language concepts already in the index.
+
+A requirement's rule is read from its text and linked concepts ("10+ years in
+Telecom/IT" → ≥ 10 years in Telecommunications or IT; "Fluent German and
+English" → both languages; "3-shift 24/7" → shift work). A met fact counts
+half toward the must-have bar, like a competency.
+
+Recall gate, each kind alone then the shipped set (words + index):
+
+| Fact kinds checked             | Good CVs found | AI reviews |
+| ------------------------------ | -------------: | ---------: |
+| None (§9)                      |            461 |      3,028 |
+| Years                          |            462 |      3,080 |
+| Languages                      |            467 |      3,211 |
+| Degree                         |            463 |      3,472 |
+| Shifts                         |            461 |      3,052 |
+| **Years + languages + shifts** |        **468** |  **3,286** |
+
+Degree is stored but not checked: nearly every CV meets "a degree", so it
+bought 2 good CVs for 444 reviews. The shipped set passes the gate against the
+§9 baseline (+6.9% reviews per good CV); the baseline is left there so later
+changes cannot creep. Index alone with facts: 353 of 545 good CVs, 994 reviews.

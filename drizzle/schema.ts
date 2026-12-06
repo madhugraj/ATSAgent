@@ -2435,6 +2435,30 @@ export const candidateTermRuns = pgTable(
   (t) => [index("candidate_term_runs_org_idx").on(t.orgId)],
 );
 
+/** Facts computed from the latest accepted CV, no AI (0125): years per field, degree, shifts. */
+export const candidateFacts = pgTable(
+  "candidate_facts",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id")
+      .notNull()
+      .references(() => candidateCvVersions.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"years" | "degree" | "shift">().notNull(),
+    key: text("key").notNull(),
+    value: numeric("value").notNull(),
+    evidence: text("evidence"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.candidateId, t.kind, t.key] }),
+    index("candidate_facts_org_idx").on(t.orgId, t.kind, t.key),
+  ],
+);
+
 /** The concept index: candidate terms resolved to thesaurus concepts, rebuilt without AI (0120). */
 export const candidateConcepts = pgTable(
   "candidate_concepts",
