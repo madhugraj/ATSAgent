@@ -1057,7 +1057,10 @@ async function callGoogleStream(
       maxOutputTokens: 8192,
       // Thinking tokens count against maxOutputTokens on 2.5 models and would
       // truncate the JSON answer before it closes.
-      thinkingConfig: { thinkingBudget: 0 },
+      // Newer generations take a thinking level instead of a budget.
+      thinkingConfig: /^gemini-(1\.|2\.)/.test(cfg.model)
+        ? { thinkingBudget: 0 }
+        : { thinkingLevel: "low" },
       ...(opts.json && !opts.search ? { responseMimeType: "application/json" } : {}),
     },
     ...(opts.search ? { tools: [{ google_search: {} }] } : {}),
