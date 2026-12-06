@@ -236,9 +236,20 @@ export function filterPoolRows(
   const fExp = new Set(f.fExp);
   const fStage = new Set(f.fStage);
 
+  // A candidate's exact name or CV number ("MGCV 103") opens that candidate
+  // only, not every name it is a prefix of (MGCV 1030, 1031…).
+  const squash = (v: string) => v.toLowerCase().replace(/\s+/g, "");
+  const exact = t
+    ? new Set(
+        rows.filter((r) => squash(r.candidate.full_name) === squash(t)).map((r) => r.candidate.id),
+      )
+    : null;
+
   return rows.filter((r) => {
     const c = r.candidate;
-    if (word && ctx.textIds) {
+    if (exact?.size) {
+      if (!exact.has(c.id)) return false;
+    } else if (word && ctx.textIds) {
       // A glossary term ("RAN"): the CV and skills were searched through the
       // thesaurus on the server; names and emails match only as whole words, so
       // "RAN" does not find "Frank".

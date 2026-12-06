@@ -104,3 +104,18 @@ describe("pool table", () => {
     expect(o.rawSources).toEqual(["direct"]);
   });
 });
+
+describe("exact name", () => {
+  test("a CV number opens that candidate, not every name it prefixes", () => {
+    const mk = (id: string, full_name: string) =>
+      ({ candidate: { id, full_name, skills: [] } }) as unknown as ReturnType<
+        typeof buildPoolRows
+      >[number];
+    const rs = [mk("a", "MGCV 103"), mk("b", "MGCV 1030"), mk("c", "MGCV 1031")];
+    const got = (q: string) =>
+      filterPoolRows(rs, { ...f(), q }, { userId: "u1" }).map((r) => r.candidate.id);
+    expect(got("MGCV 103")).toEqual(["a"]);
+    expect(got("mgcv103")).toEqual(["a"]);
+    expect(got("MGCV 10")).toEqual(["a", "b", "c"]);
+  });
+});
