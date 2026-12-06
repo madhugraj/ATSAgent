@@ -202,3 +202,27 @@ Talent pool filter) and matching read the index alongside words.
 
 Next: computed facts (years per domain, shifts, degree) from the parsed CV;
 concepts for every requirement; then re-measure index-only against words.
+
+## 9. The organisation ontology on concepts, 2026-12-06 — behind the switch
+
+The Talent Brain's 3D ontology reads the same concepts as matching and search
+when `CONCEPT_INDEX=on` (`src/server/ontology/concept-ontology.server.ts`):
+
+- **Skills** are concepts; demand counts requisitions whose requirements link
+  to the concept, supply counts candidates whose CVs show it.
+- **Families** are grouped by meaning — spherical k-means over the concept
+  vectors already stored for the meaning links, seeded deterministically, named
+  after the most used central domain concept. Languages and qualifications are
+  families by kind. No word list per industry.
+- **Every skill** (2,879 on the pilot tenant) is searchable by any of its
+  labels; the map draws the 12 most used per family and brings in any other
+  when picked.
+
+Pilot tenant: 9 families, built in about 0.7 s, no AI call. RAN (alias of
+Radio Access Network) now finds 95 candidates — before, it was cut by the
+top-8-per-family limit and the word-pattern families.
+
+Known gaps: the thesaurus has no broader/narrower relations yet, so families
+are one level deep; some families are named after a tool (Linux, Microsoft
+Excel) when no domain concept sits at the centre; duplicate concepts such as
+"Radio Access Network (RAN)" next to "Radio Access Network" are glossary work.

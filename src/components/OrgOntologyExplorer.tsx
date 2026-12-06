@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { OntologyFocus, OntologyLayers, OntologyRecorder } from "@/components/OrgOntology3D";
-import { roleSkillNodes } from "@/lib/org-ontology";
+import { roleHasSkill, roleSkillNodes } from "@/lib/org-ontology";
 import {
   confirmEmergingRole,
   suggestRoleName,
@@ -131,19 +131,49 @@ export function OrgOntologyExplorer({
   });
   const [query, setQuery] = useState("");
   const options = (() => {
-    const out: { label: string; kind: string; focus: OntologyFocus }[] = [];
+    const out: { label: string; kind: string; focus: OntologyFocus; aliases?: string[] }[] = [];
     for (const r of ont.roles)
       out.push({ label: r.name, kind: "Role", focus: { kind: "role", id: r.id } });
     for (const e of ont.emerging)
       out.push({ label: e.name, kind: "Emerging", focus: { kind: "emerging", id: e.id } });
-    const skills = new Set<string>();
-    for (const r of ont.roles) for (const n of roleSkillNodes(r, ont.families)) skills.add(n);
-    for (const n of skills)
-      out.push({ label: n, kind: "Skill", focus: { kind: "skill", name: n } });
+    if (ont.index)
+      // every skill the organisation asks for or has, by any of its names
+      for (const s of [...ont.index].sort(
+        (a, b) => b.demand * 20 + b.supply - (a.demand * 20 + a.supply),
+      ))
+        out.push({
+          label: s.name,
+          kind: s.family,
+          focus: { kind: "skill", name: s.name },
+          aliases: s.aliases,
+        });
+    else {
+      const skills = new Set<string>();
+      for (const r of ont.roles) for (const n of roleSkillNodes(r, ont.families)) skills.add(n);
+      for (const n of skills)
+        out.push({ label: n, kind: "Skill", focus: { kind: "skill", name: n } });
+    }
     return out;
   })();
   const q = query.trim().toLowerCase();
-  const matches = q ? options.filter((o) => o.label.toLowerCase().includes(q)).slice(0, 8) : [];
+  const matches = (() => {
+    if (!q) return [];
+    const scored: { o: (typeof options)[number]; rank: number; via?: string }[] = [];
+    for (const o of options) {
+      const l = o.label.toLowerCase();
+      const alias = o.aliases?.find((a) => a.toLowerCase().startsWith(q));
+      const rank =
+        l === q || alias?.toLowerCase() === q
+          ? 0
+          : l.startsWith(q) || alias
+            ? 1
+            : l.includes(q) || o.aliases?.some((a) => a.toLowerCase().includes(q))
+              ? 2
+              : -1;
+      if (rank >= 0) scored.push({ o, rank, ...(alias && !l.includes(q) ? { via: alias } : {}) });
+    }
+    return scored.sort((a, b) => a.rank - b.rank).slice(0, 10);
+  })();
   const choose = (o: (typeof options)[number]) => {
     const k = o.focus!.kind;
     setLayers((l) => ({
@@ -221,7 +251,7 @@ export function OrgOntologyExplorer({
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && matches[0]) choose(matches[0]);
+                      if (e.key === "Enter" && matches[0]) choose(matches[0].o);
                       if (e.key === "Escape") setQuery("");
                     }}
                     placeholder="Find a role or skill"
@@ -230,14 +260,17 @@ export function OrgOntologyExplorer({
                   />
                   {matches.length > 0 && (
                     <ul className="absolute z-10 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-white/15 bg-slate-900/95 py-1 text-xs text-white shadow-lg backdrop-blur">
-                      {matches.map((o) => (
+                      {matches.map(({ o, via }) => (
                         <li key={o.kind + o.label}>
                           <button
                             type="button"
                             onClick={() => choose(o)}
                             className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-white/10"
                           >
-                            <span className="truncate">{o.label}</span>
+                            <span className="truncate">
+                              {o.label}
+                              {via && <span className="text-white/50"> · {via}</span>}
+                            </span>
                             <span className="shrink-0 text-[0.65rem] text-white/50">{o.kind}</span>
                           </button>
                         </li>
@@ -387,8 +420,12 @@ export function OrgOntologyExplorer({
           })()
         ) : focus?.kind === "skill" ? (
           (() => {
-            const fam = ont.families.find((f) => f.skills.some((s) => s.name === focus.name));
-            const s = fam?.skills.find((x) => x.name === focus.name);
+            const ix = ont.index?.find((x) => x.name === focus.name);
+            const fam = ont.families.find((f) =>
+              ix ? f.name === ix.family : f.skills.some((s) => s.name === focus.name),
+            );
+            const s = ix ?? fam?.skills.find((x) => x.name === focus.name);
+            const asking = ont.roles.filter((r) => roleHasSkill(r, focus.name));
             const inRoles = ont.emerging.filter((e) =>
               e.skills.some((x) => x.toLowerCase() === focus.name.toLowerCase()),
             );
@@ -397,11 +434,28 @@ export function OrgOntologyExplorer({
                 <div>
                   <p className="text-sm font-semibold">{focus.name}</p>
                   <p className="text-xs text-muted-foreground">{fam?.name}</p>
+                  {ix && ix.aliases.length > 0 && (
+                    <p className="text-xs text-muted-foreground">{ix.aliases.join(" · ")}</p>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <Stat n={s?.demand ?? 0} label="requisitions ask" />
                   <Stat n={s?.supply ?? 0} label="in your pool" />
                 </div>
+                {asking.length > 0 && (
+                  <Section title="Roles asking for it">
+                    {asking.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setFocus({ kind: "role", id: r.id })}
+                        className="block text-left hover:underline"
+                      >
+                        {r.name}
+                      </button>
+                    ))}
+                  </Section>
+                )}
                 {inRoles.length > 0 && (
                   <Section title="Part of new roles">
                     {inRoles.map((e) => (

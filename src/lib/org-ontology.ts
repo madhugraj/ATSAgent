@@ -438,6 +438,8 @@ export type OrgRole = {
   demand: number;
   supply: number;
   source: "seed" | "learned";
+  /** Skills are whole concept labels: link only to the same concept, never a substring. */
+  exact?: boolean;
 };
 export type EmergingRole = {
   id: string;
@@ -463,7 +465,35 @@ export type OrgOntology = {
   roles: OrgRole[];
   emerging: EmergingRole[];
   stats: { requisitions: number; candidates: number; skills: number };
+  /**
+   * Every skill the organisation asks for or has (concept mode), drawn or not:
+   * search reads it, and picking one the map does not draw brings it in.
+   */
+  index?: OntologySkill[];
 };
+export type OntologySkill = {
+  name: string;
+  family: string;
+  demand: number;
+  supply: number;
+  /** Other ways the concept is written (RAN for Radio Access Network). */
+  aliases: string[];
+};
+
+/**
+ * The organisation's skills as thesaurus concepts (src/server/ontology/):
+ * requisitions and candidates name concept labels, each concept already sits
+ * in a family grouped by meaning, so no word pattern decides anything.
+ */
+export type OntologyConcepts = {
+  families: { name: string; color: string }[];
+  /** Concept label (lower case) → family name. */
+  familyOf: Record<string, string>;
+  /** Concept label (lower case) → other labels. */
+  aliases: Record<string, string[]>;
+};
+/** Skills drawn per family in concept mode; the rest are found by search. */
+export const DRAWN_PER_FAMILY = 12;
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -570,7 +600,9 @@ export function buildOrgOntology(input: {
    */
   strongMatches?: Record<string, number>;
   now?: Date;
+  concepts?: OntologyConcepts | undefined;
 }): OrgOntology {
+  const cm = input.concepts;
   const pack = PACKS[domainOf(input.industry)];
   const now = input.now ?? new Date();
   const months: string[] = [];
@@ -582,8 +614,11 @@ export function buildOrgOntology(input: {
     return i === -1 ? (d < new Date(`${months[0]}-01T00:00:00Z`) ? 0 : months.length - 1) : i;
   };
   const confirmed = new Set(input.confirmedTitles.map(titleKey));
-  const familyOf = (skill: string) =>
-    pack.families.find((f) => f.match.test(norm(skill))) ?? GENERAL;
+  const conceptFamily = new Map(cm?.families.map((f) => [f.name, f]) ?? []);
+  const familyOf = (skill: string): { name: string; color: string } =>
+    cm
+      ? (conceptFamily.get(cm.familyOf[norm(skill)] ?? "") ?? GENERAL)
+      : (pack.families.find((f) => f.match.test(norm(skill))) ?? GENERAL);
   // Candidate skills normalised once (the supply pass runs every candidate
   // against every role bundle; re-normalising per pair blocked the server).
   const candNorm = new Map<OntologyCandidate, string[]>();
@@ -744,6 +779,7 @@ export function buildOrgOntology(input: {
   const reqTexts = input.requisitions.map((r) => r.skills.join(" \n ").toLowerCase());
   const demandOf = (s: string) => {
     const exact = skillDemand.get(s) ?? 0;
+    if (cm) return exact;
     const k = s.trim().toLowerCase();
     if (k.length < 3) return exact;
     const re = new RegExp(
@@ -752,32 +788,41 @@ export function buildOrgOntology(input: {
     return Math.max(exact, reqTexts.filter((t) => re.test(t)).length);
   };
   const famMap = new Map<string, OrgFamily>();
-  for (const f of pack.families) famMap.set(f.name, { name: f.name, color: f.color, skills: [] });
+  for (const f of cm ? cm.families : pack.families)
+    famMap.set(f.name, { name: f.name, color: f.color, skills: [] });
   for (const [, s] of byLower) {
     const f = familyOf(s);
     const fam = famMap.get(f.name) ?? { name: f.name, color: f.color, skills: [] };
     fam.skills.push({ name: s, demand: demandOf(s), supply: skillSupply.get(s) ?? 0 });
     famMap.set(f.name, fam);
   }
+  const index: OntologySkill[] | undefined = cm
+    ? [...famMap.values()].flatMap((f) =>
+        f.skills.map((x) => ({ ...x, family: f.name, aliases: cm.aliases[norm(x.name)] ?? [] })),
+      )
+    : undefined;
   // seed role keywords keep an empty family visible with its typical skills
-  for (const r of pack.roles)
-    for (const k of r.skills) {
-      const f = familyOf(k);
-      const fam = famMap.get(f.name);
-      if (fam && fam.skills.length < 3 && !fam.skills.some((x) => norm(x.name).includes(k)))
-        fam.skills.push({ name: pretty(k), demand: 0, supply: 0 });
-    }
+  if (!cm)
+    for (const r of pack.roles)
+      for (const k of r.skills) {
+        const f = familyOf(k);
+        const fam = famMap.get(f.name);
+        if (fam && fam.skills.length < 3 && !fam.skills.some((x) => norm(x.name).includes(k)))
+          fam.skills.push({ name: pretty(k), demand: 0, supply: 0 });
+      }
   const ranked = [...famMap.values()]
     .map((f) => ({
       ...f,
-      skills: f.skills.sort((a, b) => b.demand + b.supply - (a.demand + a.supply)).slice(0, 8),
+      skills: f.skills
+        .sort((a, b) => b.demand * 20 + b.supply - (a.demand * 20 + a.supply))
+        .slice(0, cm ? DRAWN_PER_FAMILY : 8),
     }))
     .filter((f) => f.skills.length > 0);
   // families with real evidence first; seed-only families only fill a sparse map
   const real = ranked.filter((f) => f.skills.some((x) => x.demand + x.supply > 0));
   const families = (real.length >= 4 ? real : [...real, ...ranked.filter((f) => !real.includes(f))])
     .sort((a, b) => b.skills.length - a.skills.length)
-    .slice(0, 8);
+    .slice(0, cm ? cm.families.length + 1 : 8);
 
   const roles: OrgRole[] = known.map((r) => ({
     id: r.id,
@@ -789,6 +834,7 @@ export function buildOrgOntology(input: {
         ? Math.max(0, ...r.reqIds.map((id) => input.strongMatches![id] ?? 0))
         : input.candidates.filter((c) => coverage(c.skills, r) >= 0.4).length,
     source: r.source,
+    ...(cm ? { exact: true } : {}),
   }));
 
   return {
@@ -802,13 +848,26 @@ export function buildOrgOntology(input: {
       candidates: input.candidates.length,
       skills: byLower.size,
     },
+    ...(index ? { index } : {}),
   };
 }
 
 /** Skills shown as nodes for a role: the family skills its keywords match. */
-export function roleSkillNodes(role: { skills: string[] }, families: OrgFamily[]): string[] {
+export function roleSkillNodes(
+  role: { skills: string[]; exact?: boolean },
+  families: OrgFamily[],
+): string[] {
   const all = families.flatMap((f) => f.skills.map((s) => s.name));
+  if (role.exact) return all.filter((s) => roleHasSkill(role, s));
   return all.filter((s) => role.skills.some((k) => hit(s, norm(k)) || hit(k, norm(s))));
+}
+
+/** Whether a role asks for this skill (exact concept in concept mode). */
+export function roleHasSkill(role: { skills: string[]; exact?: boolean }, skill: string) {
+  const n = norm(skill);
+  return role.exact
+    ? role.skills.some((k) => norm(k) === n)
+    : role.skills.some((k) => hit(skill, norm(k)) || hit(k, n));
 }
 
 /* ------------------------------------------------------------------ role lookup */

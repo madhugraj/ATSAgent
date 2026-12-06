@@ -17,6 +17,8 @@ import {
   requisitions,
 } from "@db/schema";
 import { ONTOLOGY_MONTHS, buildOrgOntology, type OrgOntology } from "../lib/org-ontology";
+import { loadConceptInputs } from "./ontology/concept-ontology.server";
+import { INDEX_SEARCH } from "./thesaurus/thesaurus.server";
 
 export async function loadOntology(orgId: string): Promise<OrgOntology> {
   const since = new Date();
@@ -76,9 +78,18 @@ export async function loadOntology(orgId: string): Promise<OrgOntology> {
       .where(and(eq(profileMatchScores.orgId, orgId), gte(profileMatchScores.overallScore, 70)))
       .groupBy(profileMatchScores.requisitionId),
   ]);
+  // Concept mode: the skills are the thesaurus concepts matching and search use.
+  const concept = INDEX_SEARCH.on ? await loadConceptInputs(orgId, since) : null;
   const strongMatches: Record<string, number> = {};
   for (const r of [...strong, ...ranked])
     strongMatches[r.requisitionId] = Math.max(strongMatches[r.requisitionId] ?? 0, r.n);
+  if (concept)
+    return buildOrgOntology({
+      industry: org[0]?.industry ?? null,
+      ...concept,
+      confirmedTitles: confirmed.map((c) => c.name),
+      strongMatches,
+    });
   return buildOrgOntology({
     industry: org[0]?.industry ?? null,
     requisitions: reqs.map((r) => ({

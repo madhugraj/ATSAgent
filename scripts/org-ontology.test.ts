@@ -8,7 +8,7 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { buildOrgOntology, domainOf, findRoleProfile } from "../src/lib/org-ontology";
+import { buildOrgOntology, domainOf, findRoleProfile, roleHasSkill } from "../src/lib/org-ontology";
 
 const NOW = new Date("2026-11-15T00:00:00Z");
 const monthsAgo = (n: number) => new Date(Date.UTC(2026, 10 - n, 10));
@@ -207,5 +207,50 @@ describe("multi-industry (staffing) organisations", () => {
     expect(fam("Irrigation design")).toBe("Agriculture & landscape");
     expect(fam("BGP")).toBe("Networks & infrastructure");
     expect(fam("Inventory management")).toBe("Warehouse & logistics");
+  });
+});
+
+describe("concept mode", () => {
+  const concepts = {
+    families: [
+      { name: "Telecommunications", color: "#6c8cff" },
+      { name: "Languages", color: "#90cdf4" },
+    ],
+    familyOf: {
+      "radio access network": "Telecommunications",
+      "5g": "Telecommunications",
+      "network operations": "Telecommunications",
+      english: "Languages",
+    },
+    aliases: { "radio access network": ["RAN"] },
+  };
+  const ont = buildOrgOntology({
+    industry: "staffing",
+    requisitions: [req("NOC Engineer", ["Network Operations", "English"], 2)],
+    candidates: [
+      { skills: ["Radio Access Network", "5G"], createdAt: monthsAgo(3) },
+      { skills: ["Radio Access Network", "English"], createdAt: monthsAgo(1) },
+    ],
+    confirmedTitles: [],
+    now: NOW,
+    concepts,
+  });
+
+  test("families come from the concepts, not word patterns", () => {
+    expect(ont.families.map((f) => f.name).sort()).toEqual(["Languages", "Telecommunications"]);
+    const tel = ont.families.find((f) => f.name === "Telecommunications")!;
+    expect(tel.skills.find((s) => s.name === "Radio Access Network")?.supply).toBe(2);
+  });
+
+  test("every skill is in the index with its other names", () => {
+    const ran = ont.index?.find((s) => s.name === "Radio Access Network");
+    expect(ran).toMatchObject({ family: "Telecommunications", aliases: ["RAN"], supply: 2 });
+  });
+
+  test("roles link to whole concepts only", () => {
+    const role = ont.roles.find((r) => r.name === "NOC Engineer")!;
+    expect(role.exact).toBe(true);
+    expect(roleHasSkill(role, "Network Operations")).toBe(true);
+    expect(roleHasSkill(role, "Network")).toBe(false);
   });
 });

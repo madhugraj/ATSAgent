@@ -13,6 +13,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 
 import {
+  roleHasSkill,
   roleSkillNodes,
   type EmergingRole,
   type OrgOntology,
@@ -260,6 +261,52 @@ export function OrgOntology3D({
     /* ---- families and skills */
     const skillPos = new Map<string, { p: THREE.Vector3; col: THREE.Color }>();
     const lower = (s: string) => s.toLowerCase();
+    const famAt = new Map<string, { center: THREE.Vector3; col: THREE.Color; n: number }>();
+    const addSkill = (
+      s: { name: string; demand: number; supply: number },
+      center: THREE.Vector3,
+      col: THREE.Color,
+      j: number,
+      n: number,
+      shell = 9,
+    ) => {
+      const y = 1 - (j / Math.max(n - 1, 1)) * 2,
+        r = Math.sqrt(Math.max(0, 1 - y * y)),
+        th = j * 2.399963;
+      const p = center
+        .clone()
+        .add(
+          new THREE.Vector3(
+            Math.cos(th) * r * (shell + 2),
+            y * shell,
+            Math.sin(th) * r * (shell + 2),
+          ),
+        );
+      skillPos.set(lower(s.name), { p, col });
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(
+          1.4 + Math.min(1.6, Math.sqrt(s.demand + s.supply) * 0.45),
+          20,
+          20,
+        ),
+        new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: col,
+          emissiveIntensity: 0.35,
+          roughness: 0.45,
+          transparent: true,
+        }),
+      ) as unknown as Pickable;
+      m.position.copy(p);
+      m.userData = { kind: "skill", id: s.name };
+      const sl = makeLabel(s.name, "");
+      sl.position.set(0, 3.4, 0);
+      m.add(sl);
+      m.userData.lbl = sl;
+      scene.add(m);
+      pickables.push(m);
+      return m;
+    };
     ont.families.forEach((f, i) => {
       const a = (i / ont.families.length) * Math.PI * 2;
       const center = new THREE.Vector3(Math.cos(a) * 92, Math.sin(a * 2) * 14, Math.sin(a) * 92);
@@ -295,38 +342,8 @@ export function OrgOntology3D({
           new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.18 }),
         ),
       );
-      f.skills.forEach((s, j) => {
-        const n = f.skills.length,
-          y = 1 - (j / Math.max(n - 1, 1)) * 2,
-          r = Math.sqrt(Math.max(0, 1 - y * y)),
-          th = j * 2.399963;
-        const p = center
-          .clone()
-          .add(new THREE.Vector3(Math.cos(th) * r * 11, y * 9, Math.sin(th) * r * 11));
-        skillPos.set(lower(s.name), { p, col });
-        const m = new THREE.Mesh(
-          new THREE.SphereGeometry(
-            1.4 + Math.min(1.6, Math.sqrt(s.demand + s.supply) * 0.45),
-            20,
-            20,
-          ),
-          new THREE.MeshStandardMaterial({
-            color: col,
-            emissive: col,
-            emissiveIntensity: 0.35,
-            roughness: 0.45,
-            transparent: true,
-          }),
-        ) as unknown as Pickable;
-        m.position.copy(p);
-        m.userData = { kind: "skill", id: s.name };
-        const sl = makeLabel(s.name, "");
-        sl.position.set(0, 3.4, 0);
-        m.add(sl);
-        m.userData.lbl = sl;
-        scene.add(m);
-        pickables.push(m);
-      });
+      famAt.set(f.name, { center, col, n: f.skills.length });
+      f.skills.forEach((s, j) => addSkill(s, center, col, j, f.skills.length));
     });
 
     /* ---- established roles */
@@ -532,10 +549,9 @@ export function OrgOntology3D({
       }
       if (f.kind === "role") {
         const r = ont.roles.find((x) => x.id === f.id);
-        const names = r ? roleSkillNodes(r, ont.families).map(lower) : [];
         return (
           (u.kind === "role" && u.id === f.id) ||
-          (u.kind === "skill" && names.includes(lower(u.id))) ||
+          (u.kind === "skill" && !!r && roleHasSkill(r, u.id)) ||
           (u.kind === "emerging" &&
             !!ont.emerging.find((x) => x.id === u.id)?.parents.includes(f.id))
         );
@@ -544,9 +560,37 @@ export function OrgOntology3D({
       if (u.kind === "skill") return lower(u.id) === name;
       if (u.kind === "role") {
         const r = ont.roles.find((x) => x.id === u.id);
-        return !!r && roleSkillNodes(r, ont.families).some((s) => lower(s) === name);
+        return !!r && roleHasSkill(r, name);
       }
       return !!ont.emerging.find((x) => x.id === u.id)?.skills.some((s) => lower(s) === name);
+    };
+    // a skill the map does not draw (search found it): bring it into its family,
+    // on the family's outer layer, linked to the roles that ask for it
+    const reveal = (name: string) => {
+      const ix = ont.index?.find((x) => lower(x.name) === lower(name));
+      const fa = ix && famAt.get(ix.family);
+      if (!ix || !fa) return undefined;
+      addSkill(ix, fa.center, fa.col, fa.n++ % 40, 40, 15);
+      const sp = skillPos.get(lower(ix.name))!;
+      for (const r of ont.roles) {
+        const rp = rolePos.get(r.id);
+        if (!rp || !roleHasSkill(r, ix.name)) continue;
+        const curve = new THREE.QuadraticBezierCurve3(
+          rp,
+          rp
+            .clone()
+            .lerp(sp.p, 0.5)
+            .add(new THREE.Vector3(0, 10, 0)),
+          sp.p,
+        );
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(curve.getPoints(28)),
+          new THREE.LineBasicMaterial({ color: sp.col, transparent: true, opacity: 0.22 }),
+        );
+        scene.add(line);
+        roleLinks.push({ line, role: r.id, skill: ix.name });
+      }
+      return sp;
     };
     flyRef.current = (f) => {
       if (!f) {
@@ -556,7 +600,7 @@ export function OrgOntology3D({
       }
       controls.autoRotate = false;
       if (f.kind === "skill") {
-        const sp = skillPos.get(lower(f.name));
+        const sp = skillPos.get(lower(f.name)) ?? reveal(f.name);
         if (sp) fly = { target: sp.p.clone(), dist: 90 };
         return;
       }
