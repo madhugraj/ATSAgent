@@ -112,13 +112,7 @@ Takeaways: Home still pulls ~1 MB over 20 calls (home summary, Phase 2) and Inte
 
 Merged to `dev/combined` and live since the 2026-12-07 release (`4e57ef4`): #185, #188, #190, #192–#196, #199, #203.
 
-### Still open
-
-| PR   | What                                                              | Note                                                           |
-| ---- | ----------------------------------------------------------------- | -------------------------------------------------------------- |
-| #197 | Home: server-side pool summary instead of the candidate directory | Stacked on a branch already merged; retarget to `dev/combined` |
-| #200 | Home: server render ships Home's data in the HTML                 | Stacked on #197                                                |
-| #202 | Talent pool: slim list rows, lazy bulk-select list                | Stacked on a branch already merged; retarget to `dev/combined` |
+Also on `dev/combined` (their PRs #197, #200, #202 were closed as already contained): Home's server-side pool summary and server-rendered data, and the slim Talent pool rows with a lazy bulk-select list.
 
 ### Production numbers (2026-12-07, www.scouts.yavar.ai, real users after the release)
 
@@ -134,7 +128,6 @@ The cron routes got slower because an insight rebuild ran inside them during the
 
 ### Next
 
-1. Retarget and merge #197, #200, #202; deploy once.
-2. Re-measure the cron routes with no rebuild running; if `agent-tick` p95 stays above 2 s, profile it.
-3. Move long ranking out of the cv-processing request so the cron never times out.
-4. Run `scripts/perf-baseline.ts` against production and add the page table here.
+1. Re-measure the cron routes with no rebuild running; if `agent-tick` p95 stays above 2 s, profile it.
+2. Move long ranking out of the cv-processing request so the cron never times out.
+3. Run `scripts/perf-baseline.ts` against production and add the page table here.
