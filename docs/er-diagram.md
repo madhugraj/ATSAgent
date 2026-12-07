@@ -1679,7 +1679,7 @@ erDiagram
 | `org_agent_grants` | — | 7 | — |
 | `org_agreements` | Organisations & masters | 10 | — |
 | `org_context_sources` | Organisations & masters | 17 | — |
-| `org_insight_builds` | — | 6 | — |
+| `org_insight_builds` | — | 7 | — |
 | `org_job_distribution` | — | 7 | — |
 | `org_linkedin_connections` | Organisations & masters | 11 | — |
 | `org_members` | Organisations & masters | 12 | (orgId+email) |
