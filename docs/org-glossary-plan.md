@@ -262,5 +262,16 @@ centre while a chip CV's SOC is dropped; "Tamil (Native)", "German C1",
 "French (basic)" stored as levels 6, 5, 2; a block on a platform label applies
 to that organisation only and an approve restores it.
 
+**Follow-up (same day).** A JD's structured languages (`languages: [{name,
+level}]`) now feed matching through `withLanguageLines`
+(src/lib/jd-requirements.ts), applied where matching loads the profile: a line
+naming a language without a level gets the JD's level, a language no line
+names becomes a must-have, and the AI review sees each language with its
+level. A **talent-acquisition** pack (sourcing, Boolean search, screening,
+qualification, shortlisting, submission, interview coordination, onboarding,
+full-cycle recruiting, ATS, RPO…) lets staffing firms search for recruiters
+like any other skill. Recruitment _stages_ are the pipeline's own and are not
+vocabulary.
+
 **Next (phase 4 above):** labels an organisation's documents prove in ≥3
 organisations join the platform layer, so packs keep growing from use.
