@@ -2448,7 +2448,7 @@ export const candidateFacts = pgTable(
     versionId: uuid("version_id")
       .notNull()
       .references(() => candidateCvVersions.id, { onDelete: "cascade" }),
-    kind: text("kind").$type<"years" | "degree" | "shift">().notNull(),
+    kind: text("kind").$type<"years" | "degree" | "shift" | "lang_level">().notNull(),
     key: text("key").notNull(),
     value: numeric("value").notNull(),
     evidence: text("evidence"),

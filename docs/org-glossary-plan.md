@@ -206,3 +206,61 @@ replaced.
   also seeded from published skill lists.
 - Whether job titles become concepts of their own for title search (never as
   skill labels).
+
+## 13. Phase 6 — platform starter packs, sense by sector, language levels (2026-12-07)
+
+**Why.** A staffing customer's terminology note (IT, telecom, AI, cloud,
+security, automotive/semiconductor, ERP, QA, project/service management, plus
+employment type, availability, work authorisation, language level, work mode)
+showed two platform gaps, not one tenant's: a new organisation, or a new sector
+inside one, has no trusted labels until its documents show a pair three times;
+and one abbreviation can mean different things in different sectors. They also
+said one fixed glossary cannot serve every vacancy — so packs are a shared
+start that every organisation can block or extend, never a fixed list.
+
+**What ships.**
+
+1. **Starter packs** (`src/lib/thesaurus-packs.ts`): sector packs of concepts
+   with full names, abbreviations and synonyms, plus a spoken-languages pack
+   (names in English and as the language writes itself). Seeded at the platform
+   layer (org_id null, source `platform`, approved) by the thesaurus sweep once
+   per process (`packs.server.ts`, `PACKS_VERSION`) or by
+   `bun scripts/thesaurus-packs.ts`. Idempotent; growing a pack is adding
+   entries. Starting set answers §12: published names, reviewed in code.
+2. **One lookup sees both layers.** `conceptByLabel` looks in the
+   organisation's labels first, then the platform's, minus any label the
+   organisation blocked. Requirement linking and pair mining reuse a platform
+   concept and add the organisation's own labels on top of it. A person adding
+   a term for a concept the platform knows extends it instead of copying it.
+3. **The organisation stays in charge.** The Glossary lists platform labels; an
+   approve or block on one is stored as the organisation's own copy
+   (`copyPlatformLabels`, audited), so it never changes another
+   organisation's vocabulary. The concept index and fact builder skip platform
+   labels the organisation blocked.
+4. **Sense by sector.** When two concepts share an abbreviation in any case
+   (SOC: security operations centre / SoC: system on chip), the concept index
+   keeps a sector's sense for a CV only when that CV shows another concept of
+   the same sector by an unshared word. Search resolves a shared platform
+   abbreviation to the sense the organisation's CVs show most; none shown, no
+   guess.
+5. **Language level as a fact.** The CEFR level (A1–C2, with native/fluent/
+   business/… words in the pools' languages, `src/lib/language-level.ts`) is
+   read next to each language a CV names and stored as `lang_level`
+   (migration 0128). A requirement that asks a level ("German C1") fails a CV
+   that states a lower one; a CV that states no level is left to the review —
+   not stated is never read as low.
+
+Availability (notice period), work authorisation, relocation and work mode
+already are candidate and requisition fields; the packs give their wording
+(EU Blue Card, Blaue Karte, work permit) one concept each so search finds them.
+
+**Checked on a copy of the local database:** 132 platform concepts / 342
+labels seeded, second run adds none; VoLTE ↔ Voice over LTE, ITIL, EU Blue
+Card ↔ Blaue Karte resolve in search; 25 IT, 18 PM, 16 cloud and 15 AI CVs
+pick up pack concepts on rebuild; a security CV keeps SOC as the operations
+centre while a chip CV's SOC is dropped; "Tamil (Native)", "German C1",
+"French (basic)" stored as levels 6, 5, 2; a block on a platform label applies
+to that organisation only and an approve restores it.
+
+**Next (phase 4 above):** labels an organisation's documents prove in ≥3
+organisations join the platform layer, so packs keep growing from use.

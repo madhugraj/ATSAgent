@@ -299,6 +299,13 @@ and live outside the repository (`RECALL_BASELINE_DIR`, default
 `~/.ats-recall/`). Accept a deliberate change with `--update`. The one-time build
 (`scripts/thesaurus-build.ts`) runs the gate when it finishes.
 
+**Platform starter packs** (`src/lib/thesaurus-packs.ts`) seed themselves on
+the first thesaurus sweep after a deploy (once per pod per `PACKS_VERSION`), or
+on demand with `bun scripts/thesaurus-packs.ts`. Apply migration 0128
+(`lang_level` facts) before the new image serves. Existing CVs pick up pack
+concepts and language levels on the next concept-index rebuild — on a small
+database primary, raise its memory before a full rebuild.
+
 ## 9. Monitoring, SLOs and alerting
 
 The app writes one JSON log line per request (`msg: "http.request"`: method, route template with ids replaced by `:id`, `route_group`, status, `status_class`, `duration_ms`, `trace_id`) and returns `x-request-id` / `traceparent` on every response. Searching Logs Explorer for `jsonPayload.trace_id="<x-request-id>"` returns every line of that request, including the agent runs it started.

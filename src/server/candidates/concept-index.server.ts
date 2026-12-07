@@ -73,6 +73,42 @@ const USABLE_L = sql.raw(
   "(l.trust in ('evidence', 'approved') or (l.type = 'preferred' and l.trust <> 'blocked')) and l.type <> 'hidden'",
 );
 
+/** A platform label the organisation blocked for itself is not used. */
+const notBlocked = (orgId: string) => sql`not exists (
+  select 1 from thesaurus_labels b
+  where b.org_id = ${orgId}::uuid and b.concept_id = l.concept_id
+    and b.text_norm = l.text_norm and b.trust = 'blocked')`;
+
+/**
+ * Sense by sector (docs/org-glossary-plan.md §13): an abbreviation two
+ * concepts share (SOC — security operations centre, system on chip) counts
+ * for a concept of a sector only when the same CV shows another concept of
+ * that sector by a word that is not itself shared. A security CV keeps SOC
+ * as the operations centre; a chip designer's SOC stays a chip.
+ */
+function senseBySector(orgId: string, onlyD: ReturnType<typeof sql>) {
+  // Shared by spelling, any case: SOC (security) and SoC (chip) are one word in a CV.
+  return sql`
+    with shared as (
+      select l.text_norm as n from thesaurus_labels l
+      join thesaurus_concepts c on c.id = l.concept_id
+        and (c.org_id = ${orgId}::uuid or c.org_id is null)
+      where l.case_sensitive and (l.org_id = ${orgId}::uuid or l.org_id is null)
+        and l.trust <> 'blocked'
+      group by l.text_norm having count(distinct l.concept_id) > 1)
+    delete from candidate_concepts cc
+    using thesaurus_concepts c
+    where cc.org_id = ${orgId}::uuid ${onlyD}
+      and c.id = cc.concept_id and c.sector is not null
+      and cc.source in ('claim', 'ai', 'label')
+      and lower(cc.term) in (select n from shared)
+      and not exists (
+        select 1 from candidate_concepts o
+        join thesaurus_concepts oc on oc.id = o.concept_id and oc.sector = c.sector
+        where o.org_id = cc.org_id and o.candidate_id = cc.candidate_id
+          and o.concept_id <> cc.concept_id and lower(o.term) not in (select n from shared))`;
+}
+
 /** Normalised forms the thesaurus can resolve (any usable label of the org or platform). */
 async function knownNorms(orgId: string, norms: string[]): Promise<Set<string>> {
   if (!norms.length) return new Set();
@@ -244,6 +280,7 @@ export async function rebuildIndex(orgId: string, candidateIds?: string[]) {
           on l.text_norm = t.term_norm
           and (l.org_id = ${orgId}::uuid or l.org_id is null)
           and ${USABLE_L}
+          and ${notBlocked(orgId)}
           and (not l.case_sensitive or l.text = t.term)
         join thesaurus_concepts c on c.id = l.concept_id
           and (c.org_id = ${orgId}::uuid or c.org_id is null)
@@ -281,6 +318,7 @@ export async function rebuildIndex(orgId: string, candidateIds?: string[]) {
         )}
         on conflict (candidate_id, concept_id) do nothing`);
     }
+    await tx.execute(senseBySector(orgId, onlyD));
   });
   // Facts (years per field, degree, shifts) read the same CVs and labels; no AI.
   const { buildFacts } = await import("./cv-facts.server");
@@ -346,6 +384,7 @@ export async function labelHits(orgId: string, candidateIds?: string[]) {
       join thesaurus_concepts c on c.id = l.concept_id and c.kind not in ('organisation', 'language')
         and (c.org_id = ${orgId}::uuid or c.org_id is null)
       where (l.org_id = ${orgId}::uuid or l.org_id is null) and ${USABLE_L}
+        and ${notBlocked(orgId)}
         and length(l.text) >= 2`),
   );
   const ci = new Map<string, Set<string>>();
