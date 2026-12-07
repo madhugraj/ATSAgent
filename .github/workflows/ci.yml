@@ -15,7 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:14 # same major as production (Cloud SQL POSTGRES_14)
+        # Same major as Cloud SQL (POSTGRES_14), with pgvector: migration 0121 creates the
+        # vector extension (meaning search), which the plain postgres image does not ship.
+        image: pgvector/pgvector:pg14
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
