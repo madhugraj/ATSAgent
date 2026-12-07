@@ -154,7 +154,7 @@ export async function drainInsights() {
     const { drainThesaurus } = await import("./thesaurus/thesaurus.server");
     const { drainCompetencies } = await import("./candidates/competencies.server");
     const { drainConceptIndex } = await import("./candidates/concept-index.server");
-    const { refreshMeaning } = await import("./thesaurus/meaning.server");
+    const { refreshMeaning, orgsWithRelinkDue } = await import("./thesaurus/meaning.server");
     const out = [];
     for (const orgId of scopes) {
       const scope = orgId ? { orgId } : {};
@@ -171,10 +171,19 @@ export async function drainInsights() {
           orgs: [] as string[],
         })),
       ]);
+      // Queues empty this tick: nothing more is coming in, so a full relink put off
+      // during the build runs now (src/server/thesaurus/meaning.server.ts).
+      const idle =
+        !("cvs" in thesaurus) ||
+        (!thesaurus.cvs && !thesaurus.jds && !thesaurus.skills && !thesaurus.linkedRequisitions);
+      const settled = idle && !competencies.derived && !conceptIndex.read;
       // meaning links once per organisation per tick, only for what is new
       const conceptOrgs = "conceptOrgs" in thesaurus ? thesaurus.conceptOrgs : [];
-      for (const org of new Set([...conceptOrgs, ...conceptIndex.orgs]))
-        await refreshMeaning(org, { conceptsChanged: conceptOrgs.includes(org) }).catch(() => null);
+      const owed = settled ? (await orgsWithRelinkDue()).filter((o) => !orgId || o === orgId) : [];
+      for (const org of new Set([...conceptOrgs, ...conceptIndex.orgs, ...owed]))
+        await refreshMeaning(org, { conceptsChanged: conceptOrgs.includes(org), settled }).catch(
+          () => null,
+        );
       // the stored ontology, for every organisation whose inputs changed
       const orgs = orgId
         ? [orgId]
@@ -183,10 +192,8 @@ export async function drainInsights() {
           ).map((r) => r.id);
       let ontologies = 0;
       for (const org of orgs) if (await refreshOntology(org).catch(() => false)) ontologies++;
-      const idle =
-        !("cvs" in thesaurus) ||
-        (!thesaurus.cvs && !thesaurus.jds && !thesaurus.skills && !thesaurus.linkedRequisitions);
-      if (orgId && idle && !competencies.derived && !conceptIndex.read) await clearRequest(orgId);
+
+      if (orgId && settled) await clearRequest(orgId);
       out.push({ orgId: orgId ?? "all", thesaurus, competencies, conceptIndex, ontologies });
     }
     return { open, runs: out };

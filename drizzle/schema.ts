@@ -2531,6 +2531,8 @@ export const orgInsightBuilds = pgTable("org_insight_builds", {
   ontology: jsonb("ontology"),
   ontologyStamp: text("ontology_stamp"),
   builtAt: timestamp("built_at", { withTimezone: true }),
+  /** A full relink of meaning links owed since then, put off while a build was adding concepts. */
+  relinkDueAt: timestamp("relink_due_at", { withTimezone: true }),
 });
 
 export const ontologySnapshots = pgTable("ontology_snapshots", {
