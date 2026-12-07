@@ -50,6 +50,8 @@ export const AI_FEATURES = [
   "model_test",
   // Organisation thesaurus: link requirements to concepts, translate, learn from misses.
   "thesaurus_link",
+  // Spoken-language CEFR levels read from CV excerpts and old JD level words (language-levels.server.ts).
+  "language_levels",
   "thesaurus_translate",
   "thesaurus_learn",
   // Background check of low-confidence labels (web research on the terms only).

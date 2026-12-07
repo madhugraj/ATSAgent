@@ -51,7 +51,7 @@ import {
   type MatchKnockout,
   type MatchRequirement,
 } from "@db/schema";
-import { type RequirementProfile, withLanguageLines } from "@/lib/jd-requirements";
+import { cefrRank, type RequirementProfile } from "@/lib/jd-requirements";
 import { exactHit, normTerm, termHit } from "@/lib/term-norm";
 import { db } from "../db";
 import { log } from "../log";
@@ -332,6 +332,8 @@ export type Expansion = {
   terms: string[];
   /** Spoken-language concepts the requirement names (checked against the index). */
   languages?: string[];
+  /** CEFR level (1–6) the JD asks for these languages; checked against the CV's facts. */
+  languageMin?: number;
   /** Thesaurus translations, searched only in CVs written in that language. */
   byLang?: Record<string, string[]>;
   /** Abbreviations (RAN), matched case-sensitively as whole words in the raw text. */
@@ -422,7 +424,7 @@ export function coarseScore(
     // A fact the requirement asks (years in a field, degree, shifts, spoken
     // languages), checked against facts computed from the CV.
     if (MATCHING.by !== "words") {
-      const rule = factRule(e.requirement, e.languages);
+      const rule = factRule(e.requirement, e.languages, e.languageMin);
       if (
         rule &&
         meetsRule(
@@ -826,8 +828,7 @@ async function latestRequirementProfile(
     )
     .orderBy(desc(jdRequirementProfiles.createdAt))
     .limit(1);
-  // The JD's structured language levels become requirement lines (checked as facts).
-  return row?.profile ? withLanguageLines(row.profile) : null;
+  return row?.profile ?? null;
 }
 
 /**
@@ -842,12 +843,51 @@ async function expansionsFor(
   req: RequirementProfile,
 ): Promise<Expansion[]> {
   const base = await aiExpansionsFor(orgId, requisitionId, req);
+  let out = base;
   try {
-    return await withThesaurus(orgId, requisitionId, req.title, base);
+    out = await withThesaurus(orgId, requisitionId, req.title, base);
   } catch (e) {
     log.warn("profile_match.thesaurus_failed", { org_id: orgId, error: e as Error });
-    return base;
   }
+  try {
+    return await withJdLanguages(orgId, req, out);
+  } catch (e) {
+    log.warn("profile_match.languages_failed", { org_id: orgId, error: e as Error });
+    return out;
+  }
+}
+
+/**
+ * The JD's spoken languages (languages[{name, level}] — level a CEFR code read
+ * by the parser), placed on their concepts through the thesaurus: a requirement
+ * already naming that language carries its level; a language no requirement
+ * names is added as a must-have. Matching compares levels as numbers.
+ */
+export async function withJdLanguages(
+  orgId: string,
+  req: Pick<RequirementProfile, "languages">,
+  expansions: Expansion[],
+): Promise<Expansion[]> {
+  if (!req.languages?.length) return expansions;
+  const { resolveText } = await import("../thesaurus/thesaurus.server");
+  const out = expansions.map((e) => ({ ...e }));
+  for (const l of req.languages) {
+    const conceptId = (await resolveText(orgId, l.name))?.concepts[0];
+    if (!conceptId) continue;
+    const min = cefrRank(l.level);
+    const named = out.filter((e) => e.languages?.includes(conceptId));
+    if (named.length) {
+      for (const e of named) if (min) e.languageMin = Math.max(e.languageMin ?? 0, min);
+    } else
+      out.push({
+        requirement: l.level ? `${l.name} (${l.level})` : l.name,
+        kind: "must",
+        terms: [],
+        languages: [conceptId],
+        ...(min ? { languageMin: min } : {}),
+      });
+  }
+  return out;
 }
 
 /** Most case-insensitive terms searched per requirement once the thesaurus is merged in. */

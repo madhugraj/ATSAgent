@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { languageLevels } from "../src/server/candidates/cv-facts.server";
 import { labelMatcher } from "../src/server/candidates/concept-index.server";
-import { readLevel, requiredLevel } from "../src/lib/language-level";
+import { cefrRank } from "../src/lib/jd-requirements";
+import { languageExcerpt } from "../src/server/candidates/language-levels.server";
 import { normTerm } from "../src/lib/term-norm";
 import { PACKS, sharedAbbreviations } from "../src/lib/thesaurus-packs";
 
@@ -93,53 +93,27 @@ describe("platform starter packs", () => {
   });
 });
 
-describe("CEFR level", () => {
-  test("codes, ranges and words", () => {
-    expect(readLevel("German C1")).toBe(5);
-    expect(readLevel("English (B2/C1)")).toBe(5);
-    expect(readLevel("French - A2")).toBe(2);
-    expect(readLevel("Spanish: native speaker")).toBe(6);
-    expect(readLevel("Deutsch verhandlungssicher")).toBe(5);
-    expect(readLevel("English – business proficient")).toBe(4);
-    expect(readLevel("upper-intermediate Italian")).toBe(4);
-    expect(readLevel("Dutch basic")).toBe(2);
-    expect(readLevel("German")).toBeNull();
-    expect(requiredLevel("Fluent German (min. C1)")).toBe(5);
+describe("language levels (read by AI; code only compares codes)", () => {
+  test("CEFR codes rank, anything else is no level", () => {
+    expect(cefrRank("A1")).toBe(1);
+    expect(cefrRank("c1")).toBe(5);
+    expect(cefrRank("C2")).toBe(6);
+    expect(cefrRank("fluent")).toBe(0);
+    expect(cefrRank(null)).toBe(0);
   });
 
-  test("each language on a line keeps its own level", () => {
-    const match = labelMatcher([
+  test("the excerpt sent to the model is the lines naming a language (thesaurus labels)", () => {
+    const names = labelMatcher([
       { concept_id: "de", text: "German", case_sensitive: false },
+      { concept_id: "de", text: "Deutsch", case_sensitive: false },
       { concept_id: "en", text: "English", case_sensitive: false },
-      { concept_id: "fr", text: "French", case_sensitive: false },
     ]);
-    const got = languageLevels("Languages\nGerman C1, English native\nFrench (basic)", match);
-    expect(got.get("de")?.level).toBe(5);
-    expect(got.get("en")?.level).toBe(6);
-    expect(got.get("fr")?.level).toBe(2);
-    expect(languageLevels("I speak German.", match).size).toBe(0);
-  });
-});
-
-import { withLanguageLines } from "../src/lib/jd-requirements";
-
-describe("JD language levels become requirement lines", () => {
-  const base = { mustHave: ["5G RAN", "German"], niceToHave: ["Fluent English"] } as never;
-  test("level added, stated level kept, missing language added", () => {
-    const out = withLanguageLines({
-      ...(base as object),
-      languages: [
-        { name: "German", level: "C1" },
-        { name: "English", level: "B2" },
-        { name: "French", level: "B1" },
-        { name: "Dutch", level: null },
-      ],
-    } as never);
-    expect(out.mustHave).toEqual(["5G RAN", "German (C1)", "French (B1)", "Dutch"]);
-    expect(out.niceToHave).toEqual(["Fluent English"]);
-  });
-  test("no languages, unchanged", () => {
-    const r = { ...(base as object), languages: [] } as never;
-    expect(withLanguageLines(r)).toBe(r);
+    const cv =
+      "Jane Doe\nRF engineer, 8 years\nSkills: LTE, VoLTE\nSprachen\nDeutsch verhandlungssicher\nEnglish working proficiency\nHobbies: chess";
+    const ex = languageExcerpt(cv, names);
+    expect(ex).toContain("Deutsch verhandlungssicher");
+    expect(ex).toContain("English working proficiency");
+    expect(ex).not.toContain("RF engineer");
+    expect(languageExcerpt("Python, Java, Kubernetes", names)).toBe("");
   });
 });
