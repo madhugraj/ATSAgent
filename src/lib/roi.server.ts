@@ -136,136 +136,72 @@ const slugify = (s: string) =>
     .replace(/\s/g, "-");
 
 /**
- * What an organisation can go and do, expressed as programmes rather than
- * skills. Each blueprint lists the capabilities the programme cannot start
- * without, plus the ones that make it go faster.
+ * What the organisation is trying to staff, expressed as programmes rather
+ * than skills. Programmes come from the organisation's own requisitions —
+ * one per department (or per role when no department is set) — and need
+ * the must-have skills those requisitions ask for.
  */
-const GOAL_BLUEPRINTS: Array<{
+export type RoiProgramme = {
   id: string;
   title: string;
   outcome: string;
   horizon: string;
+  /** Each group is satisfied by any one of its skills. */
   needs: string[][];
-  nice: string[];
-}> = [
-  {
-    id: "ml-platform",
-    title: "Production ML platform",
-    outcome: "Take models from notebook to monitored production service.",
-    horizon: "2–3 quarters",
-    needs: [
-      ["python"],
-      ["machine-learning", "deep-learning", "data-science"],
-      ["docker", "kubernetes", "mlops", "devops"],
-      ["sql", "postgresql", "spark"],
-    ],
-    nice: ["aws", "azure", "gcp", "airflow", "pytorch", "tensorflow"],
-  },
-  {
-    id: "genai-copilot",
-    title: "Enterprise AI copilot",
-    outcome: "Ship an LLM assistant on top of internal knowledge, with guardrails.",
-    horizon: "1–2 quarters",
-    needs: [
-      ["python", "typescript", "javascript"],
-      ["llm", "generative-ai", "nlp", "machine-learning"],
-      ["api", "node", "fastapi", "backend"],
-    ],
-    nice: ["vector-database", "react", "prompt-engineering", "aws", "azure"],
-  },
-  {
-    id: "data-platform",
-    title: "Unified data & reporting platform",
-    outcome: "One governed source of truth feeding executive reporting.",
-    horizon: "2 quarters",
-    needs: [
-      ["sql", "postgresql", "mysql", "snowflake"],
-      ["etl", "data-engineering", "airflow", "spark"],
-      ["power-bi", "tableau", "looker", "data-analysis"],
-    ],
-    nice: ["python", "dbt", "aws", "azure"],
-  },
-  {
-    id: "cloud-modernisation",
-    title: "Cloud modernisation & cost programme",
-    outcome: "Move core workloads to cloud with cost and reliability under control.",
-    horizon: "2–3 quarters",
-    needs: [
-      ["aws", "azure", "gcp"],
-      ["kubernetes", "docker"],
-      ["terraform", "devops", "ci-cd", "jenkins"],
-    ],
-    nice: ["linux", "monitoring", "python"],
-  },
-  {
-    id: "customer-product",
-    title: "New customer-facing product",
-    outcome: "Design, build and launch a revenue-facing web product.",
-    horizon: "1–2 quarters",
-    needs: [
-      ["react", "angular", "vue", "next"],
-      ["typescript", "javascript"],
-      ["node", "java", "python", "backend", "spring"],
-    ],
-    nice: ["ui-ux", "figma", "postgresql", "graphql", "product-management"],
-  },
-  {
-    id: "mobile-launch",
-    title: "Mobile channel launch",
-    outcome: "Put the product in customers' hands on iOS and Android.",
-    horizon: "2 quarters",
-    needs: [
-      ["react-native", "flutter", "android", "ios", "kotlin", "swift"],
-      ["api", "node", "java", "backend"],
-    ],
-    nice: ["ui-ux", "firebase", "typescript"],
-  },
-  {
-    id: "platform-modernisation",
-    title: "Core platform modernisation",
-    outcome: "Break the monolith into services that teams can ship independently.",
-    horizon: "3 quarters",
-    needs: [
-      ["java", "node", "dotnet", "python", "golang"],
-      ["microservices", "api", "spring"],
-      ["postgresql", "mysql", "mongodb", "sql"],
-    ],
-    nice: ["docker", "kubernetes", "kafka", "redis"],
-  },
-  {
-    id: "quality-automation",
-    title: "Release quality automation",
-    outcome: "Cut regression cycles with automated test and release gates.",
-    horizon: "1 quarter",
-    needs: [
-      ["automation-testing", "selenium", "cypress", "playwright", "qa"],
-      ["ci-cd", "jenkins", "devops", "github-actions"],
-    ],
-    nice: ["javascript", "python", "api-testing"],
-  },
-  {
-    id: "security-hardening",
-    title: "Security & compliance hardening",
-    outcome: "Close audit findings and stand up continuous security control.",
-    horizon: "2 quarters",
-    needs: [
-      ["security", "cyber-security", "application-security", "iam"],
-      ["cloud-security", "aws", "azure", "devops"],
-    ],
-    nice: ["linux", "networking", "compliance"],
-  },
-  {
-    id: "gtm-scale",
-    title: "Go-to-market scale-up",
-    outcome: "Scale pipeline generation and customer success capacity.",
-    horizon: "1–2 quarters",
-    needs: [
-      ["sales", "business-development", "account-management"],
-      ["marketing", "digital-marketing", "crm", "salesforce"],
-    ],
-    nice: ["data-analysis", "communication", "customer-success"],
-  },
-];
+};
+
+export type RoiRequisitionInput = {
+  id: string;
+  title: string;
+  department: string | null;
+  openings: number;
+  open: boolean;
+  mustHave: string[];
+};
+
+/** Groups requisitions into at most ten programmes, open demand first. */
+export function programmesFromRequisitions(reqs: RoiRequisitionInput[]): RoiProgramme[] {
+  const live = reqs.filter((r) => r.open && r.mustHave.length);
+  const source = live.length ? live : reqs.filter((r) => r.mustHave.length);
+  const groups = new Map<string, RoiRequisitionInput[]>();
+  for (const r of source) {
+    const key = r.department ?? r.title;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return Array.from(groups.entries())
+    .map(([key, rs]) => {
+      // The skills most of these roles insist on, up to ten.
+      const asked = new Map<string, { name: string; n: number }>();
+      for (const r of rs)
+        for (const s of new Set(r.mustHave.map((x) => x.trim()).filter(Boolean))) {
+          const k = slugify(s);
+          const row = asked.get(k) ?? { name: s, n: 0 };
+          row.n += Math.max(r.openings, 1);
+          asked.set(k, row);
+        }
+      const needs = Array.from(asked.values())
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 10)
+        .map((a) => [a.name]);
+      const openings = rs.reduce((n, r) => n + Math.max(r.openings, 1), 0);
+      const titles = Array.from(new Set(rs.map((r) => r.title)));
+      return {
+        id: slugify(key) || rs[0]!.id,
+        title: key,
+        outcome:
+          titles.length === 1 && titles[0] === key
+            ? `Staff ${openings} opening${openings === 1 ? "" : "s"} for this role.`
+            : `Staff ${titles.slice(0, 3).join(", ")}${titles.length > 3 ? ` and ${titles.length - 3} more` : ""}.`,
+        horizon: `${rs.length} requisition${rs.length === 1 ? "" : "s"} · ${openings} opening${openings === 1 ? "" : "s"}`,
+        needs,
+        openings,
+      };
+    })
+    .filter((p) => p.needs.length)
+    .sort((a, b) => b.openings - a.openings)
+    .slice(0, 10)
+    .map(({ openings: _o, ...p }) => p);
+}
 
 const CAPABILITY_WEIGHTS = [
   { key: "match", label: "JD ↔ CV match", weight: 0.28 },
@@ -281,6 +217,8 @@ export type RoiInput = {
   nodes: OntologyNode[];
   /** Number of open requisitions — used to describe demand pressure. */
   openRequisitions: number;
+  /** The organisation's own programmes (see programmesFromRequisitions). */
+  programmes: RoiProgramme[];
 };
 
 export function buildRoi(input: RoiInput): RoiReport {
@@ -413,94 +351,101 @@ export function buildRoi(input: RoiInput): RoiReport {
   });
 
   // ---- capability → goal engine -------------------------------------------
-  const goals: CapabilityGoal[] = GOAL_BLUEPRINTS.map((bp) => {
-    const covered: string[] = [];
-    const missing: string[] = [];
-    const poolOnly: string[] = [];
-    const contributorIds = new Map<string, Set<string>>();
+  const goals: CapabilityGoal[] = input.programmes
+    .map((prog) => {
+      // Requisition skills are free text: resolve each to the ontology's slug.
+      const bp = {
+        ...prog,
+        needs: prog.needs.map((g) => g.map((s) => resolve(s)?.slug ?? slugify(s))),
+      };
+      const covered: string[] = [];
+      const missing: string[] = [];
+      const poolOnly: string[] = [];
+      const contributorIds = new Map<string, Set<string>>();
 
-    for (const group of bp.needs) {
-      // Covered means somebody the organisation hired actually brings it.
-      let fromTeam: OntologyNode | null = null;
-      let fromPool: OntologyNode | null = null;
-      for (const slug of group) {
-        const node = nodeBySlug.get(slug);
-        if (!node) continue;
-        if ((suppliers.get(node.slug)?.size ?? 0) > 0) {
-          fromTeam = node;
-          break;
+      for (const group of bp.needs) {
+        // Covered means somebody the organisation hired actually brings it.
+        let fromTeam: OntologyNode | null = null;
+        let fromPool: OntologyNode | null = null;
+        for (const slug of group) {
+          const node = nodeBySlug.get(slug);
+          if (!node) continue;
+          if ((suppliers.get(node.slug)?.size ?? 0) > 0) {
+            fromTeam = node;
+            break;
+          }
+          if (!fromPool && node.weight > 0) fromPool = node;
         }
-        if (!fromPool && node.weight > 0) fromPool = node;
+        if (fromTeam) {
+          covered.push(fromTeam.name);
+        } else if (fromPool) {
+          poolOnly.push(fromPool.name);
+          missing.push(prettyGroup(group));
+        } else {
+          missing.push(prettyGroup(group));
+        }
       }
-      if (fromTeam) {
-        covered.push(fromTeam.name);
-      } else if (fromPool) {
-        poolOnly.push(fromPool.name);
-        missing.push(prettyGroup(group));
-      } else {
-        missing.push(prettyGroup(group));
+
+      // Contributors: hires whose skills touch any capability this goal needs.
+      const needSlugs = new Set(bp.needs.flat());
+      for (const h of input.hires) {
+        const matched = h.skills
+          .map((s) => resolve(s))
+          .filter((n): n is OntologyNode => Boolean(n) && needSlugs.has(n!.slug))
+          .map((n) => n.name);
+        if (matched.length) {
+          const set = contributorIds.get(h.candidateId) ?? new Set<string>();
+          matched.forEach((m) => set.add(m));
+          contributorIds.set(h.candidateId, set);
+        }
       }
-    }
 
-    // Contributors: hires whose skills touch any capability this goal needs.
-    const needSlugs = new Set(bp.needs.flat());
-    for (const h of input.hires) {
-      const matched = h.skills
-        .map((s) => resolve(s))
-        .filter((n): n is OntologyNode => Boolean(n) && needSlugs.has(n!.slug))
-        .map((n) => n.name);
-      if (matched.length) {
-        const set = contributorIds.get(h.candidateId) ?? new Set<string>();
-        matched.forEach((m) => set.add(m));
-        contributorIds.set(h.candidateId, set);
-      }
-    }
+      const readiness = Math.round((covered.length / bp.needs.length) * 100);
+      const poolCovered = bp.needs.filter((group) =>
+        group.some((slug) => (nodeBySlug.get(slug)?.weight ?? 0) > 0),
+      ).length;
+      const poolReadiness = Math.round((poolCovered / bp.needs.length) * 100);
+      const status: CapabilityGoal["status"] =
+        readiness >= 80 ? "ready" : readiness >= 45 ? "partial" : "gap";
 
-    const readiness = Math.round((covered.length / bp.needs.length) * 100);
-    const poolCovered = bp.needs.filter((group) =>
-      group.some((slug) => (nodeBySlug.get(slug)?.weight ?? 0) > 0),
-    ).length;
-    const poolReadiness = Math.round((poolCovered / bp.needs.length) * 100);
-    const status: CapabilityGoal["status"] =
-      readiness >= 80 ? "ready" : readiness >= 45 ? "partial" : "gap";
+      const contributors = Array.from(contributorIds.entries())
+        .map(([candidateId, skills]) => ({
+          candidateId,
+          name: input.hires.find((h) => h.candidateId === candidateId)?.name ?? "Team member",
+          skills: Array.from(skills).slice(0, 4),
+        }))
+        .slice(0, 6);
 
-    const contributors = Array.from(contributorIds.entries())
-      .map(([candidateId, skills]) => ({
-        candidateId,
-        name: input.hires.find((h) => h.candidateId === candidateId)?.name ?? "Team member",
-        skills: Array.from(skills).slice(0, 4),
-      }))
-      .slice(0, 6);
+      const note =
+        status === "ready"
+          ? `Every core capability is on the team — ${contributors.length || "no"} named ${
+              contributors.length === 1 ? "person" : "people"
+            } from recent hiring can staff it.`
+          : status === "partial"
+            ? `Startable with one lead hire: ${missing.slice(0, 2).join(" and ") || "one gap"} still missing on the team.`
+            : poolOnly.length
+              ? `Not staffable from the team yet, but ${poolOnly
+                  .slice(0, 3)
+                  .join(
+                    ", ",
+                  )} already exist in the talent pool — ${poolReadiness}% hireable without new sourcing.`
+              : `Not staffable today — ${missing.slice(0, 3).join(", ")} absent from the organisation and the pool.`;
 
-    const note =
-      status === "ready"
-        ? `Every core capability is on the team — ${contributors.length || "no"} named ${
-            contributors.length === 1 ? "person" : "people"
-          } from recent hiring can staff it.`
-        : status === "partial"
-          ? `Startable with one lead hire: ${missing.slice(0, 2).join(" and ") || "one gap"} still missing on the team.`
-          : poolOnly.length
-            ? `Not staffable from the team yet, but ${poolOnly
-                .slice(0, 3)
-                .join(
-                  ", ",
-                )} already exist in the talent pool — ${poolReadiness}% hireable without new sourcing.`
-            : `Not staffable today — ${missing.slice(0, 3).join(", ")} absent from the organisation and the pool.`;
-
-    return {
-      id: bp.id,
-      title: bp.title,
-      outcome: bp.outcome,
-      horizon: bp.horizon,
-      readiness,
-      poolReadiness,
-      status,
-      covered,
-      missing,
-      contributors,
-      note,
-    };
-  }).sort((a, b) => b.readiness - a.readiness);
+      return {
+        id: bp.id,
+        title: bp.title,
+        outcome: bp.outcome,
+        horizon: bp.horizon,
+        readiness,
+        poolReadiness,
+        status,
+        covered,
+        missing,
+        contributors,
+        note,
+      };
+    })
+    .sort((a, b) => b.readiness - a.readiness);
 
   // ---- organisation strengths & weaknesses --------------------------------
   const readings: OrgReading[] = [];
