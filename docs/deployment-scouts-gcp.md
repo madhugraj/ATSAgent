@@ -8,6 +8,81 @@ run as written once the placeholders in §1 are filled in.
 > ATSIQ). Public address: **https://www.scouts.yavar.ai**, with `scouts.yavar.ai`
 > answering too.
 
+> **Two things in this file.** §L below is how production **runs today**
+> (checked 2026-12-07). §0–§12 are the target runbook for a fresh install
+> (Cloud SQL, GCS, Cloud Scheduler, CI/CD from GitHub), which production has
+> not moved to yet. When the two differ, §L is what is live.
+
+---
+
+## L. Live production as it runs today (2026-12-07)
+
+```
+                         Internet
+                            │  HTTPS (Gateway HTTPRoute + certificate)
+                 ┌──────────▼───────────┐
+                 │ www.scouts.yavar.ai  │
+                 └──────────┬───────────┘
+   CronJobs (in-cluster) ─► │
+                 ┌──────────▼───────────┐        ┌──────────────────────┐
+                 │ ats-agent-app (2–6)  │──────► │ ats-agent-parser (2) │
+                 └───┬──────────┬───────┘        │ no egress            │
+                     │          │                └──────────────────────┘
+     ┌───────────────▼──┐   ┌───▼──────────────────┐
+     │ ats-agent-db     │   │ ats-agent-minio      │
+     │ CNPG Postgres,   │   │ S3 API, 20Gi PVC     │
+     │ 2 instances,     │   │ (CVs, templates)     │
+     │ pgvector         │   └──────────────────────┘
+     └───────▲──────────┘
+             │
+     ┌───────┴──────────────────┐  SIP via fixed egress IP  ┌──────────────┐
+     │ ats-agent-voice-worker(1)│──────────────────────────►│ Org's PBX    │
+     └──────────────────────────┘                           └──────────────┘
+```
+
+| Item                | Live value                                                                                                                                                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cluster             | `yavar-studio-cluster` (GKE Autopilot, asia-south1), GCP project `yavar-studio`; images in `asia-south1-docker.pkg.dev/yavar-studio/yavar-platform/ats-agent`                                                                                                              |
+| Namespace / release | `ats-agent-prod` / Helm release `ats-agent`, chart `infra/helm/ats-agent`                                                                                                                                                                                                  |
+| Overrides           | `infra/helm/ats-agent/values-prod.yaml`. Keep it equal to `helm -n ats-agent-prod get values ats-agent`                                                                                                                                                                    |
+| Deployed code       | `dev/combined`, the one line. Every branch is kept equal to it: a release branch is cut from it and any release fix goes straight back the same day; `main` is moved to match after each release. On 2026-12-07 the live image is `4dc3d2f`.                               |
+| Database            | CloudNativePG cluster `ats-agent-db`, 2 instances, database `scouts`, pgvector. Memory 2Gi (live since 2026-12-07); 512Mi crashed the primary during an insight rebuild on 2026-12-07.                                                                                     |
+| Files               | In-cluster MinIO `ats-agent-minio` (20Gi PVC), not in the chart; `S3_*` keys in secret `ats-agent-env`                                                                                                                                                                     |
+| Email               | Resend SMTP (`SMTP_URL`), sender "Scouts"; Microsoft Graph mail is the fallback when `SMTP_URL` is empty                                                                                                                                                                   |
+| Scheduled work      | Kubernetes CronJobs, not in the chart: `ats-agent-agent-tick` (1 min), `ats-agent-process-email-outbox` (5 min), `ats-agent-cv-processing` (2 min). The cv-processing curl gives up after 170 s; long rankings still finish on the server.                                 |
+| AI                  | Through the gateway only. Google models go through Vertex AI: an organisation's own saved Vertex service account first; organisations a super user switched on use the platform project `VERTEX_PROJECT`. Insight building runs in `INSIGHT_WINDOW` (default 21:00–07:00). |
+| Voice               | Secret `ats-agent-voice` (SIP). `SIP_PUBLIC_IP` must be the cluster's fixed egress IP or audio is unclear; the worker needs 1 CPU.                                                                                                                                         |
+| Secrets             | `ats-agent-env`, `ats-agent-voice`. `SECRET_ENCRYPTION_KEY` and `SESSION_SECRET` must never change without re-encrypting stored credentials.                                                                                                                               |
+
+### L.1 Ship a release
+
+No Docker on the developer Mac and Cloud Build is off, so images are built inside the cluster.
+
+1. Push the commit to `dev/combined` (or the release branch).
+2. Build two images with a Kaniko Job from
+   `git://github.com/madhugraj/ATSAgent.git#refs/heads/<branch>#<sha>`: the app image `<short sha>` and the migrate image `<short sha>-migrate` (`--target=migrate`). Push with a short-lived docker-config secret made from `gcloud auth print-access-token`, and delete it afterwards. Autopilot caps ephemeral storage at 10Gi; annotate the pod `safe-to-evict=false`.
+3. Upgrade:
+   ```bash
+   helm upgrade ats-agent infra/helm/ats-agent -n ats-agent-prod \
+     -f infra/helm/ats-agent/values-prod.yaml --set image.tag=<short sha>
+   ```
+4. **Migrations do not run on upgrade** (`migrate.enabled: false`). If the release adds files under `drizzle/pg-migrations/`, run the migrate Job once:
+   ```bash
+   helm template ats-agent infra/helm/ats-agent -n ats-agent-prod \
+     -f infra/helm/ats-agent/values-prod.yaml --set image.tag=<short sha> \
+     --set migrate.enabled=true -s templates/migrate-job.yaml | kubectl apply -f -
+   ```
+   then check the newest row of `pg_migrations`.
+5. Run the go-live check and record it (see `docs/testing-guide.md` → Release test record).
+
+### L.2 Operating notes
+
+- The CNPG operator namespace (`cnpg-system`) is scaled to zero 9 PM–8 AM IST and at weekends. Helm upgrades that touch the database fail then; do not scale it up without the owner agreeing.
+- gcloud sessions expire about hourly (organisation policy): `gcloud auth login` again.
+- The laptop setup (port 9000, quick tunnel, local agent tick) is retired. Never run a local agent tick against live data; it double-sends mail and calls.
+- Before a manual Talent Brain "Rebuild now", check the database has its 2Gi.
+- Code backups: `git bundle --all` to `gs://atsiq/backups` (GCP project `atsiq-508808`, separate from the cluster's project).
+
 ---
 
 ## 0. What you are deploying
