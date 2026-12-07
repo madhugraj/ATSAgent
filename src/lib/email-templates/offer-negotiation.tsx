@@ -60,7 +60,7 @@ export const template = {
     orgName: "Yavar TechWorks",
     jobTitle: "Senior Backend Engineer",
     message:
-      "Thank you for sharing your expectations — we were glad to read them.\n\nWe would like to offer ₹1,10,00,000 a year, with a ₹5,00,000 joining bonus and a pay review after six months.",
+      "Thank you for sharing your expectations — we were glad to read them.\n\nWe would like to offer you the annual figure shown below, with a joining bonus and a pay review after six months.",
     responseUrl: "https://example.com/negotiate/abc",
     dueDate: "Friday, 16 October",
   },

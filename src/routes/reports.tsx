@@ -26,7 +26,7 @@ import {
 } from "@/lib/lifecycle";
 import { useOrg } from "@/hooks/useOrg";
 import { HrPerformance } from "@/components/HrPerformance";
-import { EmptyState, PageHeader, ScoreBar, StatCard, inr } from "@/components/ats";
+import { EmptyState, PageHeader, ScoreBar, StatCard, money } from "@/components/ats";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -108,7 +108,7 @@ function downloadCsv(name: string, rows: (string | number)[][]) {
 }
 
 function Reports() {
-  const { org } = useOrg();
+  const { org, currency } = useOrg();
   const slaDays = org?.hiring_sla_days ?? DEFAULT_HIRING_SLA_DAYS;
   const apps = useQuery(applicationsQuery);
   const reqs = useQuery(requisitionsQuery);
@@ -623,7 +623,7 @@ function Reports() {
                     <td
                       className={`num p-3 text-right ${d.budget && d.committed > d.budget ? "text-destructive" : ""}`}
                     >
-                      {inr(d.committed)} / {inr(d.budget)}
+                      {money(d.committed, currency)} / {money(d.budget, currency)}
                     </td>
                   </tr>
                 ))}

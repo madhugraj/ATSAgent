@@ -10,7 +10,7 @@ import {
 } from "@/lib/comp-knowledge.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { inr } from "@/components/ats";
+import { money as formatMoney } from "@/components/ats";
 
 type Props = {
   role: string;
@@ -45,7 +45,7 @@ export function MarketBenchmarkPanel(props: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const currency = props.currency ?? "INR";
-  const money = (n: number) => (currency === "INR" ? inr(n) : `${currency} ${n.toLocaleString()}`);
+  const money = (n: number) => formatMoney(n, currency);
 
   // Show what this organisation already decided for the role, before any research.
   useEffect(() => {

@@ -43,7 +43,7 @@ const ITALY_AND_INDIA = {
       name: "Milan",
       countries: ["IT"],
       cities: ["Milan", "Milano"],
-      currency: "EUR",
+      currency: "USD",
       paymentsPerYear: 14,
       includes: ["base", "thirteenth_month", "fourteenth_month"],
       kinds: ["permanent", "fixed_term"],
@@ -52,7 +52,7 @@ const ITALY_AND_INDIA = {
     {
       name: "India",
       countries: ["IN"],
-      currency: "INR",
+      currency: "USD",
       hoursPerWeek: 45,
       includes: ["base", "variable", "employer_pf", "gratuity"],
       kinds: ["permanent", "contract_hourly"],
@@ -113,7 +113,7 @@ describe("pay conventions", () => {
       proposedBy: hr,
     });
     expect(changes).toContain("Reporting currency: INR → USD");
-    expect(changes.some((c) => c.startsWith("New zone — Milan (IT — Milan, Milano): EUR"))).toBe(
+    expect(changes.some((c) => c.startsWith("New zone — Milan (IT — Milan, Milano): USD"))).toBe(
       true,
     );
     // Nothing applied yet.
@@ -134,8 +134,8 @@ describe("pay conventions", () => {
     expect(now.reportingCurrency).toBe("USD");
     expect(now.farAbovePct).toBe(15);
     expect(now.zones.map((z) => [z.name, z.currency, z.paymentsPerYear, z.region])).toEqual([
-      ["India", "INR", 12, "India"],
-      ["Milan", "EUR", 14, "South Europe"],
+      ["India", "USD", 12, "India"],
+      ["Milan", "USD", 14, "South Europe"],
     ]);
     expect((await audits("pay_conventions.applied"))[0]!.detail).toMatchObject({ draftId });
     // A decided proposal cannot be decided again.
@@ -153,8 +153,8 @@ describe("pay conventions", () => {
         ...ITALY_AND_INDIA,
         zones: [
           ...ITALY_AND_INDIA.zones,
-          { name: "Rest of Italy", countries: ["IT"], currency: "EUR" },
-          { name: "Italy", countries: ["IT"], currency: "EUR" },
+          { name: "Rest of Italy", countries: ["IT"], currency: "USD" },
+          { name: "Italy", countries: ["IT"], currency: "USD" },
         ],
       }),
     ).rejects.toThrow(/IT is covered by both/);
@@ -224,17 +224,21 @@ describe("a requisition's pay terms", () => {
     return r!;
   }
 
-  test("the zone sets the currency; a contract needs its length; audited", async () => {
+  test("pay is in the organisation's currency only; a contract needs its length; audited", async () => {
     const r = await draft();
     const out = await pay.updateRequisitionPayTermsCore(who(recruiter), {
       id: r.id,
       zone: "milan",
       terms: { kind: "permanent", neededBy: "2027-02-01" },
     });
-    expect(out).toMatchObject({ zone: "Milan", terms: { currency: "EUR", basis: "annual" } });
+    expect(out).toMatchObject({ zone: "Milan", terms: { currency: "USD", basis: "annual" } });
+    // A different currency is refused: all pay is in the organisation's currency.
+    await expect(
+      pay.updateRequisitionPayTermsCore(who(recruiter), { id: r.id, terms: { currency: "EUR" } }),
+    ).rejects.toThrow(/organisation's currency \(USD\)/);
     const [after] = await db.select().from(requisitions).where(eq(requisitions.id, r.id));
     expect(after).toMatchObject({
-      payCurrency: "EUR",
+      payCurrency: "USD",
       kindOfWork: "permanent",
       neededBy: "2027-02-01",
     });
@@ -334,7 +338,7 @@ describe("the call's figures reach matching (Phase 3)", () => {
       figure: "expected",
       currency: "EUR",
       payBasis: "annual",
-      payCurrency: "EUR",
+      payCurrency: "USD",
       reportingCurrency: "USD",
       source: "screening_call",
       candidateId: cand!.id,
@@ -414,20 +418,19 @@ describe("offers in the role's terms (Phase 4)", () => {
     );
     const [o] = await db.select().from(offers).where(eq(offers.id, id));
     expect(o).toMatchObject({
-      currency: "EUR",
+      currency: "USD",
       payBasis: "annual",
       kindOfWork: "fixed_term",
       contractEnd: "2027-12-31",
       rateLockedAt: null,
     });
 
-    // Approval fixes the rate: €52k at the EUR→USD rate entered earlier.
+    // Approval fixes the reporting figure: same currency, so it is the offer itself.
     const { lockOfferRate } = await import("../src/lib/pay-context.server");
     await lockOfferRate(orgId, id);
     const [locked] = await db.select().from(offers).where(eq(offers.id, id));
     expect(locked!.reportingCurrency).toBe("USD");
-    expect(Number(locked!.reportingAmount)).toBeCloseTo(56_160, 0);
-    expect(locked!.rate).toMatchObject({ rate: 1.08, source: "Finance table" });
+    expect(Number(locked!.reportingAmount)).toBeCloseTo(52_000, 0);
     // Fixed once: a later rate does not move it.
     await pay.addExchangeRateCore(who(hr), {
       from: "EUR",
@@ -437,7 +440,7 @@ describe("offers in the role's terms (Phase 4)", () => {
     });
     await lockOfferRate(orgId, id);
     const [again] = await db.select().from(offers).where(eq(offers.id, id));
-    expect(Number(again!.reportingAmount)).toBeCloseTo(56_160, 0);
+    expect(Number(again!.reportingAmount)).toBeCloseTo(52_000, 0);
   });
 
   test("no rate at approval: left out of reports, never guessed — and the health rule says so", async () => {

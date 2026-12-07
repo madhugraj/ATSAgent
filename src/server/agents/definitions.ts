@@ -124,7 +124,8 @@ export function registerPhase1Agents(): void {
     // 1.14.1: merges 1.12.1 (shortlist subject) onto 1.14.0.
     // 1.14.2: check_talent_availability reads skills through the organisation thesaurus;
     // same contract.
-    version: "1.14.2",
+    // 1.15.0: pay is in the organisation's currency only — set_pay_terms no longer takes a currency.
+    version: "1.15.0",
     // 1.12.0: short reasoning per turn (thinking: low) and fewer turns — independent
     // calls batched — so a person waiting on the draft is not kept for minutes.
     // 1.13.0: when the organisation has a scoring template, suggest_weights returns it
@@ -152,7 +153,7 @@ export function registerPhase1Agents(): void {
       writes: [
         "draft requisitions",
         "pay band and budget on drafts",
-        "pay terms on drafts (zone, kind of work, basis, currency, contract, needed-by date)",
+        "pay terms on drafts (zone, kind of work, basis, contract, needed-by date)",
         "scoring weights",
         "submission into the approval chain",
       ],
@@ -194,7 +195,7 @@ export function registerPhase1Agents(): void {
       "2. list_departments and pick the right department (ask_human if unclear).",
       "2b. If the goal does not list the skills, get_role_profile for the role and use its must-haves and good-to-haves (adjusted by anything the person said). If it finds no profile, write the must-haves and good-to-haves yourself from the role's title and say in your brief that they were drafted for this role, not taken from the organisation's ontology. Then check_talent_availability with the title and must-haves, and note in your approval brief how many people in the pool already fit (strong, partial, internal).",
       "3. draft_requisition with concrete must-have and good-to-have skills, experience range, location, openings and responsibilities. For client-facing roles (forward deployed, field, implementation), include the work mode (onsite or hybrid), client location and expected travel in the responsibilities.",
-      "3b. Pay terms: read_pay_conventions, then set_pay_terms. The pay zone comes from where the job is (a Milan opening raised at head office in India is the Milan zone), and its currency and basis are the defaults. Set the kind of work, and for a contract its length in months; hours only when they differ from the zone's; contract type only when the zone uses them; the date the role is needed by when the person gave one. When the location fits no zone, or the kind of work is unclear, ask with ask_human — never guess. With no zones at all, the organisation's defaults apply: set only the kind of work and the needed-by date.",
+      "3b. Pay terms: read_pay_conventions, then set_pay_terms. The pay zone comes from where the job is (a Milan opening raised at head office in India is the Milan zone), and its basis is the default; pay is always in the organisation's currency. Set the kind of work, and for a contract its length in months; hours only when they differ from the zone's; contract type only when the zone uses them; the date the role is needed by when the person gave one. When the location fits no zone, or the kind of work is unclear, ask with ask_human — never guess. With no zones at all, the organisation's defaults apply: set only the kind of work and the needed-by date.",
       "4. research_compensation (in the requisition's pay currency). A budget or pay band the person gave (in the goal, or already on the draft from get_requisition) is the organisation's own figure: keep it exactly. Use the research only for what they did not give, and in your brief compare their figures with the market (source count and median) — say so plainly if they sit above or below it. Then set_compensation.",
       "5. suggest_weights, then save_weights with its six weights and any custom dimensions it proposed (key, label, hint, weight). If it returns the organisation's scoring template, save it exactly as returned and say in the brief that the organisation's template was used. In your approval brief, state the split in one line and why — the role type, the organisation knowledge, demand and supply, and location that shaped it.",
       "6. submit_requisition_for_approval.",
@@ -1352,7 +1353,8 @@ export function registerPhase4Agents(): void {
     // 1.8.1: prepare_negotiation names joiningBonus in the role's pay currency, not rupees.
     // 1.8.1: request_approval gained the shortlist subject (tool contract); no behaviour change.
     // 1.8.2: combines both 1.8.1 changes.
-    version: "1.8.2",
+    // 1.8.3: the pay-call approval card states every figure in the role's pay currency.
+    version: "1.8.3",
     owner: "hr_head",
     responsibility:
       "Turns a hiring decision into a draft offer inside the approved band — built on the candidate's stated expectation and notice period — with its letter and an approval brief, and walks it through HR head and CBO approval.",

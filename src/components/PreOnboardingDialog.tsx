@@ -22,7 +22,7 @@ import {
   type OnboardingDocWire,
 } from "@/lib/onboarding.functions";
 import { DOC_TYPES } from "@/lib/onboarding.catalogue";
-import { inr } from "@/components/ats";
+import { money } from "@/components/ats";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -343,12 +343,7 @@ function PayReading({ applicationId }: { applicationId: string }) {
   });
   const r = q.data;
   if (!r) return null;
-  const amount = (n: number | null) =>
-    n === null
-      ? "not established"
-      : r.currency === "INR"
-        ? inr(n)
-        : `${r.currency} ${n.toLocaleString()}`;
+  const amount = (n: number | null) => (n === null ? "not established" : money(n, r.currency));
 
   return (
     <section className="space-y-3 rounded-lg border border-border p-4">

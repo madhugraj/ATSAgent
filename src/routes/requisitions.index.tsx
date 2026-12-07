@@ -113,7 +113,7 @@ function enteredCurrentStateAt(r: Requisition): string {
 
 function Requisitions() {
   const qc = useQueryClient();
-  const orgCurrency = useOrg().org?.currency || "INR";
+  const orgCurrency = useOrg().currency;
   const { roles, isAdmin } = useRoles();
   const canDeleteDraft = isAdmin || roles.includes("hr_head");
   const [deletingDraft, setDeletingDraft] = useState<{
@@ -849,7 +849,7 @@ function Requisitions() {
 
 function DepartmentBudgets() {
   const qc = useQueryClient();
-  const orgCurrency = useOrg().org?.currency || "INR";
+  const orgCurrency = useOrg().currency;
   const depts = useQuery(departmentsQuery);
   const [form, setForm] = useState({
     name: "",

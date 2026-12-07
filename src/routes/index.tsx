@@ -35,7 +35,7 @@ import {
   type Requisition,
 } from "@/lib/data";
 import { canonical, stalledDays, STAGE_LABEL, type Stage } from "@/lib/lifecycle";
-import { ScoreChip, StageBadge, StatusBadge, inr } from "@/components/ats";
+import { ScoreChip, StageBadge, StatusBadge, money } from "@/components/ats";
 import { RolePeek } from "@/components/RolePeek";
 import { RequisitionPipelines, pipelineRows } from "@/components/home/RequisitionPipelines";
 import { useCapabilities } from "@/hooks/useNavCtx";
@@ -164,7 +164,7 @@ function Panel({
 function Dashboard() {
   const qc = useQueryClient();
   const { roles, isAdmin, canApprove } = useRoles();
-  const { org, isOwner } = useOrg();
+  const { org, isOwner, currency } = useOrg();
   const { isSuperUser } = usePlatform();
   const caps = new Set<string>(useCapabilities().capabilities);
   const roleLabel = isOwner
@@ -518,7 +518,7 @@ function Dashboard() {
     if (budgeted > 0 && committed > budgeted) {
       out.push({
         title: "Committed salary is above the workforce budget",
-        evidence: `${inr(committed)} committed against ${inr(budgeted)} budgeted.`,
+        evidence: `${money(committed, currency)} committed against ${money(budgeted, currency)} budgeted.`,
         action:
           "Re-sequence lower-priority roles into the next quarter, or get the budget revised.",
         cta: "Requisitions",
@@ -806,8 +806,8 @@ function Dashboard() {
               isExecutive
                 ? {
                     label: "Salary committed",
-                    value: inr(committed),
-                    note: `${inr(budgeted)} budgeted`,
+                    value: money(committed, currency),
+                    note: `${money(budgeted, currency)} budgeted`,
                     to: "/reports",
                   }
                 : {
@@ -1211,6 +1211,7 @@ function Dashboard() {
  * we hired, and what can the organisation now go and do with them?
  */
 function RoiBand() {
+  const { currency } = useOrg();
   const read = useServerFn(readReturnOnIndividual);
   const q = useQuery({
     queryKey: ["return_on_individual", "mine"],
@@ -1234,7 +1235,9 @@ function RoiBand() {
     },
     {
       label: "Cost per capability point",
-      value: d.totals.costPerCapabilityPoint ? inr(d.totals.costPerCapabilityPoint) : "—",
+      value: d.totals.costPerCapabilityPoint
+        ? money(d.totals.costPerCapabilityPoint, currency)
+        : "—",
       note:
         d.totals.costBasis === "offer"
           ? "Committed offers"

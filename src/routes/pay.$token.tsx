@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { lakhsToRupees } from "@/lib/money";
+import { amountUnit, toAmount } from "@/lib/money";
 
 export const Route = createFileRoute("/pay/$token")({
   head: () => ({
@@ -80,9 +80,11 @@ function PayPage() {
       </main>
     );
 
-  const fixed = lakhsToRupees(f.currentFixed);
-  const variable = lakhsToRupees(f.currentVariable);
-  const expected = lakhsToRupees(f.expectedCtc);
+  const currency = (data as { currency?: string }).currency;
+  const unit = amountUnit(currency);
+  const fixed = toAmount(f.currentFixed, currency);
+  const variable = toAmount(f.currentVariable, currency);
+  const expected = toAmount(f.expectedCtc, currency);
   const notice = f.noticePeriodDays.trim() === "" ? null : Number(f.noticePeriodDays);
   const bad = (x: number | null) => x != null && Number.isNaN(x);
   const ready =
@@ -135,8 +137,7 @@ function PayPage() {
         minutes{data.due ? ` — please send it by ${data.due}` : ""}.
       </p>
       <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Lock className="size-3.5" /> Only the HR team sees your answers. Amounts are in lakhs per
-        annum (₹ LPA), e.g. 18.5.
+        <Lock className="size-3.5" /> Only the HR team sees your answers. Amounts are {unit.hint}.
       </p>
 
       <div className="panel mt-6 space-y-5 p-5">
@@ -144,7 +145,7 @@ function PayPage() {
           <legend className="text-sm font-semibold">Current pay (per year)</legend>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label htmlFor="fixed">Fixed (₹ LPA)</Label>
+              <Label htmlFor="fixed">Fixed ({unit.annual})</Label>
               <Input
                 id="fixed"
                 inputMode="decimal"
@@ -153,7 +154,7 @@ function PayPage() {
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="variable">Variable / bonus (₹ LPA)</Label>
+              <Label htmlFor="variable">Variable / bonus ({unit.annual})</Label>
               <Input
                 id="variable"
                 inputMode="decimal"
@@ -166,7 +167,7 @@ function PayPage() {
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <Label htmlFor="expected">Expected CTC (₹ LPA) *</Label>
+            <Label htmlFor="expected">Expected CTC ({unit.annual}) *</Label>
             <Input
               id="expected"
               inputMode="decimal"

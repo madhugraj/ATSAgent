@@ -185,7 +185,7 @@ export const recordNegotiationCall = createServerFn({ method: "POST" })
     const { recordNegotiationOutcome, OutcomeInput } = await import("./negotiation.server");
     const parsed = OutcomeInput.safeParse(data.outcome);
     if (!parsed.success)
-      throw new Error("Enter the agreed figure (rupees), or say why no figure was agreed.");
+      throw new Error("Enter the agreed figure, or say why no figure was agreed.");
     return recordNegotiationOutcome(
       { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
       data.negotiationId,

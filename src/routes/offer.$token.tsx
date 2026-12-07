@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { getOfferForResponse, respondToOfferLink } from "@/lib/offer-response.functions";
+import { money } from "@/lib/money";
 
 export const Route = createFileRoute("/offer/$token")({
   head: () => ({
@@ -21,13 +22,8 @@ export const Route = createFileRoute("/offer/$token")({
   component: OfferPage,
 });
 
-/** The offer in its own currency (rupees keep Indian grouping). */
-const amount = (n: number, currency: string) =>
-  new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-GB", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: Number.isInteger(n) ? 0 : 2,
-  }).format(n);
+/** The offer in its own currency — the shared formatter. */
+const amount = (n: number, currency: string) => money(n, currency);
 const PAY_LABEL: Record<string, string> = {
   annual: "a year",
   monthly: "a month",
@@ -218,7 +214,7 @@ function OfferPage() {
         <div className="mt-6 space-y-2">
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs text-muted-foreground">
-              Expected annual CTC (₹)
+              Expected annual CTC ({o.currency})
               <Input
                 className="mt-1"
                 inputMode="numeric"

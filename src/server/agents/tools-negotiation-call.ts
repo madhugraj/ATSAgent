@@ -164,7 +164,7 @@ export function registerNegotiationCallTools(): void {
     describe: (i) =>
       i.improvedCtc == null
         ? "Phone the candidate about pay (hold at the proposal)"
-        : `Phone the candidate about pay (may move once, to ${i.improvedCtc.toLocaleString("en")} in the role's pay currency)`,
+        : "Phone the candidate about pay (may move once, to a figure stated on this card)",
     precheck: async (ctx, i) => {
       const { checkNegotiationCall } = await import("../voice/negotiation-request.server");
       const c = await checkNegotiationCall(ctx.orgId, i.negotiationId, {
@@ -182,21 +182,20 @@ export function registerNegotiationCallTools(): void {
       const { leverSentence } = await import("../voice/negotiation-call-tools");
       const { negotiationCurrency } = await import("@/lib/negotiation.server");
       const currency = await negotiationCurrency(ctx.orgId, n.applicationId);
-      const rupees = (v: number | null | undefined) => money(v, currency);
       return [
         "The AI assistant phones the candidate, says it is an AI, and talks through the pay:",
-        `• The proposal: ${rupees(Number(n.proposedCtc))} a year.${leverSentence(n.levers ?? {}, currency)}`,
+        `• The proposal: ${money(Number(n.proposedCtc), currency)} a year.${leverSentence(n.levers ?? {}, currency)}`,
         i.improvedCtc == null
           ? "• It holds there: if they want more, their words come back to the team."
-          : `• If they turn it down, it may offer ${rupees(i.improvedCtc)} once — nothing else.`,
+          : `• If they turn it down, it may offer ${money(i.improvedCtc, currency)} once — nothing else.`,
         ...(i.brief?.fixedCtc && i.brief.variableCtc
           ? [
-              `• It may explain the split: ${rupees(i.brief.fixedCtc)} fixed + ${rupees(i.brief.variableCtc)} variable.`,
+              `• It may explain the split: ${money(i.brief.fixedCtc, currency)} fixed + ${money(i.brief.variableCtc, currency)} variable.`,
             ]
           : []),
         ...(i.brief?.esop
           ? [
-              `• ESOPs: ${i.brief.esop}${i.brief.esopValue ? ` (${rupees(i.brief.esopValue)})` : ""}.`,
+              `• ESOPs: ${i.brief.esop}${i.brief.esopValue ? ` (${money(i.brief.esopValue, currency)})` : ""}.`,
             ]
           : []),
         ...(i.brief?.review ? [`• The review: ${i.brief.review}`] : []),
@@ -208,7 +207,7 @@ export function registerNegotiationCallTools(): void {
           ? [`• Why the team wants them: ${i.brief.whyYou.join(" ")}`]
           : []),
         "• It offers the improvement only after they say they would go ahead if it improved.",
-        `• It never says the ceiling (${rupees(Number(n.ceiling))}) or the band, and never agrees anything: a yes comes back to TA / the HR head to confirm in one click.`,
+        `• It never says the ceiling (${money(Number(n.ceiling), currency)}) or the band, and never agrees anything: a yes comes back to TA / the HR head to confirm in one click.`,
       ].join("\n");
     },
     run: async (ctx, i) => {

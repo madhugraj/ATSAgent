@@ -277,7 +277,8 @@ beforeAll(async () => {
         name: `Zone B ${stamp}`,
         countries: ["DE"],
         cities: [],
-        currency: "EUR",
+        // Pay is in the organisation's currency only (the pay lock), even abroad.
+        currency: "INR",
         payBasis: "annual",
       } as never)
       .returning({ id: payZones.id })

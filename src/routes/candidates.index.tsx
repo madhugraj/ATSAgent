@@ -51,6 +51,8 @@ import { PoolInsightsCard } from "@/components/PoolInsightsCard";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useMe } from "@/hooks/useMe";
+import { useOrg } from "@/hooks/useOrg";
+import { shortAmount } from "@/lib/money";
 import { poolTeam, setCandidateOwner } from "@/lib/collaboration.functions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -103,11 +105,6 @@ export const Route = createFileRoute("/candidates/")({
 });
 
 const NO_MATCHES: PoolMatch[] = [];
-
-function money(v: number | null) {
-  if (v === null || v === undefined) return "—";
-  return v >= 100000 ? `${(v / 100000).toFixed(1)}L` : v.toLocaleString();
-}
 
 /** Human-friendly label for how the candidate entered the talent pool. */
 const sourceLabel = channelSourceLabel;
@@ -222,6 +219,8 @@ function educationLabel(raw: string | null | undefined) {
 }
 
 function Candidates() {
+  const { currency } = useOrg();
+  const money = (v: number | null) => shortAmount(v, currency);
   const qc = useQueryClient();
   const reqs = useQuery(requisitionsQuery);
   const fetchPoolPage = useServerFn(poolPage);
@@ -716,8 +715,8 @@ function Candidates() {
                       ["x_url", "X profile URL"],
                       ["current_employer", "Current employer"],
                       ["notice_period_days", "Notice period (days)"],
-                      ["current_ctc", "Current CTC (₹)"],
-                      ["expected_ctc", "Expected CTC (₹)"],
+                      ["current_ctc", `Current CTC (${currency})`],
+                      ["expected_ctc", `Expected CTC (${currency})`],
                       ["work_authorization", "Work authorisation"],
                     ] as const
                   ).map(([key, label]) => (

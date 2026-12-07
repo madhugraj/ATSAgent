@@ -31,7 +31,7 @@ export const submitCompensationForm = createServerFn({ method: "POST" })
     const parsed = CandidateCompensationForm.safeParse(data.answers);
     if (!parsed.success)
       throw new Error(
-        "Please check the form: expected CTC, notice period and your consent are required, and amounts must be in rupees.",
+        "Please check the form: expected CTC, notice period and your consent are required, and amounts must be valid figures.",
       );
     return submitCompensation(data.token, parsed.data);
   });
@@ -111,8 +111,7 @@ export const recordCandidateCompensation = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { recordCompensation, CompensationFields } = await import("./compensation.server");
     const parsed = CompensationFields.safeParse(data.details);
-    if (!parsed.success)
-      throw new Error("Check the amounts (rupees) and the notice period (0–365 days).");
+    if (!parsed.success) throw new Error("Check the amounts and the notice period (0–365 days).");
     return recordCompensation(
       { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },
       data.applicationId,

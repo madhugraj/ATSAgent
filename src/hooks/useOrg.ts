@@ -24,6 +24,8 @@ export function useOrg() {
   });
   return {
     org: q.data?.org ?? null,
+    /** The organisation's reporting currency — the one reference for amounts with no currency of their own. */
+    currency: q.data?.org?.currency || "INR",
     membership: q.data?.membership ?? null,
     roles: q.data?.roles ?? [],
     isOwner: Boolean(q.data?.membership?.isOwner),

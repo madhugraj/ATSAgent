@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { CodeSelect, CountryMultiSelect, CURRENCY_OPTIONS } from "@/components/code-select";
 import { addExchangeRate, getPaySettings, savePayConventions } from "@/lib/pay-settings.functions";
 import type { ConventionZone, PayConventions } from "@/lib/pay-settings";
-import { currencyForCountries, isCurrencyCode } from "@/lib/iso";
+import { isCurrencyCode } from "@/lib/iso";
 
 const BASIS_WORDS: Record<string, string> = {
   annual: "a year",
@@ -77,7 +77,7 @@ export function PayConventionsCard() {
         .split(",")
         .map((x) => x.trim())
         .filter(Boolean),
-      currency: zone.currency.trim().toUpperCase(),
+      currency: c.reportingCurrency,
       basis: zone.basis as ConventionZone["basis"],
       paymentsPerYear: Number(zone.paymentsPerYear),
       includes: c.zones.find((x) => x.name.toLowerCase() === zone.name.trim().toLowerCase())
@@ -120,7 +120,6 @@ export function PayConventionsCard() {
 
   const zoneValid =
     zone.name.trim() &&
-    isCurrencyCode(zone.currency.trim()) &&
     zone.countries.length > 0 &&
     Number(zone.paymentsPerYear) >= 12 &&
     Number(zone.paymentsPerYear) <= 16 &&
@@ -275,7 +274,6 @@ export function PayConventionsCard() {
                       name,
                       countries: match.countries,
                       cities: match.cities.join(", "),
-                      currency: match.currency,
                       basis: match.basis,
                       paymentsPerYear: String(match.paymentsPerYear),
                       hoursPerWeek: String(match.hoursPerWeek),
@@ -293,12 +291,7 @@ export function PayConventionsCard() {
                 id="pz-countries"
                 value={zone.countries}
                 onChange={(codes) => {
-                  const auto = currencyForCountries(codes);
-                  setZone((z) => ({
-                    ...z,
-                    countries: codes,
-                    currency: auto ?? (isCurrencyCode(z.currency) ? z.currency : ""),
-                  }));
+                  setZone((z) => ({ ...z, countries: codes }));
                 }}
               />
             </div>
@@ -317,13 +310,7 @@ export function PayConventionsCard() {
               <Label htmlFor="pz-currency" className="text-xs">
                 Currency
               </Label>
-              <CodeSelect
-                id="pz-currency"
-                options={CURRENCY_OPTIONS}
-                value={zone.currency}
-                onChange={(code) => setZone({ ...zone, currency: code })}
-                placeholder="Follows the country; change if you pay differently"
-              />
+              <Input id="pz-currency" readOnly value={c.reportingCurrency} />
             </div>
             {(
               [

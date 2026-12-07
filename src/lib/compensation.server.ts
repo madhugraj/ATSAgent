@@ -9,7 +9,7 @@
  *        ─▶ compensation.submitted ─▶ the Offer agent continues if it waits
  *   TA / HR may also enter the details from a call (source screening_call).
  *
- * Amounts are rupees. The detail is visible to TA, HR head, CBO and owners
+ * Amounts are whole units of the organisation's currency. The detail is visible to TA, HR head, CBO and owners
  * only; thread messages never carry amounts.
  */
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -42,7 +42,7 @@ const PAY_STAGE_LIST: Stage[] = [
 ];
 export const PAY_STAGES = new Set<string>(PAY_STAGE_LIST);
 
-const MAX_RUPEES = 500_000_000; // ₹50 crore — anything above is a typo.
+const MAX_RUPEES = 500_000_000; // whole currency units — anything above is a typo.
 const DAY = 864e5;
 
 const money = z.number().finite().min(0).max(MAX_RUPEES);
@@ -430,6 +430,7 @@ export async function publicCompensationView(token: string, now = new Date()) {
       name: candidates.fullName,
       jobTitle: requisitions.title,
       orgName: organizations.name,
+      currency: organizations.currency,
     })
     .from(compensationRequests)
     .innerJoin(candidates, eq(candidates.id, compensationRequests.candidateId))
@@ -458,6 +459,7 @@ export async function publicCompensationView(token: string, now = new Date()) {
     candidateName: r.name,
     jobTitle: r.jobTitle,
     orgName: r.orgName,
+    currency: r.currency,
     due: r.dueAt ? dayText(r.dueAt, timeZone) : null,
   };
 }
@@ -583,7 +585,7 @@ export const CallDetailsFields = z
     earliestJoining: isoDate.nullable().optional(),
     currentLocation: z.string().trim().max(120).nullable().optional(),
     openToRelocate: z.boolean().nullable().optional(),
-    /** Pay said in words, not figures ("a 30% hike", "plus ₹10L in shares"). */
+    /** Pay said in words, not figures ("a 30% hike", "plus a bonus in shares"). */
     note: z.string().trim().max(1000).nullable().optional(),
     /** The currency and basis the figures were said in (docs/pay-terms-plan.md, Phase 3). */
     currency: z

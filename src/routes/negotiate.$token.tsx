@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { CheckCircle2, Loader2 } from "lucide-react";
 
 import { answerNegotiationPage, getNegotiationPage } from "@/lib/negotiation.functions";
-import { lakhsToRupees, rupees } from "@/lib/money";
+import { amountUnit, money, toAmount } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -68,7 +68,7 @@ function NegotiatePage() {
       </main>
     );
 
-  const rupeesAsked = lakhsToRupees(amount);
+  const rupeesAsked = toAmount(amount, d.currency);
   const ready =
     choice === "accept" ||
     choice === "call" ||
@@ -115,8 +115,10 @@ function NegotiatePage() {
         <div className="rounded-md border border-border bg-muted/40 p-3">
           <p className="font-medium">What we can offer</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            <li>{rupees(d.proposedCtc)} a year (CTC)</li>
-            {levers.joiningBonus ? <li>A {rupees(levers.joiningBonus)} joining bonus</li> : null}
+            <li>{money(d.proposedCtc, d.currency)} a year (CTC)</li>
+            {levers.joiningBonus ? (
+              <li>A {money(levers.joiningBonus, d.currency)} joining bonus</li>
+            ) : null}
             {levers.reviewMonths ? (
               <li>A pay review after {levers.reviewMonths} months, written into your letter</li>
             ) : null}
@@ -148,7 +150,9 @@ function NegotiatePage() {
         </fieldset>
         {choice === "propose" ? (
           <div className="space-y-1">
-            <Label htmlFor="amount">The CTC you would accept (₹ lakhs per annum)</Label>
+            <Label htmlFor="amount">
+              The CTC you would accept ({amountUnit(d.currency).words})
+            </Label>
             <Input
               id="amount"
               inputMode="decimal"

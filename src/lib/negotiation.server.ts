@@ -200,6 +200,7 @@ export function negotiationProblem(i: {
   bandMax: number | null;
   hrAnswered: boolean;
   cboAnswered: boolean;
+  /** The role's pay currency, for the figures quoted in the refusal (default INR). */
   currency?: string | null;
 }): string | null {
   const rupees = (n: number) => money(n, i.currency || "INR");
@@ -350,6 +351,8 @@ export async function publicNegotiationView(token: string, now = new Date()) {
       name: candidates.fullName,
       jobTitle: requisitions.title,
       orgName: organizations.name,
+      payCurrency: requisitions.payCurrency,
+      orgCurrency: organizations.currency,
     })
     .from(offerNegotiations)
     .innerJoin(candidates, eq(candidates.id, offerNegotiations.candidateId))
@@ -370,6 +373,8 @@ export async function publicNegotiationView(token: string, now = new Date()) {
     candidateName: r.name,
     jobTitle: r.jobTitle,
     orgName: r.orgName,
+    // The role's pay currency (what the figures were set in), else the organisation's.
+    currency: r.payCurrency || r.orgCurrency,
     message: n.message ?? "",
     proposedCtc: Number(n.proposedCtc),
     levers: n.levers,
@@ -493,10 +498,12 @@ export async function recordNegotiationOutcome(
   const r = await loadRow(actor.orgId, negotiationId);
   if (!OPEN_NEGOTIATION.includes(r.status) && r.status !== "expired")
     throw new Error(`This pay discussion is already ${r.status.replace(/_/g, " ")}.`);
-  if (o.agreed && o.agreedCtc > Number(r.ceiling))
+  if (o.agreed && o.agreedCtc > Number(r.ceiling)) {
+    const cur = await negotiationCurrency(actor.orgId, r.applicationId);
     throw new Error(
-      `${money(o.agreedCtc, await negotiationCurrency(actor.orgId, r.applicationId))} is above the approved ceiling ${money(Number(r.ceiling), await negotiationCurrency(actor.orgId, r.applicationId))}. Ask the HR head (and the CBO above the band) to raise it before agreeing.`,
+      `${money(o.agreedCtc, cur)} is above the approved ceiling ${money(Number(r.ceiling), cur)}. Ask the HR head (and the CBO above the band) to raise it before agreeing.`,
     );
+  }
   const status: NegotiationStatus = o.agreed ? "agreed" : "no_agreement";
   const done = await db
     .update(offerNegotiations)

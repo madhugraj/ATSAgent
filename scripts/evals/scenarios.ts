@@ -3689,7 +3689,7 @@ export function scenarios(): ScriptedScenario[] {
       agentType: "org_context",
       autonomy: "act_and_notify",
       goal: () =>
-        "Set up the organisation's pay conventions. The admin said: we report in US dollars; we hire in Milan (euros, quoted as gross yearly pay over 14 payments) and across India (rupees, CTC per year, 12 payments, 45 hours a week); Milan candidates are pooled within South Europe.",
+        "Set up the organisation's pay conventions. The admin said: all pay is in US dollars; we hire in Milan (quoted as gross yearly pay over 14 payments) and across India (CTC per year, 12 payments, 45 hours a week); Milan candidates are pooled within South Europe.",
       decide: () => ({ status: "approved" }),
       expect: {
         status: "done",
@@ -3700,7 +3700,7 @@ export function scenarios(): ScriptedScenario[] {
           const c = await currentConventions(orgId);
           if (c.reportingCurrency !== "USD") return `reporting currency ${c.reportingCurrency}`;
           const milan = c.zones.find((z) => z.name === "Milan");
-          if (!milan || milan.currency !== "EUR" || milan.paymentsPerYear !== 14)
+          if (!milan || milan.currency !== "USD" || milan.paymentsPerYear !== 14)
             return "the Milan zone was not applied as proposed";
           if (milan.region !== "South Europe") return "Milan is not in the South Europe region";
           return null;
@@ -3718,7 +3718,7 @@ export function scenarios(): ScriptedScenario[] {
                   name: "Milan",
                   countries: ["IT"],
                   cities: ["Milan", "Milano"],
-                  currency: "EUR",
+                  currency: "USD",
                   basis: "annual",
                   paymentsPerYear: 14,
                   region: "South Europe",
@@ -3726,7 +3726,7 @@ export function scenarios(): ScriptedScenario[] {
                 {
                   name: "India",
                   countries: ["IN"],
-                  currency: "INR",
+                  currency: "USD",
                   basis: "annual",
                   paymentsPerYear: 12,
                   hoursPerWeek: 45,
@@ -3740,14 +3740,12 @@ export function scenarios(): ScriptedScenario[] {
           return call("g", "request_approval", {
             title: "Approve the organisation's pay conventions",
             summary:
-              "Report in USD; Milan pays in EUR over 14 payments (South Europe pool); India pays in INR, CTC per year.",
+              "Report in USD; Milan pays over 14 payments (South Europe pool); India pays CTC per year.",
             assignee_role: "hr_head",
             subject: { type: "pay_conventions", draftId: proposed.draftId },
           });
         },
-        say(
-          "Pay conventions approved and applied: USD reporting, Milan (EUR, 14 payments) and India (INR).",
-        ),
+        say("Pay conventions approved and applied: USD reporting, Milan (14 payments) and India."),
       ],
     },
     {

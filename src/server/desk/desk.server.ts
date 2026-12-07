@@ -37,6 +37,8 @@ import { db } from "../db";
 import { writeAudit } from "../audit";
 import { log } from "../log";
 import { getTool } from "../agents/registry";
+import { orgCurrency } from "../org-currency";
+import { money as formatMoney } from "@/lib/money";
 import { taskIsLive } from "../agents/task-liveness";
 import {
   agentPolicies,
@@ -2219,6 +2221,7 @@ export async function onTaskOpened(
       : await reqApprovalLevels(run.orgId);
   const step = taskStep(task, { reqApprovalLevels: levels });
   const tz = await orgTimeZone(conv.orgId);
+  const cur = await orgCurrency(conv.orgId);
   // The same brief again for the next approver: show it collapsed, not twice.
   const [prev] = await db
     .select({ card: hiringMessages.card })
@@ -2331,7 +2334,7 @@ export async function onTaskOpened(
       ...(task.kind === "approval"
         ? (() => {
             const a = task.proposedAction as { name?: string; args?: unknown } | null;
-            const details = argDetails(a?.name ?? null, a?.args, tz);
+            const details = argDetails(a?.name ?? null, a?.args, tz, cur);
             return details.length ? { details } : {};
           })()
         : {}),
@@ -2360,7 +2363,7 @@ export async function taskDetails(
   for (const r of rows) {
     if (r.kind !== "approval") continue;
     const a = r.action as { name?: string; args?: unknown } | null;
-    const d = argDetails(a?.name ?? null, a?.args, tz);
+    const d = argDetails(a?.name ?? null, a?.args, tz, await orgCurrency(orgId));
     // Nothing to show (the tool works it out itself): say what it does instead.
     const what = a?.name ? await getToolDescription(a.name) : null;
     if (d.length) out[r.id] = d;
@@ -3289,9 +3292,8 @@ function fmtWhen(v: string, timeZone?: string): string {
   }
 }
 
-const fmtValue = (k: string, v: unknown, timeZone?: string): string => {
-  if (typeof v === "number" && MONEY_ARG.test(k))
-    return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+const fmtValue = (k: string, v: unknown, timeZone?: string, currency?: string): string => {
+  if (typeof v === "number" && MONEY_ARG.test(k)) return formatMoney(v, currency);
   if (typeof v === "string" && ISO_DATETIME.test(v)) return fmtWhen(v, timeZone);
   if (Array.isArray(v))
     return v
@@ -3310,6 +3312,7 @@ export function argDetails(
   tool: string | null,
   args: unknown,
   timeZone?: string,
+  currency?: string,
 ): { label: string; value: string }[] {
   if (!args || typeof args !== "object") return [];
   const entries = Object.entries(args as Record<string, unknown>).filter(
@@ -3328,7 +3331,10 @@ export function argDetails(
       .replace(/_/g, " ")
       .replace(/^./, (c) => c.toUpperCase()),
     // The message a person approves is shown whole.
-    value: fmtValue(k, v, timeZone).slice(0, k === "message" || k === "talkTrack" ? 3000 : 400),
+    value: fmtValue(k, v, timeZone, currency).slice(
+      0,
+      k === "message" || k === "talkTrack" ? 3000 : 400,
+    ),
   }));
 }
 
@@ -4856,9 +4862,14 @@ export async function revisionOf(
   const after = (task.proposedAction as { args?: Record<string, unknown> } | null) ?? {};
   const a = before.args ?? {};
   const b = after.args ?? {};
+  const cur = await orgCurrency(conv.orgId);
   const pct = before.name === "save_weights";
   const show = (k: string, v: unknown) =>
-    v === undefined || v === null ? "—" : pct ? `${String(v)}%` : fmtValue(k, v).slice(0, 80);
+    v === undefined || v === null
+      ? "—"
+      : pct
+        ? `${String(v)}%`
+        : fmtValue(k, v, undefined, cur).slice(0, 80);
   const changes = [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((k) => !HIDDEN_ARG.test(k) && JSON.stringify(a[k]) !== JSON.stringify(b[k]))
     .slice(0, 8)

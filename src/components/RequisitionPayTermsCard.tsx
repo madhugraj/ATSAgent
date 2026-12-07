@@ -1,3 +1,4 @@
+import { useOrg } from "@/hooks/useOrg";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -41,6 +42,7 @@ export function RequisitionPayTermsCard({ requisitionId }: { requisitionId: stri
   });
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
+  const currency = useOrg().currency;
   if (!q.data) return null;
   const { terms: t, zone, zones, status } = q.data;
   const editable = status === "draft";
@@ -69,7 +71,6 @@ export function RequisitionPayTermsCard({ requisitionId }: { requisitionId: stri
           zone: form.zone || null,
           kind: form.kind as never,
           basis: form.basis as never,
-          currency: form.currency,
           hoursPerWeek: form.hoursPerWeek ? Number(form.hoursPerWeek) : null,
           contractMonths:
             contract(form.kind) && form.contractMonths ? Number(form.contractMonths) : null,
@@ -100,7 +101,7 @@ export function RequisitionPayTermsCard({ requisitionId }: { requisitionId: stri
           </dd>
           <dt className="text-muted-foreground">Pays in</dt>
           <dd className="sm:col-span-2">
-            {t.currency}, {BASIS_WORDS[t.basis]}
+            {currency}, {BASIS_WORDS[t.basis]}
             {zone ? ` (pay zone ${zone})` : ""}
             {t.paysByLocation ? " — by the candidate's location" : ""}
           </dd>
@@ -126,7 +127,7 @@ export function RequisitionPayTermsCard({ requisitionId }: { requisitionId: stri
 
   const pickZone = (name: string) => {
     const z = zones.find((x) => x.name === name);
-    setForm({ ...form, zone: name, ...(z ? { currency: z.currency, basis: z.basis } : {}) });
+    setForm({ ...form, zone: name, ...(z ? { basis: z.basis } : {}) });
   };
 
   return (
@@ -145,7 +146,7 @@ export function RequisitionPayTermsCard({ requisitionId }: { requisitionId: stri
             <option value="">No zone — the organisation&apos;s defaults</option>
             {zones.map((z) => (
               <option key={z.id} value={z.name}>
-                {z.name} ({z.currency})
+                {z.name}
               </option>
             ))}
           </select>
@@ -182,12 +183,7 @@ export function RequisitionPayTermsCard({ requisitionId }: { requisitionId: stri
           <Label htmlFor="pt-currency" className="text-xs">
             Currency
           </Label>
-          <Input
-            id="pt-currency"
-            maxLength={3}
-            value={form.currency}
-            onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })}
-          />
+          <Input id="pt-currency" readOnly value={currency} />
         </div>
         <div className="space-y-1">
           <Label htmlFor="pt-basis" className="text-xs">
@@ -244,7 +240,7 @@ export function RequisitionPayTermsCard({ requisitionId }: { requisitionId: stri
         ) : null}
       </div>
       <div className="flex gap-2">
-        <Button size="sm" disabled={busy || !/^[A-Z]{3}$/.test(form.currency)} onClick={save}>
+        <Button size="sm" disabled={busy} onClick={save}>
           Save pay terms
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setForm(null)}>

@@ -240,6 +240,12 @@ async function applyConventions(
   c: PayConventions,
   via: { draftId?: string },
 ): Promise<string[]> {
+  // Pay is quoted in the organisation's currency only — a zone sets the basis and rules, not a currency.
+  const offCurrency = c.zones.find((z) => z.currency !== c.reportingCurrency);
+  if (offCurrency)
+    throw new Error(
+      `Zone ${offCurrency.name} is set to ${offCurrency.currency}, but all pay is in the organisation's currency (${c.reportingCurrency}).`,
+    );
   const changes = conventionChanges(await currentConventions(actor.orgId), c);
   const orgId = actor.orgId;
   await db.transaction(async (tx) => {
@@ -417,10 +423,15 @@ export async function updateRequisitionPayTermsCore(
     }
   }
   const t = input.terms;
+  // Pay is quoted in the organisation's currency only.
+  const { orgCurrency } = await import("../server/org-currency");
+  const currency = await orgCurrency(actor.orgId);
+  if (t.currency && t.currency.toUpperCase() !== currency)
+    throw new Error(`All pay is in the organisation's currency (${currency}), not ${t.currency}.`);
   const terms = PayTerms.parse({
     kind: t.kind ?? r.kindOfWork,
-    basis: t.basis ?? (zoneRow && !t.currency ? zoneRow.payBasis : r.payBasis),
-    currency: (t.currency ?? (zoneRow ? zoneRow.currency : r.payCurrency)).toUpperCase(),
+    basis: t.basis ?? (zoneRow ? zoneRow.payBasis : r.payBasis),
+    currency,
     hoursPerWeek: t.hoursPerWeek !== undefined ? t.hoursPerWeek : num(r.hoursPerWeek),
     daysPerWeek: t.daysPerWeek !== undefined ? t.daysPerWeek : num(r.daysPerWeek),
     contractMonths: t.contractMonths !== undefined ? t.contractMonths : r.contractMonths,

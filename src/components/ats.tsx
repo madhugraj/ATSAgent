@@ -1,5 +1,6 @@
 import type * as React from "react";
 import { cn } from "@/lib/utils";
+import { money as formatMoney } from "@/lib/money";
 import { Badge } from "@/components/ui/badge";
 
 export function PageHeader({
@@ -333,29 +334,9 @@ export function LoadError({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** A figure in its own currency; INR keeps the crore-aware formatting. */
-export const money = (value: number | null | undefined, currency: string | null | undefined) => {
-  const c = currency && /^[A-Z]{3}$/.test(currency) ? currency : "INR";
-  if (c === "INR" || value == null) return inr(value);
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: "currency",
-      currency: c,
-      maximumFractionDigits: 0,
-    }).format(value);
-  } catch {
-    // A well-formed but unknown code must not break the page.
-    return `${c} ${value.toLocaleString()}`;
-  }
-};
+/** A figure in its own currency — the one client formatter (see src/lib/money.ts). */
+export const money = (value: number | null | undefined, currency: string | null | undefined) =>
+  formatMoney(value, currency, null, { compact: true });
 
-export const inr = (value: number | null | undefined) =>
-  value == null
-    ? "—"
-    : new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR",
-        // Compact crores keep two decimals: ₹1.1 Cr must not read as ₹1 Cr.
-        maximumFractionDigits: value >= 10_000_000 ? 2 : 0,
-        notation: value >= 10_000_000 ? "compact" : "standard",
-      }).format(value);
+/** Rupee-only shorthand; prefer `money(value, currency)` wherever the currency is known. */
+export const inr = (value: number | null | undefined) => money(value, "INR");

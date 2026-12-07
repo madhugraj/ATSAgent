@@ -44,8 +44,8 @@
     "hash": "57b11b324fa026530f615eb20d0c1c80d0826a505bd1f376a5d83a923024f638"
   },
   "offer": {
-    "version": "1.8.2",
-    "hash": "e868ce6d57a39128366d3b38d897012af6210e1e476d16dd7b664800aeb355c3"
+    "version": "1.8.3",
+    "hash": "8f824a688aaa4d3fc8d6bec40b749ab99f33741162c8b29bf7a79c4a2cf20af2"
   },
   "onboarding": {
     "version": "1.3.4",
@@ -76,8 +76,8 @@
     "hash": "9045ec72fb42f88cca46b3f53525b3997eea38befffd6c0374196ddff2cb2948"
   },
   "requisition": {
-    "version": "1.14.2",
-    "hash": "3474c21761a660dcf1d1519f174d39993cee55272d516de89a0b20c5bcafdbc4"
+    "version": "1.15.0",
+    "hash": "329485c82dfd4725545a59eb493721f802df5207bec85950de7658cdde57827c"
   },
   "scheduling_call": {
     "version": "1.10.1",

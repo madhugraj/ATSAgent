@@ -12,8 +12,6 @@
  * and refuses calls to it when the organisation's workflow profile gates that
  * capability off. Read-only tools stay open and are listed in TOOL_EXEMPT.
  */
-import { rupees } from "@/lib/money";
-import { isCurrencyCode } from "@/lib/iso";
 import { and, desc, eq, ilike, inArray, ne, or } from "drizzle-orm";
 import { z } from "zod";
 
@@ -398,18 +396,13 @@ export function registerPhase1Tools(): void {
   registerTool({
     name: "set_pay_terms",
     description:
-      "Set a draft requisition's pay terms: the pay zone (by name, from read_pay_conventions — the job's location decides it, not where the request came from), the kind of work (permanent, fixed_term, contract_hourly, part_time, intern), the pay basis (annual, monthly, daily, hourly), the pay currency (defaults to the zone's), hours and days per week, contract length in months and whether it can be extended (contracts), the contract type when the zone uses them (w2, 1099, ir35_outside…), whether a remote role pays by the candidate's location, and the date the role is needed by (YYYY-MM-DD). Only what the person said or the organisation's conventions state; ask about what is unclear.",
+      "Set a draft requisition's pay terms: the pay zone (by name, from read_pay_conventions — the job's location decides it, not where the request came from), the kind of work (permanent, fixed_term, contract_hourly, part_time, intern), the pay basis (annual, monthly, daily, hourly), hours and days per week, contract length in months and whether it can be extended (contracts), the contract type when the zone uses them (w2, 1099, ir35_outside…), whether a remote role pays by the candidate's location, and the date the role is needed by (YYYY-MM-DD). Only what the person said or the organisation's conventions state; ask about what is unclear.",
     input: RequisitionId.extend({
       zone: z.string().max(60).nullable().optional(),
       kind: z
         .enum(["permanent", "fixed_term", "contract_hourly", "part_time", "intern"])
         .optional(),
       basis: z.enum(["annual", "monthly", "daily", "hourly"]).optional(),
-      currency: z
-        .string()
-        .regex(/^[A-Za-z]{3}$/)
-        .refine(isCurrencyCode, "a real ISO currency code")
-        .optional(),
       hoursPerWeek: z.number().min(1).max(80).nullable().optional(),
       daysPerWeek: z.number().min(1).max(7).nullable().optional(),
       contractMonths: z.number().int().min(1).max(120).nullable().optional(),
@@ -425,16 +418,11 @@ export function registerPhase1Tools(): void {
     risk: "write",
     capability: "pipeline.requisitions",
     describe: (i) =>
-      `Set pay terms${i.zone ? ` (${i.zone})` : ""}${i.kind ? `: ${i.kind.replace(/_/g, " ")}` : ""}${i.basis ? `, ${i.basis}` : ""}${i.currency ? `, ${i.currency.toUpperCase()}` : ""}${i.neededBy ? `, needed by ${i.neededBy}` : ""}`,
+      `Set pay terms${i.zone ? ` (${i.zone})` : ""}${i.kind ? `: ${i.kind.replace(/_/g, " ")}` : ""}${i.basis ? `, ${i.basis}` : ""}${i.neededBy ? `, needed by ${i.neededBy}` : ""}`,
     run: async (ctx, i) => {
       const { updateRequisitionPayTermsCore } = await import("@/lib/pay-settings.server");
-      const { requisitionId, zone, currency, ...rest } = i;
-      const terms = Object.fromEntries(
-        Object.entries({
-          ...rest,
-          ...(currency ? { currency: currency.toUpperCase() } : {}),
-        }).filter(([, v]) => v !== undefined),
-      );
+      const { requisitionId, zone, ...rest } = i;
+      const terms = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
       const out = await updateRequisitionPayTermsCore(await actor(ctx), {
         id: requisitionId,
         ...(zone !== undefined ? { zone } : {}),

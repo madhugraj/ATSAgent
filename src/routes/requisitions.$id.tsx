@@ -71,7 +71,7 @@ import {
   SkillPills,
   StageBadge,
   StatusBadge,
-  inr,
+  money,
 } from "@/components/ats";
 import { MarketBenchmark } from "@/components/salary-benchmark";
 import { JobCard, ZoneOverlay, type JobCardZone } from "@/components/job-card";
@@ -801,7 +801,7 @@ function RequisitionDetail() {
       <PageHeader
         eyebrow={r.code}
         title={r.title}
-        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${r.experience_min}–${r.experience_max} yrs · ${inr(Number(r.budget_ctc))}`}
+        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${r.experience_min}–${r.experience_max} yrs · ${money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)}`}
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={r.status} />

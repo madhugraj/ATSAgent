@@ -15,7 +15,7 @@ import {
   getNegotiations,
   recordNegotiationCall,
 } from "@/lib/negotiation.functions";
-import { lakhsToRupees } from "@/lib/money";
+import { amountUnit, shortAmount, toAmount } from "@/lib/money";
 import { useOrg } from "@/hooks/useOrg";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -37,39 +37,21 @@ const loadNegotiation = batchLoader((applicationIds) =>
 );
 
 /**
- * Pay figures in the organisation's currency. Rupees are typed and shown in
- * lakhs per annum (18.5 → ₹18.5 L); every other currency as the whole amount.
+ * Pay figures in the organisation's currency, through the one money reference
+ * (src/lib/money.ts): rupees are typed and shown in lakhs per annum
+ * (18.5 → ₹18.5 L); every other currency as the whole amount.
  */
 function usePay() {
-  const c = useOrg().org?.currency || "INR";
-  const inr = c === "INR";
-  const lpa = (n: number | null | undefined) =>
-    n == null
-      ? "—"
-      : inr
-        ? `₹${(n / 100_000).toLocaleString("en-IN", { maximumFractionDigits: 2 })} L`
-        : (() => {
-            try {
-              return new Intl.NumberFormat(undefined, {
-                style: "currency",
-                currency: c,
-                maximumFractionDigits: 0,
-              }).format(n);
-            } catch {
-              return `${c} ${n.toLocaleString()}`;
-            }
-          })();
-  const parse = (v: string): number | null => {
-    if (inr) return lakhsToRupees(v);
-    const t = v.replace(/,/g, "").trim();
-    if (!t) return null;
-    const x = Number(t);
-    return Number.isFinite(x) && x >= 0 ? Math.round(x) : Number.NaN;
-  };
-  const toField = (n: number) => String(inr ? n / 100_000 : n);
-  const unit = inr ? "₹ L" : c;
+  const c = useOrg().currency;
+  const u = amountUnit(c);
+  const lpa = (n: number | null | undefined) => shortAmount(n, c);
+  const parse = (v: string): number | null => toAmount(v, c);
+  const toField = (n: number) => String(n / u.factor);
+  const unit = u.label;
   const rule = (eg: string) =>
-    inr ? `Amounts are lakhs per annum, e.g. ${eg}.` : `Amounts are ${c} per annum, e.g. 85000.`;
+    u.factor === 1
+      ? `Amounts are ${c} per annum, e.g. 85000.`
+      : `Amounts are lakhs per annum, e.g. ${eg}.`;
   return { lpa, parse, toField, unit, rule };
 }
 

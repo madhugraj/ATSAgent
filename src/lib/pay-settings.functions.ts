@@ -154,10 +154,6 @@ export const setRequisitionPayTerms = createServerFn({ method: "POST" })
         zone: z.string().max(60).nullable(),
         kind: z.enum(KINDS_OF_WORK),
         basis: z.enum(PAY_BASES),
-        currency: z
-          .string()
-          .regex(/^[A-Za-z]{3}$/)
-          .refine(isCurrencyCode, "a real ISO currency code"),
         hoursPerWeek: z.number().min(1).max(80).nullable(),
         contractMonths: z.number().int().min(1).max(120).nullable(),
         extendable: z.boolean().nullable(),
@@ -170,10 +166,6 @@ export const setRequisitionPayTerms = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { updateRequisitionPayTermsCore } = await import("./pay-settings.server");
-    const { id, zone, currency, ...rest } = data;
-    return updateRequisitionPayTermsCore(actorOf(context), {
-      id,
-      zone,
-      terms: { ...rest, currency: currency.toUpperCase() },
-    });
+    const { id, zone, ...rest } = data;
+    return updateRequisitionPayTermsCore(actorOf(context), { id, zone, terms: rest });
   });
