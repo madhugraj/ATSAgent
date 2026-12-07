@@ -227,6 +227,11 @@ function RoiPage() {
                 </div>
               </div>
             </header>
+            {goals.length === 0 && (
+              <p className="px-5 py-6 text-sm text-muted-foreground">
+                No requisition lists must-have skills yet.
+              </p>
+            )}
             <div className="grid gap-0 sm:grid-cols-2 xl:grid-cols-3">
               {goals.map((g) => (
                 <article key={g.id} className="border-b border-r p-5 last:border-r-0">

@@ -138,6 +138,7 @@ function TalentBrainPage() {
   const rw = useReportWindow({ withAgent: false });
   const { isSuperUser } = usePlatform();
   const [scope, setScope] = useState<"org" | "platform">("org");
+  const [orgPick, setOrgPick] = useState<string | undefined>(undefined);
   const [search, setSearch] = useState("");
   const qc = useQueryClient();
   const win = {
@@ -145,8 +146,8 @@ function TalentBrainPage() {
     to: new Date(rw.window.to).toISOString(),
   };
   const q = useQuery({
-    queryKey: ["talent_brain", "view", scope, win.from, win.to],
-    queryFn: () => readTalentBrainView({ data: { scope, ...win } }),
+    queryKey: ["talent_brain", "view", scope, orgPick ?? "mine", win.from, win.to],
+    queryFn: () => readTalentBrainView({ data: { scope, orgId: orgPick, ...win } }),
     staleTime: 60_000,
     retry: false,
     placeholderData: keepPreviousData,
@@ -165,6 +166,9 @@ function TalentBrainPage() {
     },
     onError: (e: Error) => toast.error(e.message),
   });
+  // Tenant panels (roles, insight build, pool gaps) read the caller's own
+  // organisation; they stay hidden while the super admin looks at another one.
+  const own = q.data ? q.data.own : !orgPick;
   const [selected, setSelected] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const org = useQuery({
@@ -172,14 +176,14 @@ function TalentBrainPage() {
     queryFn: () => readOrgOntology(),
     staleTime: 60_000,
     retry: false,
-    enabled: scope === "org",
+    enabled: scope === "org" && own,
   });
   const build = useQuery({
     queryKey: ["insight-build"],
     queryFn: () => readInsightBuild(),
     staleTime: 60_000,
     retry: false,
-    enabled: scope === "org",
+    enabled: scope === "org" && own,
   });
   const rebuild = useMutation({
     mutationFn: () => requestInsightRebuild(),
@@ -191,15 +195,17 @@ function TalentBrainPage() {
     queryFn: () => readPoolGaps(),
     staleTime: 60_000,
     retry: false,
-    enabled: scope === "org",
+    enabled: scope === "org" && own,
   });
   const d = q.data;
   const needle = search.trim().toLowerCase();
   // Beyond the top twenty (search or Show all) the server pages the skills.
   const more = useInfiniteQuery({
-    queryKey: ["talent_brain", "skills", scope, needle],
+    queryKey: ["talent_brain", "skills", scope, orgPick ?? "mine", needle],
     queryFn: ({ pageParam }) =>
-      talentBrainSkills({ data: { scope, q: needle, offset: pageParam, limit: 100 } }),
+      talentBrainSkills({
+        data: { scope, orgId: orgPick, q: needle, offset: pageParam, limit: 100 },
+      }),
     initialPageParam: 0,
     getNextPageParam: (last, all) => {
       const loaded = all.reduce((n, p) => n + p.rows.length, 0);
@@ -276,16 +282,35 @@ function TalentBrainPage() {
                     }}
                     className="h-7 px-3 text-xs shadow-none"
                   >
-                    {s === "org" ? "My organisation" : "All organisations"}
+                    {s === "org" ? "Organisation" : "All organisations"}
                   </Button>
                 ))}
               </div>
             )}
+            {isSuperUser && scope === "org" && d?.orgOptions.length ? (
+              <select
+                aria-label="Organisation"
+                value={orgPick ?? d.orgId ?? ""}
+                onChange={(e) => {
+                  setOrgPick(e.target.value);
+                  setSelected(null);
+                  setNarrative(null);
+                }}
+                className="h-8 rounded-md border bg-card px-2 text-xs font-medium"
+              >
+                {d.orgOptions.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                    {o.status !== "active" ? ` · ${o.status}` : ""}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <Button
               size="sm"
               variant="outline"
               onClick={() => rebuilding.mutate()}
-              disabled={rebuilding.isPending || scope === "platform"}
+              disabled={rebuilding.isPending || scope === "platform" || !own}
             >
               <RefreshCw
                 className={`mr-1.5 size-3.5 ${rebuilding.isPending ? "animate-spin" : ""}`}
@@ -298,13 +323,13 @@ function TalentBrainPage() {
               onDownload={async (kind) => {
                 if (!d) return;
                 // Reports cover every skill, so they fetch the full graph on demand.
-                const full = await readTalentBrain({ data: { scope } });
+                const full = await readTalentBrain({ data: { scope, orgId: orgPick } });
                 downloadOntologyReport(
                   kind,
                   { ...full, narrative: shownNarrative ?? null },
                   rw.window,
-                  ontologyFixes(full, org.data),
-                  org.data,
+                  ontologyFixes(full, own ? org.data : undefined),
+                  own ? org.data : undefined,
                 );
               }}
             />
@@ -329,7 +354,7 @@ function TalentBrainPage() {
             neutral={d.stats.requisitions === 0}
           />
           <FixList
-            rows={ontologyFixes(d, org.data)}
+            rows={ontologyFixes(d, own ? org.data : undefined)}
             subjectHeader="Skill"
             passing={{
               count: view.covered,
@@ -365,7 +390,7 @@ function TalentBrainPage() {
             </ul>
           </details>
 
-          {scope === "org" && (
+          {scope === "org" && own && (
             <div id="roles" className="scroll-mt-4">
               <Panel
                 title={`Roles and how new ones are forming${org.data ? ` · ${org.data.domain.name}` : ""}`}
@@ -410,20 +435,22 @@ function TalentBrainPage() {
             </div>
           )}
 
-          <Panel
-            title="Where your pool falls short"
-            hint="Must-haves per open role · share of reviewed candidates whose CV shows it"
-          >
-            {gaps.isLoading ? (
-              <p className="px-4 py-6 text-sm text-muted-foreground">Loading…</p>
-            ) : !gaps.data?.length ? (
-              <p className="px-4 py-6 text-sm text-muted-foreground">
-                Fills in once roles are ranked on Shortlists.
-              </p>
-            ) : (
-              <PoolGaps roles={gaps.data} />
-            )}
-          </Panel>
+          {own && (
+            <Panel
+              title="Where your pool falls short"
+              hint="Must-haves per open role · share of reviewed candidates whose CV shows it"
+            >
+              {gaps.isLoading ? (
+                <p className="px-4 py-6 text-sm text-muted-foreground">Loading…</p>
+              ) : !gaps.data?.length ? (
+                <p className="px-4 py-6 text-sm text-muted-foreground">
+                  Fills in once roles are ranked on Shortlists.
+                </p>
+              ) : (
+                <PoolGaps roles={gaps.data} />
+              )}
+            </Panel>
+          )}
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
             <Panel title="Changes in this period" hint={rw.label}>
