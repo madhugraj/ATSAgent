@@ -8,10 +8,13 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/ats";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useNavCtx } from "@/hooks/useNavCtx";
 import {
   addGlossaryFormFn,
   decideGlossaryFormFn,
   listGlossaryFn,
+  listGlossaryForFn,
+  listGlossaryOrgsFn,
   type GlossaryLabel,
   type GlossaryRow,
 } from "@/lib/glossary.functions";
@@ -44,16 +47,31 @@ const SOURCE: Record<string, string> = {
 function Glossary() {
   const qc = useQueryClient();
   const list = useServerFn(listGlossaryFn);
+  const listFor = useServerFn(listGlossaryForFn);
+  const { inOrg, isSuperUser } = useNavCtx();
+  // The product super admin reads any organisation's glossary, read-only; a
+  // super admin who belongs to an organisation edits their own as before.
+  const [orgPick, setOrgPick] = useState<string | undefined>(undefined);
+  const lens = isSuperUser && (!inOrg || !!orgPick);
   const decide = useServerFn(decideGlossaryFormFn);
   const add = useServerFn(addGlossaryFormFn);
   const [view, setView] = useState<View>("all");
   const [q, setQ] = useState("");
   const [draft, setDraft] = useState({ label: "", term: "", lang: "en" });
   const data = useQuery({
-    queryKey: ["glossary", view, q],
-    queryFn: () => list({ data: { view, q } }),
+    queryKey: ["glossary", lens ? (orgPick ?? "first") : "mine", view, q],
+    queryFn: () =>
+      lens ? listFor({ data: { orgId: orgPick, view, q } }) : list({ data: { view, q } }),
     placeholderData: keepPreviousData,
   });
+  const orgs = useQuery({
+    queryKey: ["glossary", "orgs"],
+    queryFn: () => listGlossaryOrgsFn(),
+    enabled: isSuperUser,
+    staleTime: 5 * 60_000,
+  });
+  const orgOptions = orgs.data ?? [];
+  const shownOrg = (data.data as { orgId?: string } | undefined)?.orgId;
   const count = (trust?: string) =>
     (data.data?.counts ?? [])
       .filter((c) => !trust || c.trust === trust)
@@ -107,36 +125,53 @@ function Glossary() {
             placeholder="Search a term or abbreviation"
             className="ml-auto h-9 w-64"
           />
+          {isSuperUser && orgOptions.length ? (
+            <select
+              aria-label="Organisation"
+              value={lens ? (orgPick ?? shownOrg ?? "") : ""}
+              onChange={(e) => setOrgPick(e.target.value || undefined)}
+              className="h-9 rounded-md border bg-card px-2 text-sm"
+            >
+              {inOrg ? <option value="">My organisation</option> : null}
+              {orgOptions.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
         </div>
 
-        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_5rem_auto] gap-2">
-          <Input
-            value={draft.label}
-            onChange={(e) => setDraft({ ...draft, label: e.target.value })}
-            placeholder="Term (e.g. Radio Access Network)"
-            className="h-9"
-          />
-          <Input
-            value={draft.term}
-            onChange={(e) => setDraft({ ...draft, term: e.target.value })}
-            placeholder="Also written as (e.g. RAN)"
-            className="h-9"
-          />
-          <Input
-            value={draft.lang}
-            onChange={(e) => setDraft({ ...draft, lang: e.target.value.toLowerCase() })}
-            aria-label="Language code"
-            className="h-9"
-          />
-          <Button
-            size="sm"
-            className="h-9"
-            disabled={draft.label.trim().length < 2 || draft.term.trim().length < 2}
-            onClick={() => void addLabel()}
-          >
-            Add
-          </Button>
-        </div>
+        {!lens && (
+          <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_5rem_auto] gap-2">
+            <Input
+              value={draft.label}
+              onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+              placeholder="Term (e.g. Radio Access Network)"
+              className="h-9"
+            />
+            <Input
+              value={draft.term}
+              onChange={(e) => setDraft({ ...draft, term: e.target.value })}
+              placeholder="Also written as (e.g. RAN)"
+              className="h-9"
+            />
+            <Input
+              value={draft.lang}
+              onChange={(e) => setDraft({ ...draft, lang: e.target.value.toLowerCase() })}
+              aria-label="Language code"
+              className="h-9"
+            />
+            <Button
+              size="sm"
+              className="h-9"
+              disabled={draft.label.trim().length < 2 || draft.term.trim().length < 2}
+              onClick={() => void addLabel()}
+            >
+              Add
+            </Button>
+          </div>
+        )}
 
         {q.trim() && data.data ? (
           <p className="text-sm text-muted-foreground">
@@ -149,7 +184,7 @@ function Glossary() {
               key={row.conceptId}
               row={row}
               searching={!!q.trim()}
-              onStatus={(ids, s) => void setStatus(ids, s)}
+              onStatus={lens ? undefined : (ids, s) => void setStatus(ids, s)}
             />
           ))}
           {data.data && !data.data.rows.length ? (
@@ -193,7 +228,7 @@ function ConceptRow({
 }: {
   row: GlossaryRow;
   searching: boolean;
-  onStatus: (ids: string[], status: Decision) => void;
+  onStatus?: ((ids: string[], status: Decision) => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const pending = row.labels.filter((l) => l.trust === "suggested");
@@ -204,7 +239,7 @@ function ConceptRow({
     <li className="space-y-2 p-3">
       <div className="flex items-start justify-between gap-3">
         <span className="text-sm font-medium">{row.label}</span>
-        {pending.length > 1 ? (
+        {onStatus && pending.length > 1 ? (
           <Button
             size="sm"
             variant="outline"
@@ -251,7 +286,7 @@ function Chip({
   onStatus,
 }: {
   l: GlossaryLabel;
-  onStatus: (ids: string[], status: Decision) => void;
+  onStatus?: ((ids: string[], status: Decision) => void) | undefined;
 }) {
   return (
     <span
@@ -288,7 +323,7 @@ function Chip({
           {l.confidence.score}
         </span>
       ) : null}
-      {l.trust !== "approved" ? (
+      {onStatus && l.trust !== "approved" ? (
         <button
           type="button"
           aria-label={`Approve ${l.text}`}
@@ -298,7 +333,7 @@ function Chip({
           <Check className="size-3" />
         </button>
       ) : null}
-      {l.trust !== "blocked" ? (
+      {onStatus && l.trust !== "blocked" ? (
         <button
           type="button"
           aria-label={`Block ${l.text}`}

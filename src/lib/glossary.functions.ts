@@ -8,9 +8,10 @@ import { createServerFn } from "@tanstack/react-start";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { thesaurusConcepts, thesaurusLabels } from "@db/schema";
+import { organizations, thesaurusConcepts, thesaurusLabels } from "@db/schema";
+import { writeAudit } from "../server/audit";
 import { db } from "../server/db";
-import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
+import { assertRole, requireOrg, requirePlatformAdmin, type AppRole } from "./auth.middleware";
 import { normTerm, termHit } from "./term-norm";
 import { labelConfidence, type Confidence } from "./thesaurus-confidence";
 
@@ -43,6 +44,76 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     await assertRole(context.userId, context.orgId, READERS);
+    return glossaryList(context.orgId, data.view, data.q);
+  });
+
+/**
+ * The same list for any organisation, read-only, for the product super admin.
+ * With no organisation named it opens on the first one; opening an
+ * organisation's glossary (not each search) is audited as a cross-tenant read.
+ */
+export const listGlossaryForFn = createServerFn({ method: "POST" })
+  .middleware([requirePlatformAdmin])
+  .validator((d: unknown) =>
+    z
+      .object({
+        orgId: z.string().uuid().optional(),
+        view: View.default("all"),
+        q: z.string().max(80).default(""),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const orgs = (
+      await db
+        .select({
+          id: organizations.id,
+          name: organizations.name,
+          createdAt: organizations.createdAt,
+        })
+        .from(organizations)
+        .orderBy(organizations.createdAt)
+        .limit(500)
+    ).map((o) => ({ id: o.id, name: o.name }));
+    const orgId = data.orgId ?? orgs[0]?.id;
+    if (!orgId || !orgs.some((o) => o.id === orgId))
+      throw new Error("That organisation no longer exists.");
+    if (!data.q.trim())
+      await writeAudit({
+        actor: context.email,
+        actorUserId: context.userId,
+        orgId,
+        action: "platform.glossary.read",
+        entityType: "organization",
+        entityId: orgId,
+        detail: { view: data.view },
+      });
+    return {
+      ...(await glossaryList(orgId, data.view, data.q)),
+      orgId,
+    };
+  });
+
+/** Organisations the super admin can open on the Glossary page. */
+export const listGlossaryOrgsFn = createServerFn({ method: "POST" })
+  .middleware([requirePlatformAdmin])
+  .handler(async () =>
+    (
+      await db
+        .select({ id: organizations.id, name: organizations.name })
+        .from(organizations)
+        .limit(500)
+    ).sort((a, b) => a.name.localeCompare(b.name)),
+  );
+
+async function glossaryList(
+  orgId: string,
+  view: z.infer<typeof View>,
+  rawQ: string,
+): Promise<{ rows: GlossaryRow[]; counts: { trust: string; n: number }[] }> {
+  {
+    const data = { view, q: rawQ };
+    const context = { orgId };
     const q = data.q.trim();
     const nq = normTerm(q);
     const trustFilter =
@@ -151,7 +222,8 @@ export const listGlossaryFn = createServerFn({ method: "POST" })
         .map((x) => x.g);
     }
     return { rows: out, counts };
-  });
+  }
+}
 
 export const decideGlossaryFormFn = createServerFn({ method: "POST" })
   .middleware([requireOrg])
