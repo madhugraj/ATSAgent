@@ -51,7 +51,7 @@ import {
   type MatchKnockout,
   type MatchRequirement,
 } from "@db/schema";
-import type { RequirementProfile } from "@/lib/jd-requirements";
+import { type RequirementProfile, withLanguageLines } from "@/lib/jd-requirements";
 import { exactHit, normTerm, termHit } from "@/lib/term-norm";
 import { db } from "../db";
 import { log } from "../log";
@@ -729,7 +729,9 @@ async function judgeCandidate(
       : "",
     `Location: ${[req.location.city, req.location.country].filter(Boolean).join(", ") || "unknown"} (${req.location.remotePolicy})`,
     req.rightToWork ? `Right to work: ${req.rightToWork}` : "",
-    req.languages.length ? `Languages: ${req.languages.map((l) => l.name).join(", ")}` : "",
+    req.languages.length
+      ? `Languages: ${req.languages.map((l) => (l.level ? `${l.name} (${l.level})` : l.name)).join(", ")}`
+      : "",
     ...reqList.map((r, i) => `${stableId("R", i)} [${r.kind}] ${r.text}`),
     ...dimensions.map((d, i) => `${stableId("D", i)} [dimension] ${d.label}: ${d.hint}`),
   ]
@@ -824,7 +826,8 @@ async function latestRequirementProfile(
     )
     .orderBy(desc(jdRequirementProfiles.createdAt))
     .limit(1);
-  return row?.profile ?? null;
+  // The JD's structured language levels become requirement lines (checked as facts).
+  return row?.profile ? withLanguageLines(row.profile) : null;
 }
 
 /**

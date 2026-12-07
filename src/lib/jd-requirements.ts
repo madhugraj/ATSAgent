@@ -3,6 +3,7 @@
  * (docs/candidate-identification/track-b-design.md §3.3, §4.3). Client-safe:
  * no database, no AI — the server modules build on these.
  */
+import { readLevel } from "./language-level";
 import { z } from "zod";
 
 const loose = <T extends z.ZodTypeAny>(inner: T) => inner.nullish().catch(null);
@@ -251,6 +252,33 @@ export function normaliseProfile(r: RawProfile): RequirementProfile {
     isJobDescription: r.is_job_description === true,
     notJobDescriptionReason: clean(r.not_job_description_reason) ?? null,
   };
+}
+
+/**
+ * Fold the JD's structured spoken languages into its requirement lines, so
+ * matching checks them like any requirement (src/server/candidates/cv-facts.server.ts):
+ * a line that names a language without a level gets the level the JD gives it
+ * ("German" → "German (C1)"); a language no line names becomes a must-have
+ * ("French (B2)", or just "French" with no level). A line that already states a
+ * level keeps its own words.
+ */
+export function withLanguageLines(req: RequirementProfile): RequirementProfile {
+  if (!req.languages?.length) return req;
+  const names = (line: string, name: string) =>
+    new RegExp(
+      `(^|[^\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`,
+      "iu",
+    ).test(line);
+  const add = (line: string) => {
+    const l = req.languages.find((x) => x.level && names(line, x.name));
+    return l && !readLevel(line) ? `${line} (${l.level})` : line;
+  };
+  const mustHave = req.mustHave.map(add);
+  const niceToHave = req.niceToHave.map(add);
+  for (const l of req.languages)
+    if (![...mustHave, ...niceToHave].some((line) => names(line, l.name)))
+      mustHave.push(l.level ? `${l.name} (${l.level})` : l.name);
+  return { ...req, mustHave, niceToHave };
 }
 
 /** Platform default sector taxonomy, seeded into a tenant on first use. */
