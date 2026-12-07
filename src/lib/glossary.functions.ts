@@ -2,10 +2,12 @@
  * Glossary page — the organisation thesaurus (docs/org-glossary-plan.md): its
  * concepts and the labels they are written with. The HR head or CBO approves,
  * blocks or adds labels; recruiters may look. Every query is scoped to the
- * organisation; decisions are audited.
+ * organisation; decisions are audited. Platform starter-pack labels (org_id
+ * null) are listed too; a decision on one is stored as the organisation's own
+ * copy of that label, so it never changes another organisation's vocabulary.
  */
 import { createServerFn } from "@tanstack/react-start";
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { organizations, thesaurusConcepts, thesaurusLabels } from "@db/schema";
@@ -125,8 +127,9 @@ async function glossaryList(
             ? eq(thesaurusLabels.trust, "blocked")
             : undefined;
     const where = [
-      eq(thesaurusLabels.orgId, context.orgId),
-      eq(thesaurusConcepts.orgId, context.orgId),
+      or(eq(thesaurusLabels.orgId, context.orgId), isNull(thesaurusLabels.orgId))!,
+      or(eq(thesaurusConcepts.orgId, context.orgId), isNull(thesaurusConcepts.orgId))!,
+      isNull(thesaurusLabels.clientId),
     ];
     // Employers, universities and other names are not part of the vocabulary;
     // they show only under Blocked or when searched for, so a wrong call can be undone.
@@ -152,7 +155,8 @@ async function glossaryList(
     const ids = hits.map((h) => h.id);
     if (!ids.length) return { rows: [] as GlossaryRow[], counts };
     const labelWhere = [
-      eq(thesaurusLabels.orgId, context.orgId),
+      or(eq(thesaurusLabels.orgId, context.orgId), isNull(thesaurusLabels.orgId))!,
+      isNull(thesaurusLabels.clientId),
       inArray(thesaurusLabels.conceptId, ids),
     ];
     if (!q && trustFilter) labelWhere.push(trustFilter);
@@ -171,6 +175,8 @@ async function glossaryList(
         note: thesaurusLabels.checkNote,
         signals: thesaurusLabels.checkSignals,
         decided: thesaurusLabels.decidedBy,
+        org: thesaurusLabels.orgId,
+        norm: thesaurusLabels.textNorm,
       })
       .from(thesaurusLabels)
       .innerJoin(thesaurusConcepts, eq(thesaurusConcepts.id, thesaurusLabels.conceptId))
@@ -179,7 +185,12 @@ async function glossaryList(
     const byConcept = new Map<string, GlossaryRow>(
       ids.map((id) => [id, { conceptId: id, label: "", labels: [] }]),
     );
+    // A platform label the organisation decided on shows once, as its own copy.
+    const own = new Set(
+      rows.filter((r) => r.org).map((r) => `${r.conceptId}|${r.lang}|${r.norm}|${r.cs}`),
+    );
     for (const r of rows) {
+      if (!r.org && own.has(`${r.conceptId}|${r.lang}|${r.norm}|${r.cs}`)) continue;
       const g = byConcept.get(r.conceptId)!;
       g.label = r.label;
       g.labels.push({
@@ -252,6 +263,16 @@ export const decideGlossaryFormFn = createServerFn({ method: "POST" })
       })
       .where(and(eq(thesaurusLabels.orgId, context.orgId), inArray(thesaurusLabels.id, data.ids)))
       .returning({ id: thesaurusLabels.id, text: thesaurusLabels.text });
+    // Platform labels: the decision becomes the organisation's own copy.
+    const shared = await db
+      .select()
+      .from(thesaurusLabels)
+      .where(and(isNull(thesaurusLabels.orgId), inArray(thesaurusLabels.id, data.ids)));
+    if (shared.length) {
+      const { copyPlatformLabels } = await import("../server/thesaurus/thesaurus.server");
+      const copied = await copyPlatformLabels(context.orgId, context.userId, shared, data.status);
+      changed.push(...copied);
+    }
     const { writeAudit } = await import("../server/audit");
     await writeAudit({
       actor: context.memberEmail ?? context.userId,
@@ -286,7 +307,10 @@ export const addGlossaryFormFn = createServerFn({ method: "POST" })
       "Only the HR head or the CBO can add glossary terms.",
     );
     const t = await import("../server/thesaurus/thesaurus.server");
-    const conceptId = await t.upsertConcept(context.orgId, data.label);
+    // A term for a concept the platform already knows extends it, not a copy.
+    const conceptId =
+      (await t.platformConceptByName(data.label)) ??
+      (await t.upsertConcept(context.orgId, data.label));
     // A person's own labels are approved as added; an abbreviation stays case-sensitive.
     await t.addLabels(context.orgId, conceptId, [
       { text: data.label, type: "preferred", source: "person", trust: "approved" },

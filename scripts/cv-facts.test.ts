@@ -64,7 +64,11 @@ describe("requirement rules", () => {
     });
     expect(factRule("BSc in Computer Science")).toEqual({ kind: "degree", level: 1 });
     expect(factRule("Master's degree preferred")).toEqual({ kind: "degree", level: 2 });
-    expect(factRule("Fluent German and English", ["de", "en"])).toEqual({ kind: "language" });
+    expect(factRule("Fluent German and English", ["de", "en"])).toEqual({
+      kind: "language",
+      min: 5,
+    });
+    expect(factRule("German and English", ["de", "en"])).toEqual({ kind: "language" });
     expect(factRule("Kubernetes")).toBeNull();
     FACTS.kinds.delete("degree");
     // Degree is stored but not checked by default (recall gate cost).
@@ -86,5 +90,15 @@ describe("requirement rules", () => {
     expect(meetsRule({ kind: "language" }, facts, [], has, ["de"])).toBe(true);
     expect(meetsRule({ kind: "language" }, facts, [], has, ["de", "en"])).toBe(false);
     expect(meetsRule({ kind: "shift" }, facts, [], has)).toBe(false);
+  });
+  test("language level: below the asked level fails; not stated is left to the review", () => {
+    const has = (id: string) => id === "de";
+    const base = { years: new Map(), degree: 0, shift: false };
+    const b1 = { ...base, langLevel: new Map([["de", 3]]) };
+    const c1 = { ...base, langLevel: new Map([["de", 5]]) };
+    expect(meetsRule({ kind: "language", min: 5 }, c1, [], has, ["de"])).toBe(true);
+    expect(meetsRule({ kind: "language", min: 5 }, b1, [], has, ["de"])).toBe(false);
+    expect(meetsRule({ kind: "language", min: 5 }, base, [], has, ["de"])).toBe(true);
+    expect(meetsRule({ kind: "language", min: 5 }, undefined, [], has, ["de"])).toBe(true);
   });
 });

@@ -135,45 +135,96 @@ export async function addLabels(
   return rows.length;
 }
 
-/** Find the organisation concept a label already belongs to (abbreviations case-sensitively). */
+/**
+ * Find the concept a label already belongs to (abbreviations case-sensitively):
+ * the organisation's own first, then the platform layer — minus any label the
+ * organisation blocked. A platform abbreviation with several senses (SOC)
+ * resolves to the sense the organisation's CVs show most; none shown, no guess.
+ */
 async function conceptByLabel(orgId: string, text: string): Promise<string | null> {
   const norm = normTerm(text);
-  const rows = await db
-    .select({
-      id: thesaurusLabels.conceptId,
-      cs: thesaurusLabels.caseSensitive,
-      t: thesaurusLabels.text,
-    })
-    .from(thesaurusLabels)
-    .where(
-      and(
-        eq(thesaurusLabels.orgId, orgId),
-        eq(thesaurusLabels.textNorm, norm),
-        sql`${thesaurusLabels.trust} <> 'blocked'`,
-      ),
-    )
-    // Fixed order, so a label two concepts share always names the same one:
-    // a person's approval first, then the most evidence.
-    .orderBy(
-      sql`(${thesaurusLabels.trust} = 'approved') desc`,
-      desc(thesaurusLabels.evidence),
-      thesaurusLabels.conceptId,
-    )
-    .limit(5);
-  const hit = rows.find((r) => !r.cs || r.t === text.trim());
-  if (hit) return hit.id;
+  const rows = rowsOf<{ id: string; cs: boolean; t: string; org: string | null; uses: number }>(
+    await db.execute(sql`
+      select l.concept_id as id, l.case_sensitive as cs, l.text as t, l.org_id as org,
+        case when l.org_id is null then (
+          select count(*)::int from candidate_concepts cc
+          where cc.org_id = ${orgId}::uuid and cc.concept_id = l.concept_id) else 0 end as uses
+      from thesaurus_labels l
+      where (l.org_id = ${orgId}::uuid or l.org_id is null) and l.client_id is null
+        and l.text_norm = ${norm} and l.trust <> 'blocked'
+        and not exists (
+          select 1 from thesaurus_labels b
+          where b.org_id = ${orgId}::uuid and b.concept_id = l.concept_id
+            and b.text_norm = l.text_norm and b.trust = 'blocked')
+      -- Fixed order, so a label two concepts share always names the same one:
+      -- the organisation's own, a person's approval, then the most evidence.
+      order by (l.org_id is null), (l.trust = 'approved') desc, l.evidence desc, l.concept_id
+      limit 10`),
+  );
+  const fits = rows.filter((r) => !r.cs || r.t === text.trim());
+  const own = fits.find((r) => r.org);
+  if (own) return own.id;
+  const senses = [...new Set(fits.map((r) => r.id))];
+  if (senses.length === 1) return senses[0]!;
+  if (senses.length > 1) {
+    const best = [...fits].sort((a, b) => b.uses - a.uses || a.id.localeCompare(b.id));
+    if (best[0]!.uses > 0) return best[0]!.id;
+  }
   const [c] = await db
     .select({ id: thesaurusConcepts.id })
     .from(thesaurusConcepts)
     .where(
       and(
-        eq(thesaurusConcepts.orgId, orgId),
+        or(eq(thesaurusConcepts.orgId, orgId), isNull(thesaurusConcepts.orgId)),
+        isNull(thesaurusConcepts.clientId),
         sql`lower(${thesaurusConcepts.label}) = ${text.trim().toLowerCase()}`,
       ),
     )
-    .orderBy(thesaurusConcepts.id)
+    .orderBy(sql`(${thesaurusConcepts.orgId} is null)`, thesaurusConcepts.id)
     .limit(1);
   return c?.id ?? null;
+}
+
+/** A platform concept by its exact name (any case), for a person adding a term. */
+export async function platformConceptByName(label: string): Promise<string | null> {
+  const [c] = await db
+    .select({ id: thesaurusConcepts.id })
+    .from(thesaurusConcepts)
+    .where(
+      and(
+        isNull(thesaurusConcepts.orgId),
+        isNull(thesaurusConcepts.clientId),
+        sql`lower(${thesaurusConcepts.label}) = ${label.trim().toLowerCase()}`,
+      ),
+    )
+    .limit(1);
+  return c?.id ?? null;
+}
+
+/** The organisation's own copy of platform labels, carrying its decision. */
+export async function copyPlatformLabels(
+  orgId: string,
+  userId: string,
+  labels: (typeof thesaurusLabels.$inferSelect)[],
+  status: "approved" | "blocked" | "suggested",
+): Promise<{ id: string; text: string }[]> {
+  const values = labels.map(
+    (l) =>
+      sql`(${l.conceptId}::uuid, ${orgId}::uuid, ${l.text}, ${l.textNorm}, ${l.lang}, ${l.type}, ${l.caseSensitive}, ${status}, 'person', 0, ${userId}::uuid, now())`,
+  );
+  const res = await db.execute(sql`
+    insert into thesaurus_labels
+      (concept_id, org_id, text, text_norm, lang, type, case_sensitive, trust, source, evidence,
+       decided_by, decided_at)
+    values ${sql.join(values, sql`, `)}
+    on conflict (
+      coalesce(org_id, '00000000-0000-0000-0000-000000000000'::uuid),
+      coalesce(client_id, '00000000-0000-0000-0000-000000000000'::uuid),
+      concept_id, lang, text_norm, case_sensitive)
+    do update set trust = excluded.trust, decided_by = excluded.decided_by,
+      decided_at = now(), updated_at = now()
+    returning id, text`);
+  return rowsOf<{ id: string; text: string }>(res);
 }
 
 /* ---------------------------------------------------------- pairs build */
@@ -1396,18 +1447,28 @@ async function translateOrg(orgId: string) {
 export async function drainThesaurus(opts: { limit?: number; orgId?: string } = {}) {
   try {
     const scope = opts.orgId ? { orgId: opts.orgId } : {};
+    // Platform starter packs, once per process: new shared concepts need every
+    // organisation's meaning links refreshed.
+    const { ensurePlatformPacks } = await import("./packs.server");
+    const packsChanged = await ensurePlatformPacks();
     const docs = await readNewDocuments({ ...scope, limit: opts.limit ?? 300 });
     const linked = await linkUnlinked({ ...scope, limit: 3 });
     await linkStatedSkills({ ...scope, limit: 60 });
     let translations = 0;
     let skills = 0;
-    const conceptOrgs: string[] = [];
+    const conceptOrgs: string[] = packsChanged
+      ? opts.orgId
+        ? [opts.orgId]
+        : rowsOf<{ id: string }>(await db.execute(sql`select id from organizations`)).map(
+            (r) => r.id,
+          )
+      : [];
     for (const org of new Set([...docs.orgs, ...linked.orgs])) {
       // New CVs may bring spellings that now reach SKILL_MIN_CVS: one batch per tick.
       const grouped = await groupSkills(org, { batches: 1 });
       skills += grouped.skills;
       // new concepts reach the concept index once per insight run (insights.server.ts)
-      if (grouped.concepts) conceptOrgs.push(org);
+      if (grouped.concepts && !conceptOrgs.includes(org)) conceptOrgs.push(org);
       await screenConcepts(org, { batches: 1 });
       const { verifyLabels } = await import("./verify.server");
       await verifyLabels(org, { batches: 1 });

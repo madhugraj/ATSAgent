@@ -9,12 +9,15 @@
  *          for Telecommunications); 'total' for all roles
  *   degree highest level named in education (1 bachelor, 2 master, 3 doctorate)
  *   shift  the CV shows shift, 24/7 or on-call work
- *   spoken languages are language concepts in the concept index already.
+ *   spoken languages are language concepts in the concept index already;
+ *          lang_level per language concept: the CEFR level (1–6) the CV states
+ *          next to it (src/lib/language-level.ts), when it states one
  *
  * Rebuilt with the concept index (rebuildIndex); rows are erased with the candidate.
  */
 import { sql } from "drizzle-orm";
 
+import { readLevel, requiredLevel } from "@/lib/language-level";
 import { db } from "../db";
 import { rowsOf } from "../thesaurus/thesaurus.server";
 import { labelMatcher } from "./concept-index.server";
@@ -121,7 +124,7 @@ export type FactRule =
   | { kind: "years"; min: number }
   | { kind: "degree"; level: number }
   | { kind: "shift" }
-  | { kind: "language" };
+  | { kind: "language"; min?: number };
 
 /**
  * Fact kinds matching checks. Degree is stored but not checked: nearly every CV
@@ -139,7 +142,10 @@ export function factRule(requirement: string, languages: string[] = []): FactRul
 
 function readRule(requirement: string, languages: string[]): FactRule | null {
   const t = requirement.toLowerCase();
-  if (languages.length) return { kind: "language" };
+  if (languages.length) {
+    const min = requiredLevel(requirement);
+    return min ? { kind: "language", min } : { kind: "language" };
+  }
   const y =
     /(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*\d{1,2}\s*)?(?:years?|yrs?|jahre?n?|años)/.exec(t);
   if (y) return { kind: "years", min: Number(y[1]) };
@@ -160,6 +166,8 @@ export type CandidateFacts = {
   years: Map<string, number>;
   degree: number;
   shift: boolean;
+  /** CEFR level (1–6) per language concept, when the CV states one. */
+  langLevel?: Map<string, number>;
 };
 
 /** Whether facts meet a rule; `concepts` are the requirement's field concepts. */
@@ -171,7 +179,16 @@ export function meetsRule(
   languages: string[] = [],
   experienceYears = 0,
 ): boolean {
-  if (rule.kind === "language") return languages.length > 0 && languages.every(has);
+  if (rule.kind === "language")
+    return (
+      languages.length > 0 &&
+      languages.every(
+        (id) =>
+          has(id) &&
+          // A level the CV does not state is not a low level: left to the review.
+          (!rule.min || (facts?.langLevel?.get(id) ?? rule.min) >= rule.min),
+      )
+    );
   if (!facts) return false;
   if (rule.kind === "shift") return facts.shift;
   if (rule.kind === "degree") return facts.degree >= rule.level;
@@ -312,7 +329,26 @@ export async function buildFacts(orgId: string, candidateIds?: string[]) {
     value: number;
     evidence: string | null;
   }[] = [];
+  // Language names (organisation and platform), to read the level written next to each.
+  const langLabels = rowsOf<{ concept_id: string; text: string; case_sensitive: boolean }>(
+    await db.execute(sql`
+      select distinct l.concept_id, l.text, l.case_sensitive from thesaurus_labels l
+      join thesaurus_concepts c on c.id = l.concept_id and c.kind = 'language'
+        and (c.org_id = ${orgId}::uuid or c.org_id is null)
+      where (l.org_id = ${orgId}::uuid or l.org_id is null)
+        and l.type <> 'hidden' and l.trust <> 'blocked' and length(l.text) >= 3`),
+  );
+  const langMatch = labelMatcher(langLabels);
   for (const p of people) {
+    for (const [conceptId, lv] of languageLevels(p.text, langMatch))
+      rows.push({
+        candidate_id: p.id,
+        version_id: p.version_id,
+        kind: "lang_level",
+        key: conceptId,
+        value: lv.level,
+        evidence: lv.evidence,
+      });
     const a = acc.get(p.id);
     if (a) {
       rows.push({
@@ -389,11 +425,48 @@ export async function factsFor(orgId: string, candidateIds: string[]) {
           and candidate_id = any(${`{${candidateIds.slice(i, i + 1000).join(",")}}`}::uuid[])`),
     );
     for (const r of part) {
-      const f = out.get(r.candidate_id) ?? { years: new Map(), degree: 0, shift: false };
+      const f: CandidateFacts = out.get(r.candidate_id) ?? {
+        years: new Map(),
+        degree: 0,
+        shift: false,
+        langLevel: new Map(),
+      };
       if (r.kind === "years") f.years.set(r.key, Number(r.value));
+      else if (r.kind === "lang_level") f.langLevel!.set(r.key, Number(r.value));
       else if (r.kind === "degree") f.degree = Number(r.value);
       else if (r.kind === "shift") f.shift = true;
       out.set(r.candidate_id, f);
+    }
+  }
+  return out;
+}
+
+/**
+ * The CEFR level stated for each language a CV names: the line a language
+ * appears on, read up to the next language on that line ("German C1, English
+ * B2" gives each its own). The highest level stated per language wins.
+ */
+export function languageLevels(
+  text: string,
+  match: (text: string) => Set<string>,
+): Map<string, { level: number; evidence: string }> {
+  const out = new Map<string, { level: number; evidence: string }>();
+  for (const line of text.split(/\n|\r|•|·|;|\|/)) {
+    if (line.length > 200) continue;
+    // Split the line at each language name so a level reads with its own language.
+    const parts = line.split(/,|\band\b|\//);
+    let carry: string[] = [];
+    for (const part of parts) {
+      const ids = [...match(part)];
+      if (ids.length) carry = ids;
+      const level = readLevel(part);
+      if (!level || !carry.length) continue;
+      for (const id of carry) {
+        const prev = out.get(id);
+        if (!prev || level > prev.level)
+          out.set(id, { level, evidence: line.trim().slice(0, 160) });
+      }
+      if (!ids.length) carry = [];
     }
   }
   return out;
