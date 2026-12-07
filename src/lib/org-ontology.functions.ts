@@ -14,7 +14,10 @@ import { z } from "zod";
 import { db } from "../server/db";
 import { loadOntology } from "../server/org-ontology.server";
 import { masterItems } from "@db/schema";
-import { assertRole, requireOrg } from "./auth.middleware";
+import { assertRole, requireOrg, requirePlatformAdmin } from "./auth.middleware";
+import { writeAudit } from "../server/audit";
+import { organizations } from "@db/schema";
+import { eq } from "drizzle-orm";
 import type { OrgOntology } from "./org-ontology";
 
 export type * from "./org-ontology";
@@ -26,6 +29,31 @@ export const readOrgOntology = createServerFn({ method: "POST" })
   .handler(async ({ context }): Promise<OrgOntology> => {
     await assertRole(context.userId, context.orgId, [...ROLES]);
     return loadOntology(context.orgId);
+  });
+
+/**
+ * The same role map for any organisation, read-only, for the product super
+ * admin on the Talent Brain. Audited as a cross-tenant read.
+ */
+export const readOrgOntologyFor = createServerFn({ method: "POST" })
+  .middleware([requirePlatformAdmin])
+  .validator((input: unknown) => z.object({ orgId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }): Promise<OrgOntology> => {
+    const [org] = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.id, data.orgId))
+      .limit(1);
+    if (!org) throw new Error("That organisation no longer exists.");
+    await writeAudit({
+      actor: context.email,
+      actorUserId: context.userId,
+      orgId: data.orgId,
+      action: "platform.ontology.read",
+      entityType: "organization",
+      entityId: data.orgId,
+    });
+    return loadOntology(data.orgId);
   });
 
 /** When the stored insights were built, and whether a rebuild is pending. */
