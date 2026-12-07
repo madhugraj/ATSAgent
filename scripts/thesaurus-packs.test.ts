@@ -71,7 +71,17 @@ describe("platform starter packs", () => {
     ])
       expect(abbrs.has(a)).toBe(true);
     const labels = new Set(all.map((c) => c.label));
-    for (const l of ["EU Blue Card", "Work permit", "Visa sponsorship", "Hybrid work"])
+    for (const l of [
+      "EU Blue Card",
+      "Work permit",
+      "Visa sponsorship",
+      "Hybrid work",
+      "Candidate sourcing",
+      "Candidate screening",
+      "Shortlisting",
+      "Candidate submission",
+      "Onboarding",
+    ])
       expect(labels.has(l)).toBe(true);
   });
 
@@ -108,5 +118,28 @@ describe("CEFR level", () => {
     expect(got.get("en")?.level).toBe(6);
     expect(got.get("fr")?.level).toBe(2);
     expect(languageLevels("I speak German.", match).size).toBe(0);
+  });
+});
+
+import { withLanguageLines } from "../src/lib/jd-requirements";
+
+describe("JD language levels become requirement lines", () => {
+  const base = { mustHave: ["5G RAN", "German"], niceToHave: ["Fluent English"] } as never;
+  test("level added, stated level kept, missing language added", () => {
+    const out = withLanguageLines({
+      ...(base as object),
+      languages: [
+        { name: "German", level: "C1" },
+        { name: "English", level: "B2" },
+        { name: "French", level: "B1" },
+        { name: "Dutch", level: null },
+      ],
+    } as never);
+    expect(out.mustHave).toEqual(["5G RAN", "German (C1)", "French (B1)", "Dutch"]);
+    expect(out.niceToHave).toEqual(["Fluent English"]);
+  });
+  test("no languages, unchanged", () => {
+    const r = { ...(base as object), languages: [] } as never;
+    expect(withLanguageLines(r)).toBe(r);
   });
 });

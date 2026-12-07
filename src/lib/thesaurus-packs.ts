@@ -24,7 +24,7 @@ export type PackConcept = {
 export type Pack = { sector: string; concepts: PackConcept[] };
 
 /** Bump when packs change so running servers reseed once. */
-export const PACKS_VERSION = 1;
+export const PACKS_VERSION = 2;
 
 export const PACKS: Pack[] = [
   {
@@ -107,6 +107,62 @@ export const PACKS: Pack[] = [
         label: "Visa sponsorship",
         kind: "qualification",
         syn: ["sponsorship required", "requires sponsorship"],
+      },
+    ],
+  },
+  {
+    // The recruiting profession's own skills: what a recruiter's or talent
+    // acquisition CV shows, so staffing firms can search their own hires.
+    sector: "talent-acquisition",
+    concepts: [
+      {
+        label: "Candidate sourcing",
+        kind: "method",
+        syn: ["talent sourcing", "sourcing candidates", "headhunting", "talent mapping"],
+      },
+      { label: "Boolean search", kind: "method", syn: ["boolean sourcing", "x-ray search"] },
+      {
+        label: "Candidate screening",
+        kind: "method",
+        syn: ["CV screening", "resume screening", "phone screening", "pre-screening"],
+      },
+      {
+        label: "Candidate qualification",
+        kind: "method",
+        syn: ["qualifying candidates", "candidate assessment"],
+      },
+      { label: "Shortlisting", kind: "method", syn: ["candidate shortlisting", "shortlist"] },
+      {
+        label: "Candidate submission",
+        kind: "method",
+        syn: ["CV submission", "submitting candidates", "candidate presentation"],
+      },
+      {
+        label: "Interview coordination",
+        kind: "method",
+        syn: ["interview scheduling", "interview management"],
+      },
+      {
+        label: "Competency-based interviewing",
+        kind: "method",
+        syn: ["structured interviewing", "behavioural interviewing", "behavioral interviewing"],
+      },
+      { label: "Onboarding", kind: "method", syn: ["employee onboarding", "new hire onboarding"] },
+      {
+        label: "Full-cycle recruiting",
+        kind: "method",
+        syn: ["end-to-end recruitment", "full life cycle recruiting", "360 recruitment"],
+      },
+      { label: "Applicant Tracking System", kind: "tool", abbr: ["ATS"] },
+      { label: "Recruitment Process Outsourcing", abbr: ["RPO"] },
+      { label: "Executive search", kind: "method", syn: ["retained search"] },
+      { label: "Talent acquisition", kind: "domain" },
+      { label: "Employer branding", kind: "method" },
+      { label: "Offer negotiation", kind: "method", syn: ["salary negotiation"] },
+      {
+        label: "Client account management",
+        kind: "method",
+        syn: ["key account management"],
       },
     ],
   },
