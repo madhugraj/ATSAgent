@@ -42,11 +42,11 @@ run as written once the placeholders in §1 are filled in.
 
 | Item                | Live value                                                                                                                                                                                                                                                                 |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cluster             | `yavar-studio-cluster` (GKE Autopilot, asia-south1)                                                                                                                                                                                                                        |
+| Cluster             | `yavar-studio-cluster` (GKE Autopilot, asia-south1), GCP project `yavar-studio`; images in `asia-south1-docker.pkg.dev/yavar-studio/yavar-platform/ats-agent`                                                                                                              |
 | Namespace / release | `ats-agent-prod` / Helm release `ats-agent`, chart `infra/helm/ats-agent`                                                                                                                                                                                                  |
 | Overrides           | `infra/helm/ats-agent/values-prod.yaml`. Keep it equal to `helm -n ats-agent-prod get values ats-agent`                                                                                                                                                                    |
-| Deployed branch     | **`dev/combined`** (release branches such as `release/2026-12-07` are cut from it). `main` lags; the `fix/promote-*` PRs carry fixes across.                                                                                                                               |
-| Database            | CloudNativePG cluster `ats-agent-db`, 2 instances, database `scouts`, pgvector. Memory 2Gi in `values-prod.yaml`; 512Mi crashed the primary during an insight rebuild on 2026-12-07.                                                                                       |
+| Deployed code       | A release branch cut from `dev/combined` (on 2026-12-07: `release/2026-12-07`, image `4dc3d2f`). Merge the release back into `dev/combined` after it ships. `main` is far behind (595 commits on 2026-12-07); the `fix/promote-*` PRs carry fixes across.                  |
+| Database            | CloudNativePG cluster `ats-agent-db`, 2 instances, database `scouts`, pgvector. Memory 2Gi (live since 2026-12-07); 512Mi crashed the primary during an insight rebuild on 2026-12-07.                                                                                     |
 | Files               | In-cluster MinIO `ats-agent-minio` (20Gi PVC), not in the chart; `S3_*` keys in secret `ats-agent-env`                                                                                                                                                                     |
 | Email               | Resend SMTP (`SMTP_URL`), sender "Scouts"; Microsoft Graph mail is the fallback when `SMTP_URL` is empty                                                                                                                                                                   |
 | Scheduled work      | Kubernetes CronJobs, not in the chart: `ats-agent-agent-tick` (1 min), `ats-agent-process-email-outbox` (5 min), `ats-agent-cv-processing` (2 min). The cv-processing curl gives up after 170 s; long rankings still finish on the server.                                 |
@@ -81,7 +81,7 @@ No Docker on the developer Mac and Cloud Build is off, so images are built insid
 - gcloud sessions expire about hourly (organisation policy): `gcloud auth login` again.
 - The laptop setup (port 9000, quick tunnel, local agent tick) is retired. Never run a local agent tick against live data; it double-sends mail and calls.
 - Before a manual Talent Brain "Rebuild now", check the database has its 2Gi.
-- Code backups: `git bundle --all` to `gs://atsiq/backups`.
+- Code backups: `git bundle --all` to `gs://atsiq/backups` (GCP project `atsiq-508808`, separate from the cluster's project).
 
 ---
 
