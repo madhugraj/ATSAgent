@@ -38,6 +38,43 @@ import { writeAudit } from "../audit";
 import { log } from "../log";
 import { getTool } from "../agents/registry";
 import { orgCurrency } from "../org-currency";
+
+/**
+ * The currency an approval's amounts are in: the role's pay currency when the action
+ * names an application, a pay discussion or a requisition (older roles may pay in
+ * another currency), else the organisation's.
+ */
+async function actionCurrency(orgId: string, args: unknown): Promise<string> {
+  const a = (args ?? {}) as Record<string, unknown>;
+  const id = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : null);
+  try {
+    const { negotiationCurrency } = await import("@/lib/negotiation.server");
+    const appId = id("applicationId");
+    if (appId) return await negotiationCurrency(orgId, appId);
+    const negId = id("negotiationId");
+    if (negId) {
+      const { offerNegotiations } = await import("@db/schema");
+      const [n] = await db
+        .select({ app: offerNegotiations.applicationId })
+        .from(offerNegotiations)
+        .where(and(eq(offerNegotiations.id, negId), eq(offerNegotiations.orgId, orgId)))
+        .limit(1);
+      if (n) return await negotiationCurrency(orgId, n.app);
+    }
+    const reqId = id("requisitionId");
+    if (reqId) {
+      const [r] = await db
+        .select({ c: requisitions.payCurrency })
+        .from(requisitions)
+        .where(and(eq(requisitions.id, reqId), eq(requisitions.orgId, orgId)))
+        .limit(1);
+      if (r?.c) return r.c;
+    }
+  } catch {
+    // A malformed id falls back to the organisation's currency.
+  }
+  return orgCurrency(orgId);
+}
 import { money as formatMoney } from "@/lib/money";
 import { taskIsLive } from "../agents/task-liveness";
 import {
@@ -2221,7 +2258,10 @@ export async function onTaskOpened(
       : await reqApprovalLevels(run.orgId);
   const step = taskStep(task, { reqApprovalLevels: levels });
   const tz = await orgTimeZone(conv.orgId);
-  const cur = await orgCurrency(conv.orgId);
+  const cur = await actionCurrency(
+    conv.orgId,
+    (task.proposedAction as { args?: unknown } | null)?.args,
+  );
   // The same brief again for the next approver: show it collapsed, not twice.
   const [prev] = await db
     .select({ card: hiringMessages.card })
@@ -2363,7 +2403,7 @@ export async function taskDetails(
   for (const r of rows) {
     if (r.kind !== "approval") continue;
     const a = r.action as { name?: string; args?: unknown } | null;
-    const d = argDetails(a?.name ?? null, a?.args, tz, await orgCurrency(orgId));
+    const d = argDetails(a?.name ?? null, a?.args, tz, await actionCurrency(orgId, a?.args));
     // Nothing to show (the tool works it out itself): say what it does instead.
     const what = a?.name ? await getToolDescription(a.name) : null;
     if (d.length) out[r.id] = d;
@@ -4862,7 +4902,7 @@ export async function revisionOf(
   const after = (task.proposedAction as { args?: Record<string, unknown> } | null) ?? {};
   const a = before.args ?? {};
   const b = after.args ?? {};
-  const cur = await orgCurrency(conv.orgId);
+  const cur = await actionCurrency(conv.orgId, b);
   const pct = before.name === "save_weights";
   const show = (k: string, v: unknown) =>
     v === undefined || v === null

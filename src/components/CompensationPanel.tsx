@@ -41,8 +41,10 @@ const loadNegotiation = batchLoader((applicationIds) =>
  * (src/lib/money.ts): rupees are typed and shown in lakhs per annum
  * (18.5 → ₹18.5 L); every other currency as the whole amount.
  */
-function usePay() {
-  const c = useOrg().currency;
+function usePay(currency?: string | null) {
+  // A pay discussion passes its role's pay currency; everything else is in the organisation's.
+  const org = useOrg().currency;
+  const c = currency || org;
   const u = amountUnit(c);
   const lpa = (n: number | null | undefined) => shortAmount(n, c);
   const parse = (v: string): number | null => toAmount(v, c);
@@ -395,12 +397,12 @@ function aiCallLine(
 
 /** The pay discussion for one application: the call brief, the answer, the outcome. */
 export function NegotiationSection({ applicationId }: { applicationId: string }) {
-  const { lpa, parse, toField, unit, rule } = usePay();
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["negotiation", applicationId],
     queryFn: () => loadNegotiation(applicationId),
   });
+  const { lpa, parse, toField, unit, rule } = usePay(q.data?.currency);
   const [briefOpen, setBriefOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [arranging, setArranging] = useState(false);
@@ -611,6 +613,7 @@ export function NegotiationSection({ applicationId }: { applicationId: string })
           negotiationId={n.id}
           proposedCtc={n.proposedCtc}
           ceiling={n.ceiling}
+          currency={n.currency}
           onClose={() => setArranging(false)}
           onDone={() => {
             setArranging(false);
@@ -627,16 +630,19 @@ function ArrangeCallDialog({
   negotiationId,
   proposedCtc,
   ceiling,
+  currency,
   onClose,
   onDone,
 }: {
   negotiationId: string;
   proposedCtc: number;
   ceiling: number;
+  /** The role's pay currency — the discussion's figures are in it. */
+  currency: string;
   onClose: () => void;
   onDone: () => void;
 }) {
-  const { lpa, parse, toField, unit, rule } = usePay();
+  const { lpa, parse, toField, unit, rule } = usePay(currency);
   const arrange = useServerFn(arrangeNegotiationCall);
   const [step, setStep] = useState("");
   const [busy, setBusy] = useState(false);
@@ -867,13 +873,13 @@ export function NegotiationOutcomeDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { lpa, parse, toField, unit, rule } = usePay();
   const save = useServerFn(recordNegotiationCall);
   const known = useQuery({
     queryKey: ["negotiation", applicationId],
     queryFn: () => loadNegotiation(applicationId!),
     enabled: !!applicationId,
   });
+  const { lpa, parse, toField, unit, rule } = usePay(known.data?.currency);
   const heard = known.data?.id === negotiationId ? known.data.callOutcome : null;
   const [agreed, setAgreed] = useState(true);
   const [f, setF] = useState({ agreedCtc: "", joiningBonus: "", joiningDate: "", note: "" });

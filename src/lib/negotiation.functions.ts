@@ -46,11 +46,13 @@ const negotiationView = createServerOnlyFn(async function negotiationView(
   orgId: string,
   applicationId: string,
 ) {
-  const { latestNegotiation } = await import("./negotiation.server");
+  const { latestNegotiation, negotiationCurrency } = await import("./negotiation.server");
   const n = await latestNegotiation(orgId, applicationId);
   if (!n) return null;
   return {
     id: n.id,
+    // The role's pay currency: every figure of the discussion is in it.
+    currency: await negotiationCurrency(orgId, applicationId),
     status: n.status,
     expectedCtc: n.expectedCtc == null ? null : Number(n.expectedCtc),
     ceiling: Number(n.ceiling),

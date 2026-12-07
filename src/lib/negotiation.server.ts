@@ -356,8 +356,20 @@ export async function publicNegotiationView(token: string, now = new Date()) {
     })
     .from(offerNegotiations)
     .innerJoin(candidates, eq(candidates.id, offerNegotiations.candidateId))
-    .innerJoin(applications, eq(applications.id, offerNegotiations.applicationId))
-    .innerJoin(requisitions, eq(requisitions.id, applications.requisitionId))
+    .innerJoin(
+      applications,
+      and(
+        eq(applications.id, offerNegotiations.applicationId),
+        eq(applications.orgId, offerNegotiations.orgId),
+      ),
+    )
+    .innerJoin(
+      requisitions,
+      and(
+        eq(requisitions.id, applications.requisitionId),
+        eq(requisitions.orgId, offerNegotiations.orgId),
+      ),
+    )
     .innerJoin(organizations, eq(organizations.id, offerNegotiations.orgId))
     .where(eq(offerNegotiations.token, token))
     .limit(1);

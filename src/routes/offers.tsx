@@ -1,3 +1,4 @@
+import { useOrg } from "@/hooks/useOrg";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -83,7 +84,9 @@ function Offers() {
 
   const pickedApp = (apps.data ?? []).find((a) => a.id === appId);
   const pickedReq = (reqs.data ?? []).find((r) => r.id === pickedApp?.requisition_id);
-  const offerCurrency = (pickedReq as { pay_currency?: string } | undefined)?.pay_currency ?? "INR";
+  const orgCurrency = useOrg().currency;
+  const offerCurrency =
+    (pickedReq as { pay_currency?: string } | undefined)?.pay_currency ?? orgCurrency;
 
   const raisedFor = new Set((offers.data ?? []).map((o) => o.application_id));
   const offerStage = (apps.data ?? []).filter(

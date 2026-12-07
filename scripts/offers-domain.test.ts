@@ -277,8 +277,8 @@ beforeAll(async () => {
         name: `Zone B ${stamp}`,
         countries: ["DE"],
         cities: [],
-        // Pay is in the organisation's currency only (the pay lock), even abroad.
-        currency: "INR",
+        // Saved before the pay lock: an older zone in another currency.
+        currency: "EUR",
         payBasis: "annual",
       } as never)
       .returning({ id: payZones.id })
@@ -1413,17 +1413,21 @@ describe("pay-settings.server — conventions, rates and requisition terms", () 
     );
   });
 
-  test("proposeConventionsCore stores a pending draft; nothing to change refuses", async () => {
+  test("proposeConventionsCore stores a pending draft on the organisation's currency", async () => {
     const current = await paySettings.currentConventions(orgA);
     const proposed = await paySettings.proposeConventionsCore(orgA, {
       ...current,
       farAbovePct: 25,
     });
     expect(proposed.changes.join(" ")).toMatch(/25%/);
+    // Pay is in the organisation's currency only: a proposed zone never keeps another one.
+    const [stored] = await db
+      .select({ c: payConventionDrafts.conventions })
+      .from(payConventionDrafts)
+      .where(eq(payConventionDrafts.id, proposed.draftId));
+    const zones = (stored!.c as { zones: { currency: string }[] }).zones;
+    expect(zones.every((z) => z.currency === current.reportingCurrency)).toBe(true);
     draftId = proposed.draftId;
-    await expect(paySettings.proposeConventionsCore(orgA, { ...current })).rejects.toThrow(
-      "Nothing would change",
-    );
   }, 20_000);
 
   test("pendingConventions is org-scoped: another org's draft is invisible", async () => {
@@ -1465,6 +1469,23 @@ describe("pay-settings.server — conventions, rates and requisition terms", () 
       .from(poolingRegions)
       .where(and(eq(poolingRegions.orgId, orgA), eq(poolingRegions.name, `Pool ${stamp}`)));
     expect(region).toBeDefined();
+    // The older EUR zone did not block the save; it moved onto the organisation's currency.
+    const [b] = await db.select().from(payZones).where(eq(payZones.id, zoneB));
+    expect(b!.currency).toBe("INR");
+    // A zone newly set to another currency is refused.
+    const after = await paySettings.currentConventions(orgA);
+    await expect(
+      paySettings.applyConventionsCore(asHr(), {
+        ...after,
+        zones: after.zones.map((z) =>
+          z.name === `Zone B ${stamp}` ? { ...z, currency: "USD" } : z,
+        ),
+      }),
+    ).rejects.toThrow(/all pay is in the organisation's currency/);
+    // Every zone now on the organisation's currency: proposing what is in force changes nothing.
+    await expect(
+      paySettings.proposeConventionsCore(orgA, await paySettings.currentConventions(orgA)),
+    ).rejects.toThrow("Nothing would change");
   }, 20_000);
 
   test("addExchangeRateCore: role and validation gates; the happy rate is stored per org", async () => {
@@ -1544,6 +1565,21 @@ describe("pay-settings.server — conventions, rates and requisition terms", () 
       .from(requisitions)
       .where(eq(requisitions.id, reqDraftA));
     expect(r!.zoneId).toBe(zoneA);
+    // A draft from before the pay lock, with figures in another currency, is not relabelled.
+    await db
+      .update(requisitions)
+      .set({ payCurrency: "USD", budgetCtc: "90000" })
+      .where(eq(requisitions.id, reqDraftA));
+    await expect(
+      paySettings.updateRequisitionPayTermsCore(asHr(), {
+        id: reqDraftA,
+        terms: { basis: "annual" },
+      }),
+    ).rejects.toThrow(/Re-enter them in INR/);
+    await db
+      .update(requisitions)
+      .set({ payCurrency: "INR", budgetCtc: "0" })
+      .where(eq(requisitions.id, reqDraftA));
   });
 
   test("conventionChanges names every difference for the approver", () => {

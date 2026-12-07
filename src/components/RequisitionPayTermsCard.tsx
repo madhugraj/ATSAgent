@@ -101,7 +101,7 @@ export function RequisitionPayTermsCard({ requisitionId }: { requisitionId: stri
           </dd>
           <dt className="text-muted-foreground">Pays in</dt>
           <dd className="sm:col-span-2">
-            {currency}, {BASIS_WORDS[t.basis]}
+            {t.currency || currency}, {BASIS_WORDS[t.basis]}
             {zone ? ` (pay zone ${zone})` : ""}
             {t.paysByLocation ? " — by the candidate's location" : ""}
           </dd>

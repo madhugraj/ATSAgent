@@ -141,7 +141,13 @@ export async function proposeConventionsCore(
   input: PayConventionsInput,
   opts: { agentRunId?: string | null; proposedBy?: string | null } = {},
 ): Promise<{ draftId: string; changes: string[] }> {
-  const conventions = PayConventions.parse(input);
+  const parsed = PayConventions.parse(input);
+  // Pay is in the organisation's currency only: every proposed zone pays in the reporting
+  // currency, so an approved proposal can never fail the same rule at apply time.
+  const conventions = {
+    ...parsed,
+    zones: parsed.zones.map((z) => ({ ...z, currency: parsed.reportingCurrency })),
+  };
   const changes = conventionChanges(await currentConventions(orgId), conventions);
   if (!changes.length)
     throw new Error("Nothing would change — these are the conventions in force.");
@@ -241,12 +247,20 @@ async function applyConventions(
   via: { draftId?: string },
 ): Promise<string[]> {
   // Pay is quoted in the organisation's currency only — a zone sets the basis and rules, not a currency.
-  const offCurrency = c.zones.find((z) => z.currency !== c.reportingCurrency);
+  // A zone newly set to another currency is refused; a zone saved before this rule (or left on
+  // the old currency when the organisation's currency changes) moves onto the organisation's
+  // currency here, so an older zone never blocks every other change. Zones hold no amounts.
+  const before = await currentConventions(actor.orgId);
+  const stored = new Map(before.zones.map((z) => [z.name.toLowerCase(), z.currency]));
+  const offCurrency = c.zones.find(
+    (z) => z.currency !== c.reportingCurrency && stored.get(z.name.toLowerCase()) !== z.currency,
+  );
   if (offCurrency)
     throw new Error(
       `Zone ${offCurrency.name} is set to ${offCurrency.currency}, but all pay is in the organisation's currency (${c.reportingCurrency}).`,
     );
-  const changes = conventionChanges(await currentConventions(actor.orgId), c);
+  c = { ...c, zones: c.zones.map((z) => ({ ...z, currency: c.reportingCurrency })) };
+  const changes = conventionChanges(before, c);
   const orgId = actor.orgId;
   await db.transaction(async (tx) => {
     await tx
@@ -428,6 +442,14 @@ export async function updateRequisitionPayTermsCore(
   const currency = await orgCurrency(actor.orgId);
   if (t.currency && t.currency.toUpperCase() !== currency)
     throw new Error(`All pay is in the organisation's currency (${currency}), not ${t.currency}.`);
+  // A draft from before this rule, with figures in another currency: moving it onto the
+  // organisation's currency would relabel those figures unconverted, so ask for them first.
+  const hasFigures =
+    Number(r.budgetCtc) > 0 || Number(r.ctcBandMin ?? 0) > 0 || Number(r.ctcBandMax ?? 0) > 0;
+  if (r.payCurrency !== currency && hasFigures)
+    throw new Error(
+      `This draft's budget and pay band are in ${r.payCurrency}; all pay is now in the organisation's currency (${currency}). Re-enter them in ${currency} before changing its pay terms.`,
+    );
   const terms = PayTerms.parse({
     kind: t.kind ?? r.kindOfWork,
     basis: t.basis ?? (zoneRow ? zoneRow.payBasis : r.payBasis),
