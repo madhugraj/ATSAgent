@@ -1,0 +1,37 @@
+# Live overrides for ns ats-agent-prod (www.scouts.yavar.ai), layered on values.yaml.
+# This file is what the release runs with — keep it equal to
+# `helm -n ats-agent-prod get values ats-agent` (the image tag is passed with --set).
+#
+#   helm upgrade ats-agent infra/helm/ats-agent -n ats-agent-prod \
+#     -f infra/helm/ats-agent/values-prod.yaml --set image.tag=<short sha>
+#
+# Migrations do NOT run on upgrade here (migrate.enabled: false). After an
+# upgrade that adds files under drizzle/pg-migrations/, run the chart's migrate
+# Job once with the <short sha>-migrate image:
+#   helm template ats-agent infra/helm/ats-agent -n ats-agent-prod \
+#     -f infra/helm/ats-agent/values-prod.yaml --set image.tag=<short sha> \
+#     --set migrate.enabled=true -s templates/migrate-job.yaml | kubectl apply -f -
+# then confirm the newest row of pg_migrations (database scouts).
+
+namespace:
+  create: false
+
+migrate:
+  enabled: false
+
+app:
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+# 512Mi crashed the primary during a Talent Brain rebuild (2026-12-07); insight
+# building (concept index, vector inserts) needs the headroom.
+postgres:
+  resources:
+    requests: { memory: 2Gi }
+    limits: { memory: 2Gi }
+
+voiceWorker:
+  enabled: true
+  resources:
+    requests: { cpu: 1, memory: 1Gi }

@@ -16,8 +16,11 @@
 #           ats-agent-db → "Cluster in healthy state", then:
 #           helm upgrade ats-agent . -n ats-agent-prod \
 #             --set namespace.create=false --set image.tag=<sha>
-#      Subsequent upgrades are a single helm upgrade (migrate runs against the
-#      live DB).
+#      Subsequent upgrades are a single helm upgrade with the live overrides:
+#        helm upgrade ats-agent . -n ats-agent-prod -f values-prod.yaml \
+#          --set image.tag=<sha>
+#      values-prod.yaml keeps migrate off, so run the migrate Job by hand when
+#      the release adds migrations (the recipe is in values-prod.yaml).
 #   4. wait: kubectl -n envoy-gateway-system get certificate www-scouts-yavar-ai-tls
 #      → Ready=True (HTTP-01 needs DNS *.scouts.yavar.ai → 8.231.119.239 first)
 #   5. THEN hand-patch the listener certRef (test-op JSON patch, verify
