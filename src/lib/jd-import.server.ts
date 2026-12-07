@@ -108,7 +108,8 @@ export async function extractRequirementProfile(
       "seniority (entry|ic|senior|staff|lead|manager|director|executive|unknown), sector (exactly one term " +
       "from the sector list, or 'unknown'), employment_type (permanent|fixed_term|contract|part_time|intern|unknown), " +
       "location {city, country, remote_policy (onsite|hybrid|remote|unknown)}, right_to_work, languages " +
-      "[{name, level}], experience_years {min, max}, must_have (required skills/experience as short terms), " +
+      "[{name, level (the CEFR code A1|A2|B1|B2|C1|C2 the JD asks for: native or mother tongue is C2, " +
+      "fluent C1, business B2, intermediate B1, basic A2; null when it states no level)}], experience_years {min, max}, must_have (required skills/experience as short terms), " +
       "nice_to_have (preferred), responsibilities (short themes), hiring_client, job_code (the JD's own " +
       "reference / quoting code), pay {stated, currency (ISO-4217 code only if the JD names or shows it, " +
       "e.g. £ → GBP), period (hour|day|month|year), bound (up_to|range|exact), min, max, exact}, " +

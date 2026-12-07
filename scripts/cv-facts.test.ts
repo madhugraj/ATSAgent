@@ -64,11 +64,9 @@ describe("requirement rules", () => {
     });
     expect(factRule("BSc in Computer Science")).toEqual({ kind: "degree", level: 1 });
     expect(factRule("Master's degree preferred")).toEqual({ kind: "degree", level: 2 });
-    expect(factRule("Fluent German and English", ["de", "en"])).toEqual({
-      kind: "language",
-      min: 5,
-    });
-    expect(factRule("German and English", ["de", "en"])).toEqual({ kind: "language" });
+    // The level comes from the JD's structured CEFR code, never from the wording.
+    expect(factRule("Fluent German and English", ["de", "en"])).toEqual({ kind: "language" });
+    expect(factRule("German", ["de"], 5)).toEqual({ kind: "language", min: 5 });
     expect(factRule("Kubernetes")).toBeNull();
     FACTS.kinds.delete("degree");
     // Degree is stored but not checked by default (recall gate cost).

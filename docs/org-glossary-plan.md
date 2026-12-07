@@ -243,12 +243,16 @@ start that every organisation can block or extend, never a fixed list.
    the same sector by an unshared word. Search resolves a shared platform
    abbreviation to the sense the organisation's CVs show most; none shown, no
    guess.
-5. **Language level as a fact.** The CEFR level (A1–C2, with native/fluent/
-   business/… words in the pools' languages, `src/lib/language-level.ts`) is
-   read next to each language a CV names and stored as `lang_level`
-   (migration 0128). A requirement that asks a level ("German C1") fails a CV
-   that states a lower one; a CV that states no level is left to the review —
-   not stated is never read as low.
+5. **Language level as a fact, read by AI.** No text patterns: a CV's
+   language lines (found by the thesaurus's language labels) go to the model,
+   ten CVs per call (`language-levels.server.ts`, feature `language_levels`),
+   which answers a CEFR code per language in whatever words or language the
+   CV uses; the language is placed on its concept through the thesaurus and
+   stored as `lang_level` (migration 0128). The JD parser returns CEFR codes;
+   older stored JD level words are mapped once by the model. Matching attaches
+   the JD's level to the requirement naming that language (or adds the
+   language as a must-have) and compares the two numbers: a CV stating a lower
+   level fails, a CV stating none is left to the review.
 
 Availability (notice period), work authorisation, relocation and work mode
 already are candidate and requisition fields; the packs give their wording
@@ -259,15 +263,10 @@ labels seeded, second run adds none; VoLTE ↔ Voice over LTE, ITIL, EU Blue
 Card ↔ Blaue Karte resolve in search; 25 IT, 18 PM, 16 cloud and 15 AI CVs
 pick up pack concepts on rebuild; a security CV keeps SOC as the operations
 centre while a chip CV's SOC is dropped; "Tamil (Native)", "German C1",
-"French (basic)" stored as levels 6, 5, 2; a block on a platform label applies
+"French (basic)" stored as levels 6, 5, 2 (first build; since replaced by the AI reader — local Manning copy: 40 CVs read in 4 calls, "SERBIAN - native | ENGLISH C2 | GERMAN C1" and "Languages spoken fluently: English, German…" read correctly; a German C1 JD: 10 CVs meet it, 6 state lower, 24 left to review); a block on a platform label applies
 to that organisation only and an approve restores it.
 
-**Follow-up (same day).** A JD's structured languages (`languages: [{name,
-level}]`) now feed matching through `withLanguageLines`
-(src/lib/jd-requirements.ts), applied where matching loads the profile: a line
-naming a language without a level gets the JD's level, a language no line
-names becomes a must-have, and the AI review sees each language with its
-level. A **talent-acquisition** pack (sourcing, Boolean search, screening,
+**Follow-up (same day).** The JD's structured languages reach matching by concept (`withJdLanguages`), and the AI review sees each language with its level. A **talent-acquisition** pack (sourcing, Boolean search, screening,
 qualification, shortlisting, submission, interview coordination, onboarding,
 full-cycle recruiting, ATS, RPO…) lets staffing firms search for recruiters
 like any other skill. Recruitment _stages_ are the pipeline's own and are not
