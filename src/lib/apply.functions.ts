@@ -159,7 +159,7 @@ export const submitApplicationImpl = createServerOnlyFn(async function submitApp
         "otherwise use the city of the newest employer or, failing that, of their most recent institution. Return " +
         "null only when the resume names no city anywhere. " +
         "Use null when a field is genuinely absent. Never invent values.",
-      prompt: untrusted("resume", data.resumeText.slice(0, 20000)),
+      prompt: untrusted("resume", data.resumeText.slice(0, 60000)),
       orgId: r.orgId,
       feature: "resume_parse",
       timeoutMs: CV_PARSE_TIMEOUT_MS,
