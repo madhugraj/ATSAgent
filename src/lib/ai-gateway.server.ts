@@ -321,7 +321,14 @@ async function platformAccessToken(): Promise<string> {
 }
 /** URL and auth headers for a Gemini call, by API key or through Vertex AI. */
 async function googleTarget(cfg: AiConfig, method: string) {
-  const v = cfg.vertex;
+  const saved = cfg.vertex;
+  // Text generation runs at the `global` location, where the newest Gemini
+  // models are served; a stored account's own location is for live voice.
+  // Embeddings pass their regional location themselves (embedLocation).
+  const v =
+    saved && !method.includes("mbedContent")
+      ? { ...saved, location: process.env["VERTEX_GENERATE_LOCATION"]?.trim() || "global" }
+      : saved;
   if (!v)
     return {
       url: `${GOOGLE_ENDPOINT}/${encodeURIComponent(cfg.model)}:${method}`,

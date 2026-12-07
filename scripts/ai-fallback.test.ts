@@ -261,8 +261,8 @@ describe("AI fallback provider", () => {
       hosts.push(u.host);
       if (u.host === "oauth2.googleapis.com")
         return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }));
-      if (u.host === "us-central1-aiplatform.googleapis.com") {
-        expect(u.pathname).toContain("/projects/test-project/locations/us-central1/");
+      if (u.host === "aiplatform.googleapis.com") {
+        expect(u.pathname).toContain("/projects/test-project/locations/global/");
         expect((init?.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok");
         return new Response(
           JSON.stringify({
@@ -277,7 +277,7 @@ describe("AI fallback provider", () => {
       const res = await step();
       expect(res.ok && res.text).toBe("from vertex");
       // Never the API-key endpoint: the primary goes straight to Vertex AI.
-      expect(hosts).toEqual(["oauth2.googleapis.com", "us-central1-aiplatform.googleapis.com"]);
+      expect(hosts).toEqual(["oauth2.googleapis.com", "aiplatform.googleapis.com"]);
       expect(await ledger()).toEqual([
         { provider: "google", status: "ok", servedByFallback: false },
       ]);
