@@ -39,6 +39,7 @@ import {
 import {
   readInsightBuild,
   readOrgOntology,
+  readOrgOntologyFor,
   readPoolGaps,
   requestInsightRebuild,
   type OrgOntology,
@@ -169,14 +170,17 @@ function TalentBrainPage() {
   // Tenant panels (roles, insight build, pool gaps) read the caller's own
   // organisation; they stay hidden while the super admin looks at another one.
   const own = q.data ? q.data.own : !orgPick;
+  // The organisation on screen, for the super admin's read-only role map.
+  const viewedOrg = q.data?.own === false ? (q.data.orgId ?? undefined) : undefined;
   const [selected, setSelected] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const org = useQuery({
-    queryKey: ["org-ontology"],
-    queryFn: () => readOrgOntology(),
+    queryKey: own ? ["org-ontology"] : ["org-ontology", "for", viewedOrg],
+    queryFn: () =>
+      own || !viewedOrg ? readOrgOntology() : readOrgOntologyFor({ data: { orgId: viewedOrg } }),
     staleTime: 60_000,
     retry: false,
-    enabled: scope === "org" && own,
+    enabled: scope === "org" && (own || !!viewedOrg),
   });
   const build = useQuery({
     queryKey: ["insight-build"],
@@ -328,8 +332,8 @@ function TalentBrainPage() {
                   kind,
                   { ...full, narrative: shownNarrative ?? null },
                   rw.window,
-                  ontologyFixes(full, own ? org.data : undefined),
-                  own ? org.data : undefined,
+                  ontologyFixes(full, own || viewedOrg ? org.data : undefined),
+                  own || viewedOrg ? org.data : undefined,
                 );
               }}
             />
@@ -354,7 +358,7 @@ function TalentBrainPage() {
             neutral={d.stats.requisitions === 0}
           />
           <FixList
-            rows={ontologyFixes(d, own ? org.data : undefined)}
+            rows={ontologyFixes(d, own || viewedOrg ? org.data : undefined)}
             subjectHeader="Skill"
             passing={{
               count: view.covered,
@@ -390,14 +394,18 @@ function TalentBrainPage() {
             </ul>
           </details>
 
-          {scope === "org" && own && (
+          {scope === "org" && (own || !!viewedOrg) && (
             <div id="roles" className="scroll-mt-4">
               <Panel
                 title={`Roles and how new ones are forming${org.data ? ` · ${org.data.domain.name}` : ""}`}
-                hint="Press play to watch roles form month by month · click a new role to name and confirm it"
+                hint={
+                  own
+                    ? "Press play to watch roles form month by month · click a new role to name and confirm it"
+                    : "Press play to watch roles form month by month"
+                }
               >
                 <div className="p-3">
-                  {build.data && (
+                  {own && build.data && (
                     <div className="mb-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
                       {build.data.builtAt && (
                         <span>
@@ -422,7 +430,11 @@ function TalentBrainPage() {
                     </div>
                   )}
                   {org.data ? (
-                    <OrgOntologyExplorer ont={org.data} queryKey={["org-ontology"]} />
+                    <OrgOntologyExplorer
+                      ont={org.data}
+                      queryKey={own ? ["org-ontology"] : ["org-ontology", "for", viewedOrg]}
+                      readOnly={!own}
+                    />
                   ) : (
                     <p className="text-sm text-muted-foreground">
                       {org.isError

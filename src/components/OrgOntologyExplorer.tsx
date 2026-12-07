@@ -68,9 +68,12 @@ export function OrgOntologyExplorer({
   full = false,
   initial,
   onClose,
+  readOnly = false,
 }: {
   ont: OrgOntology;
   queryKey: readonly unknown[];
+  /** Another organisation's map (super admin): no meaning search or role confirmation. */
+  readOnly?: boolean;
   /** Full-screen popup mode: taller map, close instead of expand. */
   full?: boolean;
   initial?: { t: number; focus: OntologyFocus } | undefined;
@@ -182,14 +185,14 @@ export function OrgOntologyExplorer({
     terms: { term: string; candidates: number; concept: string | null }[];
   } | null>(null);
   useEffect(() => {
-    if (!ont.index || q.length < 2) return;
+    if (readOnly || !ont.index || q.length < 2) return;
     const id = setTimeout(() => {
       searchOntologyMeaning({ data: { q } })
         .then((r) => setMeaning({ q, ...r }))
         .catch(() => setMeaning(null));
     }, 350);
     return () => clearTimeout(id);
-  }, [q, ont.index]);
+  }, [q, ont.index, readOnly]);
   const skillNamed = (name: string) =>
     options.find((o) => o.focus?.kind === "skill" && o.label.toLowerCase() === name.toLowerCase());
   const shown = new Set(matches.map((m) => m.o.label.toLowerCase()));
@@ -450,6 +453,7 @@ export function OrgOntologyExplorer({
             nameOf={nameOf}
             onBack={() => setFocus(null)}
             queryKey={queryKey}
+            readOnly={readOnly}
           />
         ) : focus?.kind === "role" ? (
           (() => {
@@ -601,6 +605,7 @@ export function OrgOntologyExplorer({
             <OrgOntologyExplorer
               ont={ont}
               queryKey={queryKey}
+              readOnly={readOnly}
               full
               initial={{ t, focus }}
               onClose={() => setExpanded(false)}
@@ -649,7 +654,9 @@ function EmergingDetail({
   nameOf,
   onBack,
   queryKey,
+  readOnly,
 }: {
+  readOnly: boolean;
   e: EmergingRole;
   t: number;
   months: string[];
@@ -725,7 +732,7 @@ function EmergingDetail({
           together ({e.requisitions} so far), and no single established role covers them.
         </p>
       </Section>
-      {!e.confirmed && (
+      {!e.confirmed && !readOnly && (
         <div className="space-y-2 rounded-lg border border-border p-3">
           <p className="text-xs font-medium">Add to job architecture</p>
           <input
