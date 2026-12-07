@@ -2,8 +2,9 @@
 
 A step-by-step script for testing the agentic hiring flow on your own machine:
 hiring desk, agents and decisions, autonomy, observability, replay, alerts,
-trace export and the platform console. **The voice agent (Phase 6b) is not
-covered** — screening and scheduling calls are not built yet.
+trace export and the platform console. Voice calls are built but tested
+separately (see Known limits). For checking a **production release**, see
+[Release test (production)](#release-test-production).
 
 Each test has an ID, the steps, and what you should see. Tick them off as you
 go; when something is wrong, note the ID and see [Reporting a problem](#reporting-a-problem).
@@ -213,6 +214,38 @@ in N5 needs `SMTP_URL` (see the note in 0.5).
 
 ---
 
+## 8. Search and insights
+
+| ID  | Steps                                                                                     | Expected                                                                           |
+| --- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| S1  | On Talent pool, search a skill, then a synonym or abbreviation of it (for example "RAN"). | Both find the same CVs; the count is the same when you repeat the search.          |
+| S2  | Search `(Java OR Kotlin) AND "Spring Boot" NOT intern`.                                   | Only CVs that meet the whole condition.                                            |
+| S3  | Type a candidate's exact CV number.                                                       | Only that candidate is listed.                                                     |
+| S4  | Open a CV, use Find in CV.                                                                | Every match is highlighted; the arrows step through them.                          |
+| S5  | Ask Aditi the same "how many people know X" question three times.                         | Same count and names each time; the full list pages without repeats.               |
+| S6  | On Talent Brain press Rebuild now (admin), outside the overnight window.                  | The build runs for this organisation only; new CVs are matched at once either way. |
+
+---
+
+## Release test (production)
+
+Run after every production upgrade, against www.scouts.yavar.ai, and commit
+the result as `docs/release-tests/<date>.md` (no candidate names or contact
+details — the repository is public). The 2026-12-07 record is
+[docs/release-tests/2026-12-07.md](release-tests/2026-12-07.md).
+
+1. **Release:** every workload (`app`, `parser`, `voice-worker`) runs the new image tag; all pods Ready.
+2. **Database:** the newest file in `drizzle/pg-migrations/` is in `pg_migrations`; new tables and indexes exist.
+3. **Speed:** `/` and `/healthz` return 200; responses compressed; real-user server-call p50/p95 since the deploy, compared with before for the same calls.
+4. **Logs:** no error lines and no AI failovers since the deploy.
+5. **AI:** calls since the deploy by feature — errors, quota (429) errors, fallbacks all zero.
+6. **Aditi and search:** S1, S2 and S5 above against a real organisation.
+7. **Voice** (when a release touches it): one test call with two-way audio; delete the test candidate afterwards.
+
+Record what failed and what was done about it.
+
+---
+
 ## Reporting a problem
 
 For each failure note: the test ID, what you did, what you expected, what
@@ -226,8 +259,8 @@ happened, and the time. Also attach:
 
 ## Known limits in this build
 
-- Voice calls (screening, scheduling, pay) are shipped but not covered by this
-  guide — see `docs/voice-screening-agent.md`, `docs/voice-scheduling-call-plan.md`
+- Voice calls (screening, scheduling, pay) are shipped but not covered by the
+  local tests — see `docs/voice-screening-agent.md`, `docs/voice-scheduling-call-plan.md`
   and `docs/voice-agents-charter.md`.
 - Acceptance links, pre-joining check-ins, HRMS handoff and closure mails are
   planned (Phase 6d–6e), not built.

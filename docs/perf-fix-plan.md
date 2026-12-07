@@ -97,7 +97,7 @@
 
 Takeaways: Home still pulls ~1 MB over 20 calls (home summary, Phase 2) and Interviews still downloads the whole candidate list.
 
-## Status (2026-12-05)
+## Status (updated 2026-12-07)
 
 | Phase                             | State                                                                                                                                                                                                                                                                                                                     | PR                            |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
@@ -107,7 +107,34 @@ Takeaways: Home still pulls ~1 MB over 20 calls (home summary, Phase 2) and Inte
 | 3 Never hang                      | Live                                                                                                                                                                                                                                                                                                                      | #183                          |
 | 4 No 10-second freezes            | Live                                                                                                                                                                                                                                                                                                                      | #186                          |
 | 5 Matching reuses parsing         | Part 1 live (stored work history). Part 2 (claims instead of CV) **not pursued**: scorer prompts average 3.7k tokens and the median CV is ~3,700 characters, so latency is driven by the ~840-token answer, not the input; the claims table is also empty for most candidates. Revisit only if output trimming is wanted. | #187                          |
-| 6 Agents in parallel and leaner   | Parallel reads (awaiting review), failover breaker, bulk AI yields to people, CV parse timeout, working vs waiting time; intake trim not needed (~7k tokens/turn)                                                                                                                                                         | #188, #195                    |
+| 6 Agents in parallel and leaner   | Parallel reads (#188, live), failover breaker, bulk AI yields to people, CV parse timeout, working vs waiting time; intake trim not needed (~7k tokens/turn)                                                                                                                                                              | #188, #195                    |
 | 7 Guardrails                      | Done: slow-step health rule, slow server-fn and probe alerts, demo rule                                                                                                                                                                                                                                                   | #193                          |
 
-Monday: merge in order #192 → #194, then #193, #195, #188 (after its review), deploy once, re-run the baseline against production and record it here.
+Merged to `dev/combined` and live since the 2026-12-07 release (`4e57ef4`): #185, #188, #190, #192–#196, #199, #203.
+
+### Still open
+
+| PR   | What                                                              | Note                                                           |
+| ---- | ----------------------------------------------------------------- | -------------------------------------------------------------- |
+| #197 | Home: server-side pool summary instead of the candidate directory | Stacked on a branch already merged; retarget to `dev/combined` |
+| #200 | Home: server render ships Home's data in the HTML                 | Stacked on #197                                                |
+| #202 | Talent pool: slim list rows, lazy bulk-select list                | Stacked on a branch already merged; retarget to `dev/combined` |
+
+### Production numbers (2026-12-07, www.scouts.yavar.ai, real users after the release)
+
+Server calls p50 240 ms, p95 1,064 ms, none over 3 s; pages p50 8 ms, p95 219 ms; responses brotli-compressed; 0 server errors.
+
+| Call                        | Before (p50 / p95 ms) | After (p50 / p95 ms) |
+| --------------------------- | --------------------- | -------------------- |
+| `/api/public/agent-tick`    | 455 / 1,754           | 685 / 3,275          |
+| `/api/public/cv-processing` | 87 / 243              | 133 / 170,010        |
+| `/api/public/:id`           | 52 / 173              | 84 / 198             |
+
+The cron routes got slower because an insight rebuild ran inside them during the window (cv-processing hit the 170 s curl limit; the work still finished). Re-measure on a quiet day before treating it as a regression.
+
+### Next
+
+1. Retarget and merge #197, #200, #202; deploy once.
+2. Re-measure the cron routes with no rebuild running; if `agent-tick` p95 stays above 2 s, profile it.
+3. Move long ranking out of the cv-processing request so the cron never times out.
+4. Run `scripts/perf-baseline.ts` against production and add the page table here.
