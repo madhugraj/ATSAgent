@@ -27,7 +27,13 @@ import {
   userRoles,
 } from "@db/schema";
 import { buildOntology, type OntologyNode } from "./ontology.server";
-import { buildRoi, type RoiHireInput, type RoiReport } from "./roi.server";
+import {
+  buildRoi,
+  programmesFromRequisitions,
+  type RoiHireInput,
+  type RoiProgramme,
+  type RoiReport,
+} from "./roi.server";
 
 export type RoiOrgOption = { id: string; name: string; status: string };
 
@@ -143,7 +149,7 @@ const HIRED_STAGES = [
 
 const loadCapabilities = createServerOnlyFn(async function loadCapabilities(
   orgId: string,
-): Promise<{ nodes: OntologyNode[]; open: number }> {
+): Promise<{ nodes: OntologyNode[]; open: number; programmes: RoiProgramme[] }> {
   const stored = await db.select().from(skillNodes).where(eq(skillNodes.orgId, orgId)).limit(4000);
 
   const reqRows = await db
@@ -154,14 +160,30 @@ const loadCapabilities = createServerOnlyFn(async function loadCapabilities(
       status: requisitions.status,
       mustHaveSkills: requisitions.mustHaveSkills,
       goodToHaveSkills: requisitions.goodToHaveSkills,
+      department: departments.name,
     })
     .from(requisitions)
+    .leftJoin(
+      departments,
+      and(eq(departments.id, requisitions.departmentId), eq(departments.orgId, orgId)),
+    )
     .where(eq(requisitions.orgId, orgId))
     .limit(2000);
 
   const openCount = reqRows.filter((r) =>
     ["approved", "pending_dh", "pending_hr", "pending_cbo"].includes(String(r.status)),
   ).length;
+
+  const programmes = programmesFromRequisitions(
+    reqRows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      department: r.department ?? null,
+      openings: Number(r.openings ?? 1),
+      open: ["approved", "pending_dh", "pending_hr", "pending_cbo"].includes(String(r.status)),
+      mustHave: (r.mustHaveSkills ?? []) as string[],
+    })),
+  );
 
   if (stored.length) {
     const nodes: OntologyNode[] = stored.map((n) => ({
@@ -184,7 +206,7 @@ const loadCapabilities = createServerOnlyFn(async function loadCapabilities(
             )
           : 0,
     }));
-    return { nodes, open: openCount };
+    return { nodes, open: openCount, programmes };
   }
 
   // No stored graph yet — build one in memory so the page still answers.
@@ -235,7 +257,7 @@ const loadCapabilities = createServerOnlyFn(async function loadCapabilities(
       .requirementSupply(orgId)
       .catch(() => ({})),
   });
-  return { nodes: build.nodes, open: openCount };
+  return { nodes: build.nodes, open: openCount, programmes };
 });
 
 /** The CHRO's answer to "what return on individual have we got?" */
@@ -304,7 +326,7 @@ export const readReturnOnIndividual = createServerFn({ method: "POST" })
       : [];
     const offerBy = new Map(offerRows.map((o) => [o.applicationId, o]));
 
-    const { nodes, open } = await loadCapabilities(orgId);
+    const { nodes, open, programmes } = await loadCapabilities(orgId);
     // Costs are summed in the organisation's reporting currency only: an offer in
     // another currency counts at the rate fixed on its approval, else not at all
     // (docs/pay-terms-plan.md, Phase 4) — never a silent mix of currencies.
@@ -355,7 +377,7 @@ export const readReturnOnIndividual = createServerFn({ method: "POST" })
       };
     });
 
-    const report = buildRoi({ hires, nodes, openRequisitions: open });
+    const report = buildRoi({ hires, nodes, openRequisitions: open, programmes });
 
     let orgOptions: RoiOrgOption[] = [];
     if (access.superUser) {
