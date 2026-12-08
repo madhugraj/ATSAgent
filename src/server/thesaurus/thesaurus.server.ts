@@ -1633,14 +1633,28 @@ export async function drainThesaurus(opts: { limit?: number; orgId?: string } = 
       // new concepts reach the concept index once per insight run (insights.server.ts)
       if (grouped.concepts && !conceptOrgs.includes(org)) conceptOrgs.push(org);
       await screenConcepts(org, { batches: 1 });
-      // Organisation duplicates of platform concepts, merged after an AI check.
-      if ((await adoptPlatformConcepts(org, { batches: 1 })).merged && !conceptOrgs.includes(org))
-        conceptOrgs.push(org);
       const { verifyLabels } = await import("./verify.server");
       await verifyLabels(org, { batches: 1 });
       translations += await translateOrg(org);
     }
+    // Organisation duplicates of platform concepts, merged after an AI check —
+    // every organisation in scope, not only those with new documents: the
+    // duplicates already exist. A query per organisation; AI only when pairs wait.
+    let adopted = 0;
+    const scopeOrgs = opts.orgId
+      ? [opts.orgId]
+      : rowsOf<{ id: string }>(
+          await db.execute(
+            sql`select distinct org_id as id from thesaurus_concepts where org_id is not null`,
+          ),
+        ).map((r) => r.id);
+    for (const org of scopeOrgs) {
+      const a = await adoptPlatformConcepts(org, { batches: 1 });
+      adopted += a.merged;
+      if (a.merged && !conceptOrgs.includes(org)) conceptOrgs.push(org);
+    }
     return {
+      adopted,
       cvs: docs.cvs,
       jds: docs.jds,
       pairs: docs.pairs,

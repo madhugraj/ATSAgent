@@ -175,7 +175,11 @@ export async function drainInsights() {
       // during the build runs now (src/server/thesaurus/meaning.server.ts).
       const idle =
         !("cvs" in thesaurus) ||
-        (!thesaurus.cvs && !thesaurus.jds && !thesaurus.skills && !thesaurus.linkedRequisitions);
+        (!thesaurus.cvs &&
+          !thesaurus.jds &&
+          !thesaurus.skills &&
+          !thesaurus.linkedRequisitions &&
+          !("adopted" in thesaurus && thesaurus.adopted));
       const settled = idle && !competencies.derived && !conceptIndex.read;
       // meaning links once per organisation per tick, only for what is new
       const conceptOrgs = "conceptOrgs" in thesaurus ? thesaurus.conceptOrgs : [];
