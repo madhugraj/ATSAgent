@@ -272,5 +272,21 @@ full-cycle recruiting, ATS, RPO…) lets staffing firms search for recruiters
 like any other skill. Recruitment _stages_ are the pipeline's own and are not
 vocabulary.
 
+**Org duplicates of platform concepts (2026-12-08).** An organisation's own
+concept that is the same idea as a platform concept ("Business Support
+System" / "Business Support Systems") split CVs between the two, and search
+could land on an organisation concept through a suggested label it may not
+search with (SLA found no terms). Now: search follows only usable labels;
+`adoptPlatformConcepts` puts pairs that share a label to the model (feature
+`thesaurus_link`), merges a same pair into the platform concept (labels,
+requirement links, CV index rows and competencies move; a person's decisions
+kept) and records a different pair as `not_same` so it is asked once. Runs in
+the thesaurus sweep and the one-time build. Local Manning copy: 132 merged, 23
+kept apart (Engine vs Electronic Control Unit, Base Station Subsystem vs
+Business Support Systems); the 30 MoM pairs' average overlap 68.6% → 88.0%
+(packs) → 97.3%; search hits +24.2%, matching keyword hits +32.6% against
+the pre-pack state; recall gate passed, noise 0, matching recall 467/545
+(was 468, within slack).
+
 **Next (phase 4 above):** labels an organisation's documents prove in ≥3
 organisations join the platform layer, so packs keep growing from use.

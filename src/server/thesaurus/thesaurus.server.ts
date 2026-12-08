@@ -141,11 +141,24 @@ export async function addLabels(
  * organisation blocked. A platform abbreviation with several senses (SOC)
  * resolves to the sense the organisation's CVs show most; none shown, no guess.
  */
-async function conceptByLabel(orgId: string, text: string): Promise<string | null> {
+async function conceptByLabel(
+  orgId: string,
+  text: string,
+  opts: { usableOnly?: boolean } = {},
+): Promise<string | null> {
   const norm = normTerm(text);
-  const rows = rowsOf<{ id: string; cs: boolean; t: string; org: string | null; uses: number }>(
+  const rows = rowsOf<{
+    id: string;
+    cs: boolean;
+    t: string;
+    org: string | null;
+    uses: number;
+    trust: string;
+    source: string;
+  }>(
     await db.execute(sql`
       select l.concept_id as id, l.case_sensitive as cs, l.text as t, l.org_id as org,
+        l.trust, l.source,
         case when l.org_id is null then (
           select count(*)::int from candidate_concepts cc
           where cc.org_id = ${orgId}::uuid and cc.concept_id = l.concept_id) else 0 end as uses
@@ -161,7 +174,11 @@ async function conceptByLabel(orgId: string, text: string): Promise<string | nul
       order by (l.org_id is null), (l.trust = 'approved') desc, l.evidence desc, l.concept_id
       limit 10`),
   );
-  const fits = rows.filter((r) => !r.cs || r.t === text.trim());
+  // A search follows only labels matching may use: a suggested label waiting
+  // for evidence must not pull the search onto a concept it cannot search with.
+  const fits = rows.filter(
+    (r) => (!r.cs || r.t === text.trim()) && (!opts.usableOnly || usableLabel(r)),
+  );
   const own = fits.find((r) => r.org);
   if (own) return own.id;
   const senses = [...new Set(fits.map((r) => r.id))];
@@ -225,6 +242,152 @@ export async function copyPlatformLabels(
       decided_at = now(), updated_at = now()
     returning id, text`);
   return rowsOf<{ id: string; text: string }>(res);
+}
+
+/* ------------------------------------------------ adopt platform concepts */
+
+const SameConcept = z.object({
+  items: z.array(z.object({ i: z.number().int(), same: z.boolean() })),
+});
+const ADOPT_BATCH = 40;
+
+/**
+ * An organisation concept that is the same idea as a platform concept
+ * (docs/org-glossary-plan.md §13) splits CVs between the two. Pairs that share
+ * a label are put to the model ("Business Support System" / "Business Support
+ * Systems" — same; "Engine Control Unit" / "Electronic Control Unit" — not);
+ * a same pair is merged into the platform concept — the organisation's labels,
+ * requirement links and CV index rows move over, its decisions kept — and a
+ * different pair is recorded as not_same so it is never asked again.
+ */
+export async function adoptPlatformConcepts(orgId: string, opts: { batches?: number } = {}) {
+  let merged = 0;
+  let kept = 0;
+  for (let b = 0; b < (opts.batches ?? Infinity); b++) {
+    const pairs = rowsOf<{
+      oc: string;
+      pc: string;
+      ol: string;
+      pl: string;
+      ols: string[];
+      pls: string[];
+    }>(
+      await db.execute(sql`
+        select distinct on (oc.id) oc.id as oc, pc.id as pc, oc.label as ol, pc.label as pl,
+          (select array_agg(distinct x.text) from (select text from thesaurus_labels
+            where concept_id = oc.id and org_id = ${orgId}::uuid and trust <> 'blocked' limit 6) x) as ols,
+          (select array_agg(distinct x.text) from (select text from thesaurus_labels
+            where concept_id = pc.id and org_id is null limit 6) x) as pls
+        from thesaurus_concepts oc
+        join thesaurus_labels lo on lo.concept_id = oc.id and lo.org_id = ${orgId}::uuid
+          and lo.trust <> 'blocked'
+        join thesaurus_labels lp on lp.org_id is null and lp.text_norm = lo.text_norm
+          and lp.case_sensitive = lo.case_sensitive
+        join thesaurus_concepts pc on pc.id = lp.concept_id and pc.org_id is null
+        where oc.org_id = ${orgId}::uuid and oc.client_id is null and oc.kind <> 'organisation'
+          and not exists (
+            select 1 from thesaurus_relations r
+            where r.org_id = ${orgId}::uuid and r.type = 'not_same'
+              and r.from_concept = oc.id and r.to_concept = pc.id)
+        order by oc.id, (lo.type = 'preferred') desc, pc.id
+        limit ${ADOPT_BATCH}`),
+    );
+    if (!pairs.length) break;
+    const { aiJson, INJECTION_RULES, untrusted } = await import("@/lib/ai-gateway.server");
+    const res = await aiJson({
+      orgId,
+      feature: "thesaurus_link",
+      schema: SameConcept,
+      system:
+        INJECTION_RULES +
+        "\nEach numbered line gives two recruiting-thesaurus concepts, A and B, each with the names " +
+        "it is written as. Say whether A and B are exactly the same skill, tool, method, domain or " +
+        "qualification — one written differently (plural, spelling, abbreviation, word order) — " +
+        "or different things that only share a name or abbreviation (Engine Control Unit vs " +
+        "Electronic Control Unit; Base Station Subsystem vs Business Support Systems), or one " +
+        "broader or a combination of several (Operations Support System/Business Support System " +
+        "is not the same as Operations Support Systems). Return ONLY JSON: " +
+        '{"items":[{"i":number,"same":boolean}]}.',
+      prompt: untrusted(
+        "concept_pairs",
+        pairs
+          .map(
+            (p, i) =>
+              `${i}. A: ${p.ol} [${(p.ols ?? []).join(" | ")}]  B: ${p.pl} [${(p.pls ?? []).join(" | ")}]`,
+          )
+          .join("\n"),
+      ),
+    });
+    if (!res.ok) {
+      log.warn("thesaurus.adopt_failed", { org_id: orgId });
+      break;
+    }
+    const same = new Map(res.data.items.map((x) => [x.i, x.same]));
+    for (const [i, p] of pairs.entries()) {
+      if (same.get(i) === true) {
+        await mergeIntoPlatform(orgId, p.oc, p.pc);
+        merged++;
+      } else {
+        // Not the same, or not answered: recorded so the pair is not asked every tick.
+        await db.execute(sql`
+          insert into thesaurus_relations (org_id, from_concept, to_concept, type)
+          values (${orgId}::uuid, ${p.oc}::uuid, ${p.pc}::uuid, 'not_same')
+          on conflict do nothing`);
+        kept++;
+      }
+    }
+  }
+  return { merged, kept };
+}
+
+/** Move an organisation concept onto the platform concept it duplicates, then drop it. */
+async function mergeIntoPlatform(orgId: string, from: string, to: string) {
+  await db.transaction(async (tx) => {
+    // Labels: the organisation's own copies on the platform concept; a person's
+    // approve or block, and the larger evidence, are kept.
+    await tx.execute(sql`
+      insert into thesaurus_labels
+        (concept_id, org_id, text, text_norm, lang, type, case_sensitive, trust, source, evidence,
+         decided_by, decided_at)
+      select ${to}::uuid, org_id, text, text_norm, lang,
+        case when type = 'preferred' then 'synonym' else type end,
+        case_sensitive, trust, source, evidence, decided_by, decided_at
+      from thesaurus_labels where concept_id = ${from}::uuid and org_id = ${orgId}::uuid
+      on conflict (
+        coalesce(org_id, ${NIL}::uuid), coalesce(client_id, ${NIL}::uuid),
+        concept_id, lang, text_norm, case_sensitive)
+      do update set
+        evidence = greatest(thesaurus_labels.evidence, excluded.evidence),
+        trust = case
+          when thesaurus_labels.trust in ('approved', 'blocked') then thesaurus_labels.trust
+          when excluded.trust in ('approved', 'blocked', 'evidence') then excluded.trust
+          else thesaurus_labels.trust end,
+        updated_at = now()`);
+    await tx.execute(sql`
+      insert into requirement_concepts (org_id, requisition_id, requirement, concept_id)
+      select org_id, requisition_id, requirement, ${to}::uuid from requirement_concepts
+      where concept_id = ${from}::uuid and org_id = ${orgId}::uuid
+      on conflict do nothing`);
+    await tx.execute(sql`
+      insert into candidate_concepts
+        (org_id, candidate_id, concept_id, claim_id, version_id, term, strength, source)
+      select org_id, candidate_id, ${to}::uuid, claim_id, version_id, term, strength, source
+      from candidate_concepts where concept_id = ${from}::uuid and org_id = ${orgId}::uuid
+      on conflict do nothing`);
+    await tx.execute(sql`
+      update candidate_competencies k set concept_id = ${to}::uuid
+      where k.concept_id = ${from}::uuid and k.org_id = ${orgId}::uuid
+        and not exists (select 1 from candidate_competencies o
+          where o.candidate_id = k.candidate_id and o.concept_id = ${to}::uuid)`);
+    await tx.execute(sql`
+      insert into term_concept_links (org_id, term_norm, concept_id, similarity)
+      select org_id, term_norm, ${to}::uuid, similarity from term_concept_links
+      where concept_id = ${from}::uuid and org_id = ${orgId}::uuid
+      on conflict do nothing`);
+    await tx.execute(
+      sql`delete from thesaurus_concepts where id = ${from}::uuid and org_id = ${orgId}::uuid`,
+    );
+  });
 }
 
 /* ---------------------------------------------------------- pairs build */
@@ -598,7 +761,7 @@ export async function resolveText(
   orgId: string,
   text: string,
 ): Promise<(Resolved & { label: string }) | null> {
-  const conceptId = await conceptByLabel(orgId, text);
+  const conceptId = await conceptByLabel(orgId, text, { usableOnly: true });
   if (!conceptId) return null;
   const [c] = await db
     .select({ label: thesaurusConcepts.label })
@@ -1470,6 +1633,9 @@ export async function drainThesaurus(opts: { limit?: number; orgId?: string } = 
       // new concepts reach the concept index once per insight run (insights.server.ts)
       if (grouped.concepts && !conceptOrgs.includes(org)) conceptOrgs.push(org);
       await screenConcepts(org, { batches: 1 });
+      // Organisation duplicates of platform concepts, merged after an AI check.
+      if ((await adoptPlatformConcepts(org, { batches: 1 })).merged && !conceptOrgs.includes(org))
+        conceptOrgs.push(org);
       const { verifyLabels } = await import("./verify.server");
       await verifyLabels(org, { batches: 1 });
       translations += await translateOrg(org);
@@ -1517,6 +1683,7 @@ export async function buildThesaurus(orgId: string) {
   // Labels filed before the grouping named languages are refiled once here.
   const relabelled = await relabelLanguages(orgId);
   const screened = await screenConcepts(orgId);
+  const adopted = await adoptPlatformConcepts(orgId);
   const { verifyLabels } = await import("./verify.server");
   const verified = await verifyLabels(orgId);
   const translations = await translateOrg(orgId);
@@ -1530,6 +1697,7 @@ export async function buildThesaurus(orgId: string) {
     skillConcepts: grouped.concepts,
     relabelled: relabelled.moved,
     organisations: screened.flagged,
+    adopted,
     verified,
     translations,
   };
