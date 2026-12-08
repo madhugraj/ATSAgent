@@ -185,7 +185,11 @@ export async function drainInsights() {
       for (const org of orgs) if (await refreshOntology(org).catch(() => false)) ontologies++;
       const idle =
         !("cvs" in thesaurus) ||
-        (!thesaurus.cvs && !thesaurus.jds && !thesaurus.skills && !thesaurus.linkedRequisitions);
+        (!thesaurus.cvs &&
+          !thesaurus.jds &&
+          !thesaurus.skills &&
+          !thesaurus.linkedRequisitions &&
+          !thesaurus.adopted);
       if (orgId && idle && !competencies.derived && !conceptIndex.read) await clearRequest(orgId);
       out.push({ orgId: orgId ?? "all", thesaurus, competencies, conceptIndex, ontologies });
     }
