@@ -22,6 +22,12 @@ export type OAuthState = {
    * skip the domain pinning (the personal-mailbox block still applies).
    */
   emailDomain?: string;
+  /**
+   * What a Microsoft connect is for. Absent: the interview-meetings account
+   * (Teams). "mailbox": the organisation's careers mailbox, read-only
+   * (src/lib/m365-mailbox.server.ts). Signed, so a state cannot be re-aimed.
+   */
+  purpose?: "mailbox";
 };
 
 function stateKey(): string {

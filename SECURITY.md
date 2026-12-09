@@ -46,6 +46,17 @@ We credit reporters in release notes on request.
   offered to the model, so a prompt cannot widen access. Candidate names from pool lookups are
   fenced as untrusted. A proposed agent hand-off is stored server-side and started only by the
   person's click (claimed once); the client never supplies the goal.
+- Microsoft 365 careers mailbox: the normal connect is a sign-in as the mailbox with ATSIQ's
+  Microsoft app and delegated `Mail.Read` (it can read only the account that signed in). It is
+  started by the HR head only, the signed connect state names the mailbox purpose, the account must
+  be on the organisation's own domain (personal mailboxes refused), and the connect is audited
+  (`integration.credentials.connect`). The fallback is the organisation's own Entra app; either
+  way credentials are stored in `integration_credentials` (encrypted), saved and removed by the
+  HR head with an audit entry.
+  The app needs only the Graph application permission `Mail.Read`, which the organisation should
+  limit to the careers mailbox with an Exchange application access policy. The poller is
+  read-only, calls fixed Microsoft hosts, validates the tenant and mailbox before they enter a
+  URL path, and files mail under the connection's organisation — never by the recipient address.
 - Secrets: `SECRET_ENCRYPTION_KEY` encrypts stored credentials (AES-256-GCM); OAuth state
   is HMAC-signed with required secrets; no secret values are committed. Every organisation supplies
   its own AI provider key, and no deployment-level AI key is used as a fallback (sole exception: the
