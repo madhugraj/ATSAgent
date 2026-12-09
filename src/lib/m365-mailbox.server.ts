@@ -43,6 +43,8 @@ const MAX_ATTACHMENTS = 10;
 const PAGE = 25;
 /** A first sync reaches this far back. */
 const FIRST_SYNC_DAYS = 7;
+/** Per Microsoft call, so a hung request cannot stall the cron run. */
+const MS_TIMEOUT = 30_000;
 
 const TENANT_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{1,99}$/;
 const MAILBOX_RE = /^[^\s@/\\?#]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
@@ -92,6 +94,7 @@ async function appToken(tenant: string, clientId: string, secret: string): Promi
     `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(MS_TIMEOUT),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         grant_type: "client_credentials",
@@ -130,6 +133,7 @@ async function delegatedToken(integrationId: string, s: Secrets): Promise<string
     `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(MS_TIMEOUT),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         grant_type: "refresh_token",
@@ -189,7 +193,7 @@ async function graphGet<T>(
 ): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${access.token}` };
   if (textBody) headers["Prefer"] = 'outlook.body-content-type="text"';
-  const res = await fetch(`${GRAPH}${path}`, { headers });
+  const res = await fetch(`${GRAPH}${path}`, { headers, signal: AbortSignal.timeout(MS_TIMEOUT) });
   if (res.status === 403 || res.status === 401) throw new Error(access.refused);
   if (res.status === 404) throw new Error("Microsoft 365 has no mailbox at that address.");
   if (!res.ok) throw new Error(`Microsoft Graph returned ${res.status}.`);

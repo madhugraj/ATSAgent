@@ -22,8 +22,12 @@ async function run(request: Request) {
     const { scoreUnscored } = await import("@/lib/autoscore.server");
     // Organisations that connected their own Microsoft 365 careers mailbox:
     // read new mail first so this same run scores it.
+    // Never let the mailbox step stop scoring for every organisation.
     const { syncAllM365Mailboxes } = await import("@/lib/m365-mailbox.server");
-    const mailboxes = await syncAllM365Mailboxes();
+    const mailboxes = await syncAllM365Mailboxes().catch((e: unknown) => {
+      console.error("[inbox-sync] mailbox sync failed", e);
+      return [{ orgId: "", read: 0, filed: 0, error: "mailbox sync failed" }];
+    });
     const mailRead = mailboxes.reduce((n, m) => n + m.read, 0);
     const mailFiled = mailboxes.reduce((n, m) => n + m.filed, 0);
     const mailboxErrors = mailboxes.filter((m) => m.error).length;
