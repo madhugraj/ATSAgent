@@ -3874,6 +3874,12 @@ export const agentRuns = pgTable(
       .where(
         sql`${t.subjectType} = 'requisition' and ${t.status} in ('queued', 'running', 'awaiting_human') and ${t.mode} = 'live'`,
       ),
+    // One live Interview coordinator run per application (migration 0130).
+    uniqueIndex("agent_runs_active_application_interview_key")
+      .on(t.orgId, t.agentType, t.subjectId)
+      .where(
+        sql`${t.subjectType} = 'application' and ${t.agentType} = 'interview' and ${t.status} in ('queued', 'running', 'awaiting_human') and ${t.mode} = 'live'`,
+      ),
   ],
 );
 

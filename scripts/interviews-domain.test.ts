@@ -481,6 +481,60 @@ describe("scheduleInterviewCore", () => {
       .where(eq(stageEvents.applicationId, appA1));
     expect(events.some((e) => e.reason?.includes("re-scheduled: panel conflict"))).toBe(true);
   });
+
+  test("a round already booked is not booked twice at the same level", async () => {
+    await expect(
+      iv.scheduleInterviewCore(
+        { orgId: orgA, actor: `recruiter-${stamp}` },
+        {
+          applicationId: appA1,
+          level: 1,
+          interviewer: "Interviewer One",
+          interviewerEmail: interA,
+          scheduledAt: new Date(Date.now() + 72 * HOUR).toISOString(),
+          durationMins: 45,
+          mode: "online",
+        },
+      ),
+    ).rejects.toThrow(/already booked/);
+  });
+
+  test("booking fills the placeholder a passed round left instead of adding a row", async () => {
+    const before = await stageOf(appA1);
+    const [ph] = await db
+      .insert(interviews)
+      .values({
+        orgId: orgA,
+        applicationId: appA1,
+        level: 2,
+        status: "pending_scheduling",
+      } as never)
+      .returning({ id: interviews.id });
+    const r = await iv.scheduleInterviewCore(
+      { orgId: orgA, actor: `recruiter-${stamp}` },
+      {
+        applicationId: appA1,
+        level: 2,
+        interviewer: "Interviewer One",
+        interviewerEmail: interA,
+        scheduledAt: new Date(Date.now() + 96 * HOUR).toISOString(),
+        durationMins: 45,
+        mode: "online",
+      },
+    );
+    expect(r.interviewId).toBe(ph!.id);
+    const rows = await db
+      .select({ id: interviews.id, status: interviews.status })
+      .from(interviews)
+      .where(and(eq(interviews.applicationId, appA1), eq(interviews.level, 2)));
+    expect(rows).toEqual([{ id: ph!.id, status: "scheduled" }]);
+    // Leave L2 as it was for the scorecard tests below.
+    await db.delete(interviews).where(eq(interviews.id, ph!.id));
+    await db
+      .update(applications)
+      .set({ stage: before as never })
+      .where(eq(applications.id, appA1));
+  });
 });
 
 describe("submitScorecardCore", () => {

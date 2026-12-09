@@ -1283,7 +1283,7 @@ function isActiveRunConflict(e: unknown): boolean {
     if (
       err.code === "23505" &&
       [err.constraint_name, err.constraint, err.message].some((v) =>
-        String(v ?? "").includes("agent_runs_active_requisition_key"),
+        /agent_runs_active_(requisition|application_interview)_key/.test(String(v ?? "")),
       )
     )
       return true;
@@ -1380,7 +1380,12 @@ export async function startRun(input: {
   try {
     [run] = await insertRun();
   } catch (e) {
-    if (!isActiveRunConflict(e) || input.subjectType !== "requisition" || !input.subjectId) throw e;
+    if (
+      !isActiveRunConflict(e) ||
+      (input.subjectType !== "requisition" && input.subjectType !== "application") ||
+      !input.subjectId
+    )
+      throw e;
     const [existing] = await db
       .select({ id: agentRuns.id })
       .from(agentRuns)
@@ -1388,7 +1393,7 @@ export async function startRun(input: {
         and(
           eq(agentRuns.orgId, input.orgId),
           eq(agentRuns.agentType, input.agentType),
-          eq(agentRuns.subjectType, "requisition"),
+          eq(agentRuns.subjectType, input.subjectType),
           eq(agentRuns.subjectId, input.subjectId),
           inArray(agentRuns.status, ["queued", "running", "awaiting_human"]),
         ),

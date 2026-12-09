@@ -99,7 +99,9 @@ export const UNCONFIRMED_URGENT_HOURS = 3;
 /**
  * Who on a booked round has not said yes to its time (pure): a panelist whose
  * confirmation for this time is still pending or lapsed. Silence is never a
- * yes. People with no confirmation at all (booked by hand) are taken as agreed.
+ * yes. A round with no confirmations at all (booked by hand before answers
+ * existed) is taken as agreed; on a round where others were asked, someone with
+ * no answer row was never asked, so they are not confirmed.
  */
 export function panelStanding(
   people: string[],
@@ -111,9 +113,10 @@ export function panelStanding(
   const here = [...new Set(people.map((e) => e.trim().toLowerCase()).filter(Boolean))].filter(
     (e) => !gone.has(e),
   );
+  const asked = state.size > 0;
   const unconfirmed = here.filter((e) => {
     const s = state.get(e);
-    return s !== undefined && s !== "accepted";
+    return s === undefined ? asked : s !== "accepted";
   });
   return {
     staffed: here.some((e) => !unconfirmed.includes(e)),
@@ -122,8 +125,50 @@ export function panelStanding(
   };
 }
 
-/** HR heads (and whoever decides an open stand-in for the candidate) — who is told. */
-async function deciders(orgId: string, applicationId: string): Promise<string[]> {
+/**
+ * Who is told about a round: HR heads (and whoever decides an open stand-in for
+ * the candidate), never the round's own people — a panelist who missed it is
+ * not asked to report themselves. With nobody left, the role's raiser and
+ * hiring manager.
+ */
+export async function deciders(
+  orgId: string,
+  applicationId: string,
+  exclude: (string | null | undefined)[] = [],
+): Promise<string[]> {
+  const out = new Set(exclude.map((e) => (e ?? "").trim().toLowerCase()).filter(Boolean));
+  const keep = (emails: string[]) =>
+    [...new Set(emails.map((e) => e.trim().toLowerCase()))].filter((e) => e && !out.has(e));
+  const first = keep(await decidersAll(orgId, applicationId));
+  if (first.length) return first;
+  const rows = (await db.execute(sql`
+    select u.email from applications a join requisitions r on r.id = a.requisition_id
+      join users u on u.id = r.created_by
+     where a.id = ${applicationId} and a.org_id = ${orgId}
+    union
+    select m.email from applications a join requisitions r on r.id = a.requisition_id
+      join org_members m on m.id = r.hiring_manager_member_id
+     where a.id = ${applicationId} and a.org_id = ${orgId} and m.email is not null
+  `)) as unknown as { email: string }[];
+  return keep(rows.map((r) => r.email));
+}
+
+/** People on a round: lead + panel e-mails. */
+export async function roundPeople(orgId: string, interviewId: string): Promise<string[]> {
+  const [iv] = await db
+    .select({ lead: interviews.interviewerEmail, panel: interviews.panel })
+    .from(interviews)
+    .where(and(eq(interviews.id, interviewId), eq(interviews.orgId, orgId)))
+    .limit(1);
+  return [
+    iv?.lead ?? "",
+    ...((Array.isArray(iv?.panel) ? iv!.panel : []) as { email?: string | null }[]).map(
+      (p) => p?.email ?? "",
+    ),
+  ].filter(Boolean);
+}
+
+async function decidersAll(orgId: string, applicationId: string): Promise<string[]> {
   const rows = (await db.execute(sql`
     select distinct u.email from agent_tasks t join users u on u.id = t.assignee_user_id
      where t.org_id = ${orgId} and t.status = 'open'
@@ -224,7 +269,10 @@ async function unstaffed(
   ]
     .filter(Boolean)
     .join(" ");
-  for (const email of await deciders(r.orgId, r.applicationId)) {
+  for (const email of await deciders(r.orgId, r.applicationId, [
+    r.lead,
+    ...(r.panel ?? []).map((x) => x.email),
+  ])) {
     await enqueueEmail({
       orgId: r.orgId,
       kind: "member_reminder",
@@ -372,6 +420,8 @@ export async function sweepInterviewReminders(orgId?: string, now = Date.now()):
 
 /** Minutes after a round's start before HR is asked whether it happened. */
 export const STARTED_CHECK_MINUTES = 15;
+/** Days a passed round with no outcome keeps being asked about. */
+export const STARTED_CHECK_DAYS = 7;
 
 /**
  * Did the round happen? Run by the agent tick: a booked round 15 minutes past
@@ -380,7 +430,9 @@ export const STARTED_CHECK_MINUTES = 15;
  * Interviews page tells the candidate (with an apology) and offers new times.
  */
 export async function sweepStartedRounds(orgId?: string, now = Date.now()): Promise<number> {
-  const from = new Date(now - 6 * HOUR).toISOString();
+  // Asked again each day for up to STARTED_CHECK_DAYS: a round nobody answers
+  // for never just sits booked (a health rule flags it on the agent board).
+  const from = new Date(now - STARTED_CHECK_DAYS * 24 * HOUR).toISOString();
   const to = new Date(now - STARTED_CHECK_MINUTES * 60_000).toISOString();
   const rows = (await db.execute(sql`
     select i.id, i.org_id, i.application_id, i.level, i.scheduled_at, i.interviewer,
@@ -420,14 +472,20 @@ export async function sweepStartedRounds(orgId?: string, now = Date.now()): Prom
         (await getOrgEmailSettings(r.org_id)).timezone,
       );
       const who = r.interviewer ?? r.interviewer_email ?? "the panel";
-      for (const email of await deciders(r.org_id, r.application_id)) {
+      const day = Math.max(0, Math.floor((now - new Date(r.scheduled_at).getTime()) / (24 * HOUR)));
+      for (const email of await deciders(
+        r.org_id,
+        r.application_id,
+        await roundPeople(r.org_id, r.id),
+      )) {
         await enqueueEmail({
           orgId: r.org_id,
           kind: "member_reminder",
           templateName: "member_reminder",
           toEmail: email,
           applicationId: r.application_id,
-          idempotencyKey: `interview-started-check:${r.id}:${new Date(r.scheduled_at).toISOString()}:${email}`,
+          // One a day: day 0 keeps the original key, so nothing already sent repeats.
+          idempotencyKey: `interview-started-check:${r.id}:${new Date(r.scheduled_at).toISOString()}:${email}${day ? `:d${day}` : ""}`,
           templateData: {
             heading: `Did ${r.full_name ?? "the candidate"}'s L${r.level} interview take place?`,
             message: `${r.full_name ?? "The candidate"}'s L${r.level} interview for ${r.title ?? "the role"} with ${who} was due at ${when}. ${STARTED_CHECK_MINUTES} minutes after it should have ended there is no transcript and no scorecard. If the interviewer has not joined, mark the round as not held on the Interviews page: the candidate is told at once, with an apology, and offered new times.`,

@@ -1133,6 +1133,16 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
   } catch (err) {
     log.warn("hiring.sla_sweep_failed", { error: err as Error });
   }
+  // A scored last round with nothing next waits on a decision; a candidate who
+  // has not confirmed a round starting soon is raised before the panel joins.
+  try {
+    const { sweepDecisionsWaiting, sweepUnconfirmedCandidates } =
+      await import("@/lib/round-followups.server");
+    await sweepDecisionsWaiting(opts.orgId);
+    await sweepUnconfirmedCandidates(opts.orgId);
+  } catch (err) {
+    log.warn("interview.followup_sweep_failed", { error: err as Error });
+  }
   // Scorecards are due 2 hours after a round: reminders, then the HR head.
   try {
     const { sweepScorecards } = await import("@/lib/scorecard-chase.server");

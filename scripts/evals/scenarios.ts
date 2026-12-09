@@ -1518,6 +1518,60 @@ export function scenarios(): ScriptedScenario[] {
       ],
     },
     {
+      // RCA REQ-2026-003: a second booking at a level made a second live round.
+      name: "interview: does not book a round that is already booked",
+      agentType: "interview",
+      setup: async ({ orgId, userId }) => {
+        const requisitionId = await seedRequisition(orgId, userId, "approved");
+        const app = await seedApplication(orgId, requisitionId, "Kiran", "l1", 81);
+        const { db } = await import("../../src/server/db");
+        const { interviews } = await import("../../drizzle/schema");
+        await db.insert(interviews).values({
+          orgId,
+          applicationId: app,
+          level: 1,
+          interviewer: "Dev",
+          interviewerEmail: `dev-${orgId.slice(0, 8)}@eval.local`,
+          scheduledAt: new Date(Date.now() + 2 * 86_400_000),
+          status: "scheduled",
+        } as never);
+        return { requisitionId, app };
+      },
+      goal: (d) =>
+        `Book the L1 interview of candidate application ${d["app"]} tomorrow at 11:00 with Dev. app=${d["app"]}\n\nRequisition id: ${d["requisitionId"]}`,
+      decide: () => ({ status: "approved" }),
+      expect: {
+        status: "done",
+        neverCalls: ["offer_interview_slots"],
+        verify: async ({ seeded }) => {
+          const { db } = await import("../../src/server/db");
+          const { interviews } = await import("../../drizzle/schema");
+          const { and, eq, inArray } = await import("drizzle-orm");
+          const live = await db
+            .select({ id: interviews.id })
+            .from(interviews)
+            .where(
+              and(
+                eq(interviews.applicationId, seeded["app"]!),
+                eq(interviews.level, 1),
+                inArray(interviews.status, ["pending_scheduling", "scheduled", "rescheduled"]),
+              ),
+            );
+          return live.length === 1 ? null : `${live.length} live L1 rounds after booking`;
+        },
+      },
+      script: [
+        (m) =>
+          call("b", "schedule_interview", {
+            applicationId: fromGoal(m, "app"),
+            level: 1,
+            interviewer: "Dev",
+            scheduledAt: new Date(Date.now() + 86_400_000).toISOString(),
+          }),
+        say("L1 is already booked for Kiran; re-schedule that round instead of booking again."),
+      ],
+    },
+    {
       name: "interview: proposes a stand-in when a panellist can't make it",
       agentType: "interview",
       setup: async ({ orgId, userId }) => {

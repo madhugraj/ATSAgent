@@ -68,7 +68,20 @@ export async function activeInterviewer(
       ),
     )
     .limit(1);
-  if (member) return { name: member.name ?? null, email: member.email.toLowerCase() };
+  // A blank profile name is no name: the directory entry, else null (callers
+  // then show the email) — never "" stored as the interviewer.
+  if (member) {
+    let name = member.name?.trim() || null;
+    if (!name) {
+      const [dir] = await db
+        .select({ name: panelists.fullName })
+        .from(panelists)
+        .where(and(eq(panelists.orgId, orgId), sql`lower(${panelists.email}) = ${e}`))
+        .limit(1);
+      name = dir?.name?.trim() || null;
+    }
+    return { name, email: member.email.toLowerCase() };
+  }
   const [listed] = await db
     .select({ name: panelists.fullName, email: panelists.email })
     .from(panelists)

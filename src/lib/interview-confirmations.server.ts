@@ -38,6 +38,9 @@ export const invitePrefix = (interviewId: string) => `interview-invite:${intervi
 /** The slot-offer e-mail's outbox key. */
 export const offerKey = (offerId: string) => `interview-slots:${offerId}`;
 
+/** Offers a panel may turn down for one round before a person picks the time. */
+export const REOFFER_LIMIT = 2;
+
 /** Whether a booking's actor label means the candidate chose the time themselves. */
 export const candidatePicked = (actor: string) => /^candidate\b/i.test(actor);
 
@@ -45,8 +48,13 @@ export const candidatePicked = (actor: string) => /^candidate\b/i.test(actor);
  * Every panelist has accepted (pure). No panelists with an email: nothing to
  * wait for.
  */
-export function panelAgreed(rows: { party: string; state: string }[]): boolean {
+export function panelAgreed(
+  rows: { party: string; state: string }[],
+  /** People on the round (lead + panel). With people but no answer rows, nobody has agreed. */
+  expected = 0,
+): boolean {
   const live = rows.filter((r) => r.party === "panelist" && r.state !== "superseded");
+  if (expected > 0 && live.length === 0) return false;
   // Only a yes is a yes: a lapsed (silent) panelist has not agreed.
   return live.every((r) => r.state === "accepted");
 }
@@ -232,10 +240,25 @@ async function liveRows(orgId: string, where: { interviewId?: string; offerId?: 
     );
 }
 
+/** How many distinct people (lead + panel) are on a round. */
+export async function peopleOnRound(orgId: string, interviewId: string): Promise<number> {
+  const [iv] = await db
+    .select({ lead: interviews.interviewerEmail, panel: interviews.panel })
+    .from(interviews)
+    .where(and(eq(interviews.id, interviewId), eq(interviews.orgId, orgId)))
+    .limit(1);
+  if (!iv) return 0;
+  const emails = new Set<string>();
+  if (iv.lead?.trim()) emails.add(iv.lead.trim().toLowerCase());
+  for (const p of (Array.isArray(iv.panel) ? iv.panel : []) as { email?: string | null }[])
+    if (p?.email?.trim()) emails.add(p.email.trim().toLowerCase());
+  return emails.size;
+}
+
 /** Send the held candidate invite once the whole panel has accepted. */
 export async function releaseIfAgreed(orgId: string, interviewId: string): Promise<boolean> {
   const rows = await liveRows(orgId, { interviewId });
-  if (!panelAgreed(rows)) return false;
+  if (!panelAgreed(rows, await peopleOnRound(orgId, interviewId))) return false;
   const { releaseHeldEmails } = await import("./email-outbox.server");
   return (await releaseHeldEmails(orgId, invitePrefix(interviewId))) > 0;
 }
@@ -715,10 +738,20 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     return;
   }
   // No time suits the whole panel: the offer never reaches the candidate.
-  await db
+  // Claimed once: two answers landing together both see "everyone answered";
+  // only the one that cancels the still-open offer carries on.
+  const cancelled = await db
     .update(interviewSlotOffers)
     .set({ status: "cancelled", updatedAt: new Date() })
-    .where(and(eq(interviewSlotOffers.id, offerId), eq(interviewSlotOffers.orgId, orgId)));
+    .where(
+      and(
+        eq(interviewSlotOffers.id, offerId),
+        eq(interviewSlotOffers.orgId, orgId),
+        eq(interviewSlotOffers.status, "offered"),
+      ),
+    )
+    .returning({ id: interviewSlotOffers.id });
+  if (!cancelled.length) return;
   await withdrawOfferEmails(orgId, [offerId]);
   const { getOrgEmailSettings } = await import("./email-outbox.server");
   const { localWhen } = await import("./local-time");
@@ -740,6 +773,23 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     .from(interviewSlotOffers)
     .where(eq(interviewSlotOffers.id, offerId))
     .limit(1);
+  // Re-offers are bounded: once the panel has turned down REOFFER_LIMIT offers
+  // for this round, a person picks the time instead of the coordinator going
+  // round again (each re-offer e-mails the whole panel).
+  const [{ n: turnedDown } = { n: 0 }] = (await db.execute(sql`
+    select count(*)::int n from ${interviewSlotOffers}
+    where org_id = ${orgId} and application_id = ${c.applicationId}
+      and level = ${c.level} and status = 'cancelled'
+      and created_at > now() - interval '7 days'`)) as unknown as { n: number }[];
+  if (turnedDown >= REOFFER_LIMIT) {
+    await tellDesk(
+      orgId,
+      c.applicationId,
+      (cand) =>
+        `The panel has turned down ${turnedDown} sets of L${c.level} times for ${cand} (${said}). The coordinator stops offering: pick the time with the panel and book it on Interviews.`,
+    );
+    return;
+  }
   const { emitAgentEvent } = await import("../server/agents/events");
   await emitAgentEvent({
     orgId,

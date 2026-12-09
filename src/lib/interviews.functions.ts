@@ -1114,11 +1114,38 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
       });
     }
   } else {
-    const [created] = await db
-      .insert(interviews)
-      .values({ ...row, orgId: ctx.orgId })
-      .returning({ id: interviews.id });
-    interviewId = created?.id ?? null;
+    // One live round per application and level: the placeholder a passed round
+    // left ("pending scheduling") is filled, never shadowed by a second row; a
+    // round already booked is re-scheduled, not booked twice.
+    const [open] = await db
+      .select({ id: interviews.id, status: interviews.status })
+      .from(interviews)
+      .where(
+        and(
+          eq(interviews.orgId, ctx.orgId),
+          eq(interviews.applicationId, app.id),
+          eq(interviews.level, data.level),
+          inArray(interviews.status, ["pending_scheduling", "scheduled", "rescheduled"]),
+        ),
+      )
+      .limit(1);
+    if (open && open.status !== "pending_scheduling")
+      throw new Error(
+        `L${data.level} is already booked for this candidate — re-schedule that round instead of booking it again.`,
+      );
+    if (open) {
+      await db
+        .update(interviews)
+        .set({ ...row })
+        .where(and(eq(interviews.orgId, ctx.orgId), eq(interviews.id, open.id)));
+      interviewId = open.id;
+    } else {
+      const [created] = await db
+        .insert(interviews)
+        .values({ ...row, orgId: ctx.orgId })
+        .returning({ id: interviews.id });
+      interviewId = created?.id ?? null;
+    }
   }
 
   /* The silent panel agent: transcription switched on (or off) for this round's call. */

@@ -855,7 +855,10 @@ export function registerPhase3Agents(): void {
     // offer_interview_slots treats a panellist's own suggested time as their yes,
     // and a suggestion the whole panel agrees goes to the candidate directly.
     // 2.8.1: request_approval gained the shortlist subject (tool contract); no behaviour change.
-    version: "2.8.1",
+    // 2.9.0: (RCA REQ-2026-003) after REOFFER_LIMIT declined offers in a week the
+    // coordinator stops offering and hands the time to a person; one live run per
+    // application; a round already booked is never booked twice.
+    version: "2.9.0",
     owner: "hr_head",
     responsibility:
       "Books the next interview round for candidates who advanced: proposes each round's panel from the panel directory for a person to approve (asking HR to add someone when nobody fits), then free times for that panel, the candidate's choice of time, a meeting link, and invites to both the candidate and the interviewers.",
