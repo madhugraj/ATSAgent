@@ -40,6 +40,12 @@ export async function dueCalls(now: Date, limit = 50) {
       and (c.purpose <> 'screening' or c.application_id is null or exists (
         select 1 from applications a where a.id = c.application_id and a.org_id = c.org_id
           and a.stage in ('sourced', 'applied', 'ai_screened', 'shortlisted', 'on_hold', 'reserve')))
+      -- …and only while the role is still open: never for a closed, held or rejected requisition.
+      and (c.purpose <> 'screening' or not exists (
+        select 1 from requisitions r
+        where r.org_id = c.org_id and r.status <> 'approved'
+          and r.id = coalesce(c.requisition_id,
+            (select a.requisition_id from applications a where a.id = c.application_id))))
       and c.due_at is not null and c.due_at <= ${now.toISOString()}::timestamptz
       -- A pay discussion call only while the discussion is unsettled (CALLABLE_NEGOTIATION).
       and (c.purpose <> 'negotiation' or exists (
