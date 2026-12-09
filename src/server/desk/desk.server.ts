@@ -1728,10 +1728,16 @@ export async function screenCandidates(
   // Keep the order the person chose (rank order for "the first N").
   rows.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
   const [req] = await db
-    .select({ code: requisitions.code, title: requisitions.title })
+    .select({ code: requisitions.code, title: requisitions.title, status: requisitions.status })
     .from(requisitions)
-    .where(eq(requisitions.id, conv.requisitionId))
+    .where(and(eq(requisitions.id, conv.requisitionId), eq(requisitions.orgId, conv.orgId)))
     .limit(1);
+  // Only an open (approved) role screens anyone: a closed, held or rejected
+  // role must never phone or e-mail candidates again.
+  if (req?.status !== "approved")
+    throw new Error(
+      `${req?.code ?? "This role"} is ${req ? (STATUS_WORDS[req.status] ?? req.status) : "not open"}, so no one can be screened for it.`,
+    );
   await writeAudit({
     actor: `user:${userId}`,
     actorUserId: userId,
