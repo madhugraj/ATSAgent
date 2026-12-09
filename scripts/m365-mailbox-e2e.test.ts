@@ -9,6 +9,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 
+// The sign-in mode refreshes with ATSIQ's Microsoft app; CI has no real one.
+process.env["MICROSOFT_OAUTH_CLIENT_ID"] ??= "test-client";
+process.env["MICROSOFT_OAUTH_CLIENT_SECRET"] ??= "test-secret";
+process.env["OAUTH_STATE_SECRET"] ??= "test-oauth-state-secret-0123456789abcdef";
+
 const { db } = await import("../src/server/db");
 const { auditLog, candidates, inboxMessages, organizations, sourceIntegrations, users } =
   await import("../drizzle/schema");
