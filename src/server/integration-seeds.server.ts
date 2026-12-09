@@ -68,6 +68,13 @@ export const INTEGRATION_CATALOG: SeedIntegration[] = [
     credentialFields: [],
   },
   {
+    provider: "m365_mailbox",
+    label: "Microsoft 365 careers mailbox",
+    category: "sourcing",
+    config: {},
+    credentialFields: ["tenant_id", "client_id", "client_secret", "mailbox"],
+  },
+  {
     provider: "zoom",
     label: "Zoom (meeting links)",
     category: "meeting",

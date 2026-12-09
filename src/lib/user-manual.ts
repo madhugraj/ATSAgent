@@ -199,7 +199,7 @@ const SECTIONS: ManualSection[] = [
     title: "6. Candidate sources and LinkedIn Recruiter capture",
     summary: "Source candidates without losing their origin, evidence or original CV.",
     steps: [
-      "Configure candidate sources on Integrations (/integrations). The careers inbox can import attached CVs; LinkedIn Recruiter capture uses the downloadable ATSIQ browser companion.",
+      "Configure candidate sources on Integrations (/integrations). The careers inbox can import attached CVs; when the organisation's careers mailbox is on Microsoft 365 and cannot be forwarded, the HR head presses Connect careers mailbox and signs in as that mailbox (or, for a shared mailbox that cannot sign in, pastes the organisation's own Entra app under Advanced), and ATSIQ reads new mail every few minutes without changing anything in the mailbox. LinkedIn Recruiter capture uses the downloadable ATSIQ browser companion.",
       "Install ATSIQ Capture from the download on Integrations, open its popup, paste the organisation capture token and pair it. Treat the token like a password and rotate it from Integrations if it may have been exposed.",
       "In LinkedIn Recruiter, open the job's applicant list and start the companion. It performs a deep read of every visited profile even when no CV is present: expanding collapsed sections, scrolling lazy content, opening profile tabs and following relevant credential or detail links before it sends deduplicated evidence to ATSIQ.",
       "The companion reports the precise failed stage when navigation, identity confirmation, attachment discovery, download, private storage or analysis does not complete. Stop interrupts the current wait rather than leaving the run stuck.",

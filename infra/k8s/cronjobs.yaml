@@ -1,0 +1,218 @@
+# Scheduled jobs for live Scouts (GKE ats-agent-prod). They run outside the
+# Helm chart; this file is their source of truth. Apply with:
+#   kubectl -n ats-agent-prod apply -f infra/k8s/cronjobs.yaml
+# Each job POSTs its cron route with CRON_SECRET from secret ats-agent-env.
+# inbox-sync (added for the Microsoft 365 careers mailbox) reads connected
+# mailboxes and scores careers-inbox CVs.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ats-agent-agent-tick
+  namespace: ats-agent-prod
+  labels:
+    app.kubernetes.io/component: scheduler
+spec:
+  schedule: "*/1 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 190
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          tolerations:
+            - effect: NoSchedule
+              key: kubernetes.io/arch
+              operator: Equal
+              value: amd64
+          containers:
+            - name: curl
+              image: curlimages/curl:8.10.1
+              command:
+                - sh
+                - -c
+                - 'curl -fsS -m 170 -X POST -H "Authorization: Bearer $CRON_SECRET" http://ats-agent-app/api/public/agent-tick'
+              env:
+                - name: CRON_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: ats-agent-env
+                      key: CRON_SECRET
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                  ephemeral-storage: 1Gi
+                limits:
+                  ephemeral-storage: 1Gi
+              securityContext:
+                capabilities:
+                  drop:
+                    - NET_RAW
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ats-agent-cv-processing
+  namespace: ats-agent-prod
+  labels:
+    app.kubernetes.io/component: scheduler
+spec:
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 190
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          tolerations:
+            - effect: NoSchedule
+              key: kubernetes.io/arch
+              operator: Equal
+              value: amd64
+          containers:
+            - name: cv-processing
+              image: curlimages/curl:8.10.1
+              command:
+                - sh
+                - -c
+                - 'curl -fsS -m 170 -X POST -H "Authorization: Bearer $CRON_SECRET" http://ats-agent-app/api/public/cv-processing'
+              env:
+                - name: CRON_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: ats-agent-env
+                      key: CRON_SECRET
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                  ephemeral-storage: 1Gi
+                limits:
+                  ephemeral-storage: 1Gi
+              securityContext:
+                capabilities:
+                  drop:
+                    - NET_RAW
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ats-agent-process-email-outbox
+  namespace: ats-agent-prod
+  labels:
+    app.kubernetes.io/component: scheduler
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 120
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          tolerations:
+            - effect: NoSchedule
+              key: kubernetes.io/arch
+              operator: Equal
+              value: amd64
+          containers:
+            - name: curl
+              image: curlimages/curl:8.10.1
+              command:
+                - sh
+                - -c
+                - 'curl -fsS -m 100 -X POST -H "Authorization: Bearer $CRON_SECRET" http://ats-agent-app/api/public/process-email-outbox'
+              env:
+                - name: CRON_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: ats-agent-env
+                      key: CRON_SECRET
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                  ephemeral-storage: 1Gi
+                limits:
+                  ephemeral-storage: 1Gi
+              securityContext:
+                capabilities:
+                  drop:
+                    - NET_RAW
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ats-agent-inbox-sync
+  namespace: ats-agent-prod
+  labels:
+    app.kubernetes.io/component: scheduler
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 190
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          tolerations:
+            - effect: NoSchedule
+              key: kubernetes.io/arch
+              operator: Equal
+              value: amd64
+          containers:
+            - name: inbox-sync
+              image: curlimages/curl:8.10.1
+              command:
+                - sh
+                - -c
+                - 'curl -fsS -m 170 -X POST -H "Authorization: Bearer $CRON_SECRET" http://ats-agent-app/api/public/inbox-sync'
+              env:
+                - name: CRON_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: ats-agent-env
+                      key: CRON_SECRET
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                  ephemeral-storage: 1Gi
+                limits:
+                  ephemeral-storage: 1Gi
+              securityContext:
+                capabilities:
+                  drop:
+                    - NET_RAW

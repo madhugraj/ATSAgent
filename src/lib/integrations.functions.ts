@@ -22,6 +22,7 @@ const PROVIDERS = [
   "indeed",
   "github",
   "careers",
+  "m365_mailbox",
   "zoom",
   "google_meet",
   "teams",
@@ -139,6 +140,7 @@ export const testIntegration = createServerFn({ method: "POST" })
       data.provider as ProviderId,
       secrets,
       (row.config as IntegrationConfig) ?? {},
+      data.integrationId,
     );
 
     await db
