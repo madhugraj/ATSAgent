@@ -1,9 +1,12 @@
 /**
  * Run the agent eval scenarios against a live model.
  *
- *   DATABASE_URL=postgres://...127.0.0.1... SESSION_SECRET=... \
- *   EVAL_PROVIDER=openai|anthropic|google EVAL_API_KEY=... EVAL_MODEL=... \
- *   bun scripts/agent-eval.ts
+ *   bun --env-file=.env.local scripts/agent-eval.ts
+ *
+ * The model is the platform's own Vertex AI route (VERTEX_PROJECT, default the
+ * platform project, signed in with Application Default Credentials — once:
+ * `gcloud auth application-default login`); no organisation's key or settings.
+ * EVAL_PROVIDER / EVAL_API_KEY / EVAL_MODEL together override it.
  *
  * EVAL_ONLY=<text> runs only the scenarios whose name contains it (e.g.
  * EVAL_ONLY="scheduling call").
@@ -19,10 +22,6 @@ if (!["127.0.0.1", "localhost", "::1"].includes(new URL(url).hostname)) {
 const provider = process.env.EVAL_PROVIDER as "openai" | "anthropic" | "google" | undefined;
 const apiKey = process.env.EVAL_API_KEY;
 const model = process.env.EVAL_MODEL;
-if (!provider || !apiKey || !model) {
-  console.error("Set EVAL_PROVIDER, EVAL_API_KEY and EVAL_MODEL to run live evals.");
-  process.exit(2);
-}
 
 // Phone screening evals: a phone line on paper (nothing is dialled in an eval)
 // and a key to store the organisation's voice credential with.
@@ -64,7 +63,26 @@ const { runScenario } = await import("../src/server/agents/eval.server");
 const { scenarios } = await import("./evals/scenarios");
 const { sql } = await import("../src/server/db");
 
-setEvalModelOverride({ provider, model, apiKey });
+// The model: the platform's own Google Cloud route (Vertex AI on
+// VERTEX_PROJECT with Application Default Credentials) — platform work, so no
+// organisation's key or settings are used. EVAL_PROVIDER / EVAL_API_KEY /
+// EVAL_MODEL together override it; EVAL_MODEL alone picks the Vertex model.
+if (provider && apiKey && model) setEvalModelOverride({ provider, model, apiKey });
+else {
+  const project = process.env["VERTEX_PROJECT"]?.trim() || "atsiq-508808";
+  setEvalModelOverride({
+    provider: "google",
+    // The model organisations run their agents on (ai_settings.model).
+    model: model || "gemini-3.8-flash",
+    apiKey: null,
+    vertex: {
+      project,
+      location: process.env["VERTEX_LOCATION"]?.trim() || "global",
+      serviceAccount: null,
+    },
+  });
+  console.log(`Model: platform Vertex AI (${project}), Application Default Credentials`);
+}
 let failed = 0;
 const only = process.env["EVAL_ONLY"]?.toLowerCase();
 for (const s of scenarios().filter((x) => !only || x.name.toLowerCase().includes(only))) {
