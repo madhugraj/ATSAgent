@@ -95,11 +95,13 @@ export function buildAuthorizeUrl(
   provider: MeetingOAuthProvider,
   state: string,
   origin: string,
-  opts: { transcripts?: boolean } = {},
+  opts: { transcripts?: boolean; scope?: string } = {},
 ): string {
   const { clientId } = oauthCredentials(provider);
   const cfg = OAUTH[provider];
-  const scope = [cfg.scope, opts.transcripts ? cfg.transcriptScope : ""].filter(Boolean).join(" ");
+  const scope =
+    opts.scope ??
+    [cfg.scope, opts.transcripts ? cfg.transcriptScope : ""].filter(Boolean).join(" ");
   const params = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
@@ -287,10 +289,14 @@ export async function finishProviderConnect(
   const url = new URL(request.url);
   const state = verifyOAuthState(url.searchParams.get("state"), oauthProvider);
   if (!state) return new Response("Invalid or expired connect request.", { status: 400 });
+  // The careers mailbox shares Microsoft's app and callback URL with Teams;
+  // the signed state says which connection this sign-in is for.
+  const mailbox = oauthProvider === "microsoft" && state.purpose === "mailbox";
 
   const back = (params: Record<string, string>): Response => {
     const target = new URL("/integrations", state.origin);
-    for (const [k, v] of Object.entries(params)) target.searchParams.set(k, v);
+    for (const [k, v] of Object.entries(params))
+      target.searchParams.set(mailbox && k === "meetings" ? "mailbox" : k, v);
     return new Response(null, { status: 302, headers: { Location: target.toString() } });
   };
 
@@ -331,16 +337,27 @@ export async function finishProviderConnect(
       return back({
         meetings: "error",
         provider: oauthProvider,
-        detail:
-          "That is a personal mailbox. Connect your organisation's own scheduling account (for example interviews@yourcompany.com) so candidate invites stay organisation-specific.",
+        detail: mailbox
+          ? "That is a personal mailbox. Sign in as your organisation's careers mailbox (for example careers@yourcompany.com)."
+          : "That is a personal mailbox. Connect your organisation's own scheduling account (for example interviews@yourcompany.com) so candidate invites stay organisation-specific.",
       });
     const expectedDomain = domainOf(state.emailDomain);
     if (expectedDomain && accountDomain !== expectedDomain)
       return back({
         meetings: "error",
         provider: oauthProvider,
-        detail: `Meeting invites must come from your organisation's own account — one ending in @${expectedDomain}. Sign in again with that mailbox.`,
+        detail: mailbox
+          ? `The careers mailbox must be your organisation's own — one ending in @${expectedDomain}. Sign in again with that mailbox.`
+          : `Meeting invites must come from your organisation's own account — one ending in @${expectedDomain}. Sign in again with that mailbox.`,
       });
+
+    if (mailbox) {
+      const { finishMailboxConnect } = await import("./m365-mailbox.server");
+      const failure = await finishMailboxConnect(state, secretsPatch);
+      return failure
+        ? back({ meetings: "error", provider: oauthProvider, detail: failure })
+        : back({ meetings: "connected", provider: oauthProvider });
+    }
 
     const rowProvider = PROVIDER_ROW[oauthProvider];
     const [row] = await db

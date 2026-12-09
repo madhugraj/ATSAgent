@@ -59,6 +59,7 @@ import {
   startGoogleMeetConnect,
   startMicrosoftConnect,
   startZoomConnect,
+  startMailboxConnect,
 } from "@/lib/integrations-oauth.functions";
 import { orgInbox } from "@/lib/local-inbox.functions";
 
@@ -118,6 +119,7 @@ const FIELD_LABEL: Record<string, string> = {
   refresh_token: "OAuth refresh token",
   tenant_id: "Azure tenant ID",
   organizer_email: "Organizer mailbox (host)",
+  mailbox: "Careers mailbox",
 };
 
 /** Plain-English hint shown under each credential box. */
@@ -204,6 +206,17 @@ const SETUP_GUIDE: Record<string, SetupGuide> = {
     links: [],
     steps: [
       "Leave this on. Applicants from your own careers page land straight in the talent pool.",
+    ],
+  },
+  m365_mailbox: {
+    who: "For a careers mailbox on Microsoft 365 that cannot be forwarded to your ATSIQ address. The HR head connects it once.",
+    minutes: "2 min",
+    links: [],
+    steps: [
+      "Press Connect careers mailbox above and sign in as the careers mailbox itself (for example careers@yourcompany.com), not your own account.",
+      "Accept the permission to read mail. If Microsoft asks for admin approval, your Microsoft 365 admin approves ATSIQ once.",
+      "New mail with attachments is read every few minutes: CVs join the role they name or the talent pool, offer documents go to their offer. Nothing in the mailbox is changed.",
+      "Shared mailbox that cannot sign in? Under Advanced, register your own app in Microsoft Entra with the application permission Mail.Read (admin consent), limit it to the careers mailbox with an Exchange application access policy, and paste its tenant ID, client ID, client secret and the mailbox address.",
     ],
   },
   zoom: {
@@ -351,7 +364,7 @@ function CredentialFields({
         <div key={field}>
           <Label className="text-xs text-muted-foreground">{FIELD_LABEL[field] ?? field}</Label>
           <Input
-            type={field === "organizer_email" ? "email" : "password"}
+            type={field === "organizer_email" || field === "mailbox" ? "email" : "password"}
             autoComplete="off"
             placeholder={hasCredentials ? "•••••• stored — leave blank to keep" : "Paste value"}
             value={secrets[field] ?? ""}
@@ -733,6 +746,82 @@ Thank you,
  * then on every application email — LinkedIn, job boards, direct applicants —
  * has its CV read, parsed and filed against the matching open role by itself.
  */
+/** One-click connect for the careers mailbox on Microsoft 365 — sign in as careers@. */
+function MailboxConnectPanel({ row }: { row: Integration }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const start = useServerFn(startMailboxConnect);
+  const drop = useServerFn(disconnectIntegration);
+  const cfg = (row.config ?? {}) as Record<string, unknown>;
+  const connectedEmail =
+    typeof cfg["connected_email"] === "string" ? (cfg["connected_email"] as string) : "";
+  const connected = Boolean(connectedEmail) && row.has_credentials;
+  const lastSync = typeof cfg["last_sync_at"] === "string" ? (cfg["last_sync_at"] as string) : "";
+
+  async function onConnect() {
+    setBusy(true);
+    const tab = window.open("", "atsiq-mailbox-connect");
+    try {
+      const { url } = await start({ data: { origin: window.location.origin } });
+      if (tab) tab.location.replace(url);
+      else window.location.href = url;
+    } catch (e) {
+      tab?.close();
+      toast.error(e instanceof Error ? e.message : "Could not start the connect flow");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onDisconnect() {
+    setBusy(true);
+    try {
+      await drop({ data: { integrationId: row.id } });
+      toast.success("Careers mailbox disconnected");
+      qc.invalidateQueries({ queryKey: ["source_integrations"] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Disconnect failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-4 rounded-lg border bg-surface-2/40 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Plug className="size-4 text-primary" />
+          Sign in as your careers mailbox
+        </div>
+        {connected ? (
+          <Badge variant="secondary">
+            Connected as {connectedEmail}
+            {lastSync ? ` · read ${new Date(lastSync).toLocaleString()}` : ""}
+          </Badge>
+        ) : null}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {connected ? (
+          <>
+            <Button size="sm" variant="outline" onClick={onDisconnect} disabled={busy}>
+              Disconnect {connectedEmail}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onConnect} disabled={busy}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Use a different mailbox
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" onClick={onConnect} disabled={busy}>
+            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plug className="size-3.5" />}
+            Connect careers mailbox
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** One-click delegated connect for a meeting provider — no secrets to paste. */
 function MeetingOAuthPanel({ row }: { row: Integration }) {
   const qc = useQueryClient();
@@ -1043,7 +1132,15 @@ function IntegrationCard({ row }: { row: Integration }) {
   const [expanded, setExpanded] = useState(false);
 
   const provider = row.provider as
-    "linkedin" | "naukri" | "indeed" | "github" | "careers" | "zoom" | "google_meet" | "teams";
+    | "linkedin"
+    | "naukri"
+    | "indeed"
+    | "github"
+    | "careers"
+    | "m365_mailbox"
+    | "zoom"
+    | "google_meet"
+    | "teams";
   const isMeeting = row.category === "meeting";
   const notes = typeof cfg["notes"] === "string" ? (cfg["notes"] as string) : null;
   const docs = typeof cfg["docs"] === "string" ? (cfg["docs"] as string) : null;
@@ -1200,6 +1297,7 @@ function IntegrationCard({ row }: { row: Integration }) {
           {provider === "linkedin" || provider === "careers" ? <CareersInboxPanel /> : null}
           {provider === "linkedin" || provider === "careers" ? <CapturePanel /> : null}
           {isMeeting ? <MeetingOAuthPanel row={row} /> : null}
+          {provider === "m365_mailbox" ? <MailboxConnectPanel row={row} /> : null}
           {provider === "linkedin" || provider === "indeed" || provider === "naukri" ? (
             <BoardEnterprisePanel
               provider={provider as "linkedin" | "indeed" | "naukri"}
@@ -1213,7 +1311,7 @@ function IntegrationCard({ row }: { row: Integration }) {
 
           <SetupHelp provider={provider} label={row.label} />
 
-          {isMeeting ? (
+          {isMeeting || provider === "m365_mailbox" ? (
             row.credential_fields.length ? (
               // One-click OAuth is the normal path now that the platform's own
               // apps are registered; the manual boxes only serve self-hosted
@@ -1223,11 +1321,13 @@ function IntegrationCard({ row }: { row: Integration }) {
                 <summary className="cursor-pointer text-sm font-medium">
                   Advanced — connect with your own registered app instead
                 </summary>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  The one-click connect above uses ATSIQ&apos;s registered app and needs no secrets.
-                  The boxes below are only for self-hosted installs that run without it, or for
-                  connecting an app of your own.
-                </p>
+                {provider === "m365_mailbox" ? null : (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    The one-click connect above uses ATSIQ&apos;s registered app and needs no
+                    secrets. The boxes below are only for self-hosted installs that run without it,
+                    or for connecting an app of your own.
+                  </p>
+                )}
                 <div className="mt-3">
                   <CredentialFields
                     fields={row.credential_fields}
@@ -2205,16 +2305,19 @@ function Integrations() {
   const [meetingNotice, setMeetingNotice] = useState<{
     name: string;
     detail: string | null;
+    mailbox?: boolean;
   } | null>(null);
 
   // Meeting-provider connects return with ?meetings=connected|error&provider=…
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const outcome = params.get("meetings");
+    const mailboxOutcome = params.get("mailbox");
+    const outcome = params.get("meetings") ?? mailboxOutcome;
     if (!outcome) return;
     const provider = params.get("provider");
-    const name =
-      provider === "microsoft"
+    const name = mailboxOutcome
+      ? "Careers mailbox"
+      : provider === "microsoft"
         ? "Microsoft Teams"
         : provider === "google"
           ? "Google Meet"
@@ -2225,7 +2328,7 @@ function Integrations() {
       toast.success(`${name} connected for your organisation`);
       setMeetingNotice(null);
     } else {
-      setMeetingNotice({ name, detail: params.get("detail") });
+      setMeetingNotice({ name, detail: params.get("detail"), mailbox: Boolean(mailboxOutcome) });
     }
     window.history.replaceState({}, "", window.location.pathname);
     qc.invalidateQueries({ queryKey: ["source_integrations"] });
@@ -2249,6 +2352,22 @@ function Integrations() {
         </TabsList>
 
         <TabsContent value="sourcing" className="space-y-3">
+          {meetingNotice?.mailbox ? (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+              <p className="text-sm font-medium">{meetingNotice.name} connect did not complete</p>
+              {meetingNotice.detail ? (
+                <p className="mt-1 text-sm text-muted-foreground">{meetingNotice.detail}</p>
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="mt-1"
+                onClick={() => setMeetingNotice(null)}
+              >
+                Dismiss
+              </Button>
+            </div>
+          ) : null}
           {rows.isLoading ? (
             <p className="text-sm text-muted-foreground">Loading…</p>
           ) : (
@@ -2339,7 +2458,7 @@ function Integrations() {
             Connect one conferencing account and every interview gets a real join link and calendar
             invite.
           </p>
-          {meetingNotice ? (
+          {meetingNotice && !meetingNotice.mailbox ? (
             <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3">
               <p className="text-sm font-medium">{meetingNotice.name} connect did not complete</p>
               {meetingNotice.detail ? (

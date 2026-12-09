@@ -170,6 +170,17 @@ export async function receiveMail(mail: InboundMail): Promise<InboundResult> {
     return { status: "error", detail: "That organisation is not active.", messageId: null };
   }
 
+  return fileMailForOrg(org.id, mail);
+}
+
+/**
+ * Record and import one mail for a known organisation. The webhook resolves the
+ * organisation from the recipient first; the Microsoft 365 mailbox poller
+ * already knows it from the connection, so a forwarded or Bcc'd application can
+ * never be filed under another tenant.
+ */
+export async function fileMailForOrg(orgId: string, mail: InboundMail): Promise<InboundResult> {
+  const org = { id: orgId };
   const sender = displayName(mail.from ?? "");
   const { attachmentText, looksLikeCv } = await import("./cv-text.server");
   const attachments = (mail.attachments ?? []).filter((a) => looksLikeCv(a.filename ?? ""));

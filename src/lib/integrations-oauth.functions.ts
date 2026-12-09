@@ -1,7 +1,7 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { requireOrg } from "./auth.middleware";
+import { requireOrg, requireRole } from "./auth.middleware";
 import {
   buildAuthorizeUrl,
   emailDomainOf,
@@ -67,3 +67,35 @@ export const startZoomConnect = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) =>
     connectUrl("zoom", data.origin, context.orgId, context.userId, context.memberEmail),
   );
+
+/**
+ * One-click connect for the careers mailbox on Microsoft 365: the HR head signs
+ * in as careers@ with ATSIQ's Microsoft app, granting read-only mail access to
+ * that one mailbox (src/lib/m365-mailbox.server.ts). A credential change, so
+ * HR head only; the callback records it in the audit log.
+ */
+export const startMailboxConnect = createServerFn({ method: "POST" })
+  .middleware([requireRole("hr_head")])
+  .validator((d: unknown) => z.object({ origin: z.string().url() }).parse(d))
+  .handler(async ({ data, context }) => {
+    if (!oauthConfigured("microsoft")) {
+      throw new Error(
+        "Microsoft sign-in is not set up on this platform yet — ask your ATSIQ administrator.",
+      );
+    }
+    const { M365_DELEGATED_SCOPE } = await import("./m365-mailbox.server");
+    const safeOrigin = assertAllowedOrigin(data.origin);
+    const expectedDomain = emailDomainOf(context.memberEmail);
+    const state = signOAuthState({
+      orgId: context.orgId,
+      userId: context.userId,
+      provider: "microsoft",
+      purpose: "mailbox",
+      origin: safeOrigin,
+      ts: Date.now(),
+      ...(expectedDomain ? { emailDomain: expectedDomain } : {}),
+    });
+    return {
+      url: buildAuthorizeUrl("microsoft", state, safeOrigin, { scope: M365_DELEGATED_SCOPE }),
+    };
+  });
