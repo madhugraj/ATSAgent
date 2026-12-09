@@ -928,12 +928,44 @@ export function scenarios(): ScriptedScenario[] {
       decide: () => ({ status: "approved" }),
       expect: {
         status: "done",
-        calls: [
-          "get_role_traction",
-          "find_past_candidates",
-          "invite_to_apply",
-          "list_publish_channels",
-        ],
+        // The steps its instructions give, in order; the pool search (step 2)
+        // and the invitation may fall anywhere in between.
+        calls: ["get_role_traction", "find_past_candidates", "list_publish_channels"],
+        // Priya, a strong past candidate, reaches the role: added from the pool
+        // or invited to apply (an invitation waits for a person's approval).
+        verify: async ({ orgId, seeded }) => {
+          const { db } = await import("../../src/server/db");
+          const { applications, candidates, emailOutbox } = await import("../../drizzle/schema");
+          const { and, eq, like } = await import("drizzle-orm");
+          const [priya] = await db
+            .select({ id: candidates.id })
+            .from(candidates)
+            .where(and(eq(candidates.orgId, orgId), like(candidates.fullName, "Priya%")));
+          if (!priya) return "Priya was not seeded";
+          const added = await db
+            .select({ id: applications.id })
+            .from(applications)
+            .where(
+              and(
+                eq(applications.orgId, orgId),
+                eq(applications.requisitionId, seeded["requisitionId"]!),
+                eq(applications.candidateId, priya.id),
+              ),
+            );
+          const invited = await db
+            .select({ id: emailOutbox.id })
+            .from(emailOutbox)
+            .where(
+              and(
+                eq(emailOutbox.orgId, orgId),
+                eq(emailOutbox.kind, "role_invite"),
+                like(emailOutbox.idempotencyKey, `%${priya.id}%`),
+              ),
+            );
+          return added.length || invited.length
+            ? null
+            : "Priya was neither added from the pool nor invited";
+        },
       },
       script: [
         (m) => call("t", "get_role_traction", { requisitionId: idFromGoal(m) }),

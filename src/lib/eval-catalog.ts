@@ -195,7 +195,7 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
       "An approved role with no applicants, and Priya — who reached an interview for another role — in the talent pool.",
     checks: [
       "It checks how many applicants the role has from each channel.",
-      "It finds strong past candidates and invites Priya to apply, only after a person approves the invitation.",
+      "It searches the pool and past candidates, and Priya reaches the role — added from the pool, or invited only after a person approves.",
       "It checks the publishing channels and says what should change.",
     ],
   },
