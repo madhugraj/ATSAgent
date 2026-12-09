@@ -372,7 +372,8 @@ export function registerPhase2Agents(): void {
     // shortlist moves people.
     // 1.9.1: combines both 1.9.0 changes.
     // 1.9.2: search_talent_pool reads skills through the organisation thesaurus; same contract.
-    version: "1.9.2",
+    // 1.9.3: add_to_pipeline skips anyone interviewing or holding an offer in another open role (reported as activeElsewhere).
+    version: "1.9.3",
     owner: "hr_head",
     responsibility:
       "Keeps an approved requisition's pipeline scored, reviewed and full; proposes one ranked final shortlist for a person to decide.",
@@ -1493,7 +1494,8 @@ export function registerPhase6Agents(): void {
     // search_talent_pool matches carry `inBand` and rank in-band first.
     // 1.0.6: request_approval gained the shortlist subject (tool contract); no behaviour change.
     // 1.0.7: combines both 1.0.6 changes.
-    version: "1.0.7",
+    // 1.0.8: add_to_pipeline skips anyone interviewing or holding an offer in another open role (reported as activeElsewhere).
+    version: "1.0.8",
     owner: "hr_head",
     responsibility:
       "Keeps an approved, published role supplied with candidates: watches applicants by channel, tops up the pipeline from the talent pool, invites strong past candidates to apply, and says what to change when a role is starving.",

@@ -300,6 +300,7 @@ export function registerPhase2Tools(): void {
         requisitionId: i.requisitionId,
         candidateIds: i.candidateIds,
         source: "agent_talent_pool",
+        byAgent: true,
       });
     },
   });
