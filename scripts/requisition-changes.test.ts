@@ -350,7 +350,7 @@ describe("work mode", () => {
     const created = await lifecycle.createRequisitionCore(
       who(raiser),
       {
-        title: "UI/UX Developer",
+        title: `UI/UX Developer ${Date.now().toString(36)}`,
         departmentId: null,
         location: "Chennai",
         workMode: "hybrid",

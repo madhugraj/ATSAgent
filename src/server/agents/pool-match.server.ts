@@ -128,8 +128,12 @@ export async function matchNewCvsToRoles(orgId: string): Promise<PoolMatchResult
           )
       ).map((x) => x.c),
     );
+    // One live pipeline per candidate: anyone interviewing or holding an offer
+    // in an open role is not matched into another.
+    const { activeElsewhere } = await import("@/lib/one-pipeline.server");
+    const busy = await activeElsewhere(orgId, ids, null);
     const pool = fresh
-      .filter((c) => !employed.has(c.id))
+      .filter((c) => !employed.has(c.id) && !busy.has(c.id))
       .map((c) => ({
         candidateId: c.id,
         name: c.name,

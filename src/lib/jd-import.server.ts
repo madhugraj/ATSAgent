@@ -507,7 +507,8 @@ export async function createFromProfile(
       workMode: p.location.remotePolicy === "unknown" ? null : p.location.remotePolicy,
     },
     "pending_dh",
-    { autoApprove, externalJobCode: p.jobCode },
+    // Bulk import decides duplicates itself (Duplicate / Variant / Distinct).
+    { autoApprove, externalJobCode: p.jobCode, allowSameTitle: true },
   );
   const jd = await saveJobDescriptionCore(
     actor,

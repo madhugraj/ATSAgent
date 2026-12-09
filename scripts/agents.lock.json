@@ -24,8 +24,8 @@
     "hash": "e4aa07d04242dddc2711b5781cc8eb857eebeffcf76c0f2fc8feb1b3c51047e7"
   },
   "intake": {
-    "version": "1.9.2",
-    "hash": "cdb69e41033c095445c0ab8219bdcf16b599fb59862e299f9dcce390f13ded44"
+    "version": "1.9.3",
+    "hash": "05e408228e9c3743beb99792d404bfed7690990e145dcca00b87e63734ebf0a1"
   },
   "interview": {
     "version": "2.8.1",
@@ -92,8 +92,8 @@
     "hash": "84d9d9d4a1909e6d5735e6f306beca4d551992182037780b91fbd9ddc8316db1"
   },
   "sourcing": {
-    "version": "1.0.7",
-    "hash": "a1570d2b5565d6480c61e758de7ee59512de9797e9a7b927739db8e9c840a5de"
+    "version": "1.0.8",
+    "hash": "b44bfa4de2a9fb02e8a1b78d2118125822d9aea6bcfe15b979db76f8f4e5a639"
   },
   "voice_guard": {
     "version": "1.4.2",

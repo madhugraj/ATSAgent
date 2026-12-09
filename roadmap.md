@@ -46,6 +46,16 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## One live pipeline per candidate (2026-12-09)
+
+- Shipped: closing a role closes its open applications (Kept for later,
+  "Role closed") and cancels waiting screening calls; agents skip candidates
+  interviewing or holding an offer in another open role; a second open role
+  with the same title, department and location is refused; the Hiring desk and the
+  dialler never screen for a role that is not open (PR #224). Intake 1.9.3,
+  Sourcing 1.0.8.
+- Next: backfill — close the open applications of roles closed before this.
+
 ## Talent pool paged on the server (2026-12-04, perf plan Phase 2)
 
 - [x] The Talent pool page asks the server for one page of 100 rows (`poolPage`, `src/lib/pool.functions.ts`, org-scoped). Filtering uses the same views, search and column filters as before (`src/lib/pool-table.ts`). The server also returns the counts, the filter options and the ids of every match, so select-all and bulk actions still cover the whole result. "Show more" loads the next page. CSV export asks for the whole filtered list. The page no longer downloads every candidate, application, score and verification. "Incomplete parsing" now counts work history from the stored history length; the slim list had been flagging everyone.

@@ -195,8 +195,17 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
       "An approved role with no applicants, and Priya — who reached an interview for another role — in the talent pool.",
     checks: [
       "It checks how many applicants the role has from each channel.",
-      "It finds strong past candidates and invites Priya to apply, only after a person approves the invitation.",
+      "It searches the pool and past candidates, and Priya reaches the role — added from the pool, or invited only after a person approves.",
       "It checks the publishing channels and says what should change.",
+    ],
+  },
+  "sourcing: never pulls someone interviewing in another open role": {
+    title: "Leaves alone anyone interviewing for another open role",
+    situation:
+      "A starving role; Priya interviewed for a role that has closed, Ravi is at L2 in another open role.",
+    checks: [
+      "It looks for strong past candidates and offers Priya, not Ravi.",
+      "Ravi is neither added to the role nor invited to apply.",
     ],
   },
   "distribution: lists an approved role on the feeds and asks a person to post where no feed exists":

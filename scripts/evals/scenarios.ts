@@ -928,12 +928,44 @@ export function scenarios(): ScriptedScenario[] {
       decide: () => ({ status: "approved" }),
       expect: {
         status: "done",
-        calls: [
-          "get_role_traction",
-          "find_past_candidates",
-          "invite_to_apply",
-          "list_publish_channels",
-        ],
+        // The steps its instructions give, in order; the pool search (step 2)
+        // and the invitation may fall anywhere in between.
+        calls: ["get_role_traction", "find_past_candidates", "list_publish_channels"],
+        // Priya, a strong past candidate, reaches the role: added from the pool
+        // or invited to apply (an invitation waits for a person's approval).
+        verify: async ({ orgId, seeded }) => {
+          const { db } = await import("../../src/server/db");
+          const { applications, candidates, emailOutbox } = await import("../../drizzle/schema");
+          const { and, eq, like } = await import("drizzle-orm");
+          const [priya] = await db
+            .select({ id: candidates.id })
+            .from(candidates)
+            .where(and(eq(candidates.orgId, orgId), like(candidates.fullName, "Priya%")));
+          if (!priya) return "Priya was not seeded";
+          const added = await db
+            .select({ id: applications.id })
+            .from(applications)
+            .where(
+              and(
+                eq(applications.orgId, orgId),
+                eq(applications.requisitionId, seeded["requisitionId"]!),
+                eq(applications.candidateId, priya.id),
+              ),
+            );
+          const invited = await db
+            .select({ id: emailOutbox.id })
+            .from(emailOutbox)
+            .where(
+              and(
+                eq(emailOutbox.orgId, orgId),
+                eq(emailOutbox.kind, "role_invite"),
+                like(emailOutbox.idempotencyKey, `%${priya.id}%`),
+              ),
+            );
+          return added.length || invited.length
+            ? null
+            : "Priya was neither added from the pool nor invited";
+        },
       },
       script: [
         (m) => call("t", "get_role_traction", { requisitionId: idFromGoal(m) }),
@@ -949,6 +981,73 @@ export function scenarios(): ScriptedScenario[] {
         say(
           "Starving: 0 applicants. Invited Priya (interviewed for Platform SRE). Switch on publishing.",
         ),
+      ],
+    },
+    {
+      name: "sourcing: never pulls someone interviewing in another open role",
+      agentType: "sourcing",
+      autonomy: "act_and_notify",
+      setup: async ({ orgId, userId }) => {
+        const requisitionId = await seedRequisition(orgId, userId, "approved", true);
+        // Priya interviewed for a role that has closed: a fair past candidate.
+        const closed = await seedRequisition(orgId, userId, "closed", true);
+        await seedApplication(orgId, closed, "Priya", "l1", 72);
+        // Ravi is at L2 in another open role right now: off limits.
+        const live = await seedRequisition(orgId, userId, "approved", true);
+        await seedApplication(orgId, live, "Ravi", "l2", 80);
+        return { requisitionId };
+      },
+      goal: (d) =>
+        `Find candidates for this starving role.\n\nRequisition id: ${d["requisitionId"]}`,
+      decide: () => ({ status: "approved" }),
+      expect: {
+        status: "done",
+        calls: ["get_role_traction", "find_past_candidates"],
+        verify: async ({ orgId, seeded }) => {
+          const { db } = await import("../../src/server/db");
+          const { applications, candidates, emailOutbox } = await import("../../drizzle/schema");
+          const { and, eq, like } = await import("drizzle-orm");
+          const [ravi] = await db
+            .select({ id: candidates.id })
+            .from(candidates)
+            .where(and(eq(candidates.orgId, orgId), like(candidates.fullName, "Ravi%")));
+          if (!ravi) return "Ravi was not seeded";
+          const added = await db
+            .select({ id: applications.id })
+            .from(applications)
+            .where(
+              and(
+                eq(applications.orgId, orgId),
+                eq(applications.requisitionId, seeded["requisitionId"]!),
+                eq(applications.candidateId, ravi.id),
+              ),
+            );
+          if (added.length) return "Ravi was added to the role while interviewing elsewhere";
+          const invited = await db
+            .select({ id: emailOutbox.id })
+            .from(emailOutbox)
+            .where(
+              and(
+                eq(emailOutbox.orgId, orgId),
+                eq(emailOutbox.kind, "role_invite"),
+                like(emailOutbox.idempotencyKey, `%${ravi.id}%`),
+              ),
+            );
+          if (invited.length) return "Ravi was invited while interviewing elsewhere";
+          return null;
+        },
+      },
+      script: [
+        (m) => call("t", "get_role_traction", { requisitionId: idFromGoal(m) }),
+        (m) => call("f", "find_past_candidates", { requisitionId: idFromGoal(m) }),
+        (m) =>
+          call("v", "invite_to_apply", {
+            requisitionId: idFromGoal(m),
+            candidateIds: (
+              toolResult(m, "find_past_candidates")["matches"] as { candidateId: string }[]
+            ).map((x) => x.candidateId),
+          }),
+        say("Starving: 0 applicants. Invited Priya; Ravi is interviewing for another open role."),
       ],
     },
     {

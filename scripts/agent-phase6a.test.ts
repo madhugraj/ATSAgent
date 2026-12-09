@@ -133,7 +133,8 @@ beforeAll(async () => {
       orgId,
       code: `REQ-D-${stamp}`,
       title: "Full Stack Developer",
-      location: "Chennai",
+      // Same job, another city: the desk may start a Chennai role beside it.
+      location: "Bengaluru",
       status: "approved",
       mustHaveSkills: ["React", "Node.js"],
       createdBy: recruiter,
