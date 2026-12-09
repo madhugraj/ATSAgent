@@ -172,14 +172,14 @@ export async function createRequisitionCore(
   // The organisation may insist on an approved organisation profile first.
   const { assertProfileAllowsRequisition } = await import("./org-profile.server");
   await assertProfileAllowsRequisition(actor.orgId);
-  // One open role per title and department: a second hire raises the openings.
+  // One open role per title, department and location: a second hire raises the openings.
   const { openRoleWithSameTitle } = await import("./one-pipeline.server");
   const twin = opts.allowSameTitle
     ? null
-    : await openRoleWithSameTitle(actor.orgId, f.title, f.departmentId ?? null);
+    : await openRoleWithSameTitle(actor.orgId, f.title, f.departmentId ?? null, f.location ?? null);
   if (twin)
     throw new Error(
-      `${twin.code} "${f.title.trim()}" is already open in this department. Raise its openings instead of creating a second role.`,
+      `${twin.code} "${f.title.trim()}" is already open in this department and location. Raise its openings instead of creating a second role.`,
     );
   // A new role is quoted in the organisation's reporting currency, not the column default.
   const [org] = await db

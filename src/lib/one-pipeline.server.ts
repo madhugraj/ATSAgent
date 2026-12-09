@@ -80,11 +80,15 @@ export async function activeElsewhere(
 /** Normalised title for duplicate-role checks. */
 export const roleKey = (title: string) => title.trim().toLowerCase();
 
-/** An open role (not closed or rejected) with the same title and department, or null. */
+/**
+ * An open role (not closed or rejected) with the same title, department and
+ * location, or null. The same job in another city is a different role.
+ */
 export async function openRoleWithSameTitle(
   orgId: string,
   title: string,
   departmentId: string | null,
+  location: string | null = null,
 ): Promise<{ code: string; status: string } | null> {
   const [row] = await db
     .select({ code: requisitions.code, status: requisitions.status })
@@ -96,6 +100,7 @@ export async function openRoleWithSameTitle(
         departmentId
           ? eq(requisitions.departmentId, departmentId)
           : sql`${requisitions.departmentId} is null`,
+        sql`lower(trim(coalesce(${requisitions.location}, ''))) = ${(location ?? "").trim().toLowerCase()}`,
         sql`${requisitions.status} not in ('closed', 'rejected')`,
       ),
     )

@@ -150,10 +150,14 @@ describe("one live pipeline per candidate", () => {
   });
 
   test("a second open role with the same title and department is found; a closed one is not", async () => {
-    expect(await one.openRoleWithSameTitle(orgId, "  ai engineer ", null)).toMatchObject({
-      status: "approved",
-    });
+    expect(await one.openRoleWithSameTitle(orgId, "  ai engineer ", null, "chennai")).toMatchObject(
+      {
+        status: "approved",
+      },
+    );
     await db.update(requisitions).set({ status: "closed" }).where(eq(requisitions.id, closing));
-    expect(await one.openRoleWithSameTitle(orgId, "QA Engineer", null)).toBeNull();
+    expect(await one.openRoleWithSameTitle(orgId, "QA Engineer", null, "Chennai")).toBeNull();
+    // The same job in another city is a different role.
+    expect(await one.openRoleWithSameTitle(orgId, "AI Engineer", null, "Pune")).toBeNull();
   });
 });

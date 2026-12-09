@@ -51,7 +51,7 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 - Shipped: closing a role closes its open applications (Kept for later,
   "Role closed") and cancels waiting screening calls; agents skip candidates
   interviewing or holding an offer in another open role; a second open role
-  with the same title and department is refused; the Hiring desk and the
+  with the same title, department and location is refused; the Hiring desk and the
   dialler never screen for a role that is not open (PR #224). Intake 1.9.3,
   Sourcing 1.0.8.
 - Next: backfill — close the open applications of roles closed before this.
