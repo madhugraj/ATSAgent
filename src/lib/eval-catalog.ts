@@ -199,6 +199,15 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
       "It checks the publishing channels and says what should change.",
     ],
   },
+  "sourcing: never pulls someone interviewing in another open role": {
+    title: "Leaves alone anyone interviewing for another open role",
+    situation:
+      "A starving role; Priya interviewed for a role that has closed, Ravi is at L2 in another open role.",
+    checks: [
+      "It looks for strong past candidates and offers Priya, not Ravi.",
+      "Ravi is neither added to the role nor invited to apply.",
+    ],
+  },
   "distribution: lists an approved role on the feeds and asks a person to post where no feed exists":
     {
       title: "Advertises a role on the job portals that suit it",

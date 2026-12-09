@@ -303,6 +303,13 @@ export async function pastCandidates(
       and not exists (
         select 1 from applications h where h.candidate_id = c.id and h.stage in ('hired','joined','offer_accepted')
       )
+      -- One live pipeline per candidate: not while interviewing or holding an offer in an open role.
+      and not exists (
+        select 1 from applications l join requisitions lr on lr.id = l.requisition_id
+        where l.org_id = ${orgId} and l.candidate_id = c.id
+          and l.stage in ('l1','l2','l3','offer','offer_pending','offer_released')
+          and lr.status in ('approved','on_hold')
+      )
       and not exists (
         select 1 from email_outbox o where o.org_id = ${orgId} and o.kind = 'role_invite'
           and o.idempotency_key like ${`role_invite:${requisitionId}:`} || c.id::text || ':%'

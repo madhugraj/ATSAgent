@@ -1494,7 +1494,8 @@ export function registerPhase6Agents(): void {
     // search_talent_pool matches carry `inBand` and rank in-band first.
     // 1.0.6: request_approval gained the shortlist subject (tool contract); no behaviour change.
     // 1.0.7: combines both 1.0.6 changes.
-    // 1.0.8: add_to_pipeline skips anyone interviewing or holding an offer in another open role (reported as activeElsewhere).
+    // 1.0.8: add_to_pipeline skips anyone interviewing or holding an offer in another open role (reported as activeElsewhere);
+    // find_past_candidates no longer offers them either.
     version: "1.0.8",
     owner: "hr_head",
     responsibility:
@@ -1522,6 +1523,7 @@ export function registerPhase6Agents(): void {
     riskTier: "medium",
     evals: [
       "sourcing: tops up a starving role from the pool and invites past candidates after approval",
+      "sourcing: never pulls someone interviewing in another open role",
     ],
     feature: "agent_sourcing",
     maxSteps: 14,
