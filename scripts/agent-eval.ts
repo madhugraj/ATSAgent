@@ -1,9 +1,11 @@
 /**
  * Run the agent eval scenarios against a live model.
  *
- *   DATABASE_URL=postgres://...127.0.0.1... SESSION_SECRET=... \
- *   EVAL_PROVIDER=openai|anthropic|google EVAL_API_KEY=... EVAL_MODEL=... \
- *   bun scripts/agent-eval.ts
+ *   bun --env-file=.env.local scripts/agent-eval.ts
+ *
+ * The model is an organisation's own AI setup on this local database
+ * (EVAL_ORG=<slug>, default "yavar") — the route its agents use, no key to
+ * type. EVAL_PROVIDER / EVAL_API_KEY / EVAL_MODEL together override it.
  *
  * EVAL_ONLY=<text> runs only the scenarios whose name contains it (e.g.
  * EVAL_ONLY="scheduling call").
@@ -19,10 +21,8 @@ if (!["127.0.0.1", "localhost", "::1"].includes(new URL(url).hostname)) {
 const provider = process.env.EVAL_PROVIDER as "openai" | "anthropic" | "google" | undefined;
 const apiKey = process.env.EVAL_API_KEY;
 const model = process.env.EVAL_MODEL;
-if (!provider || !apiKey || !model) {
-  console.error("Set EVAL_PROVIDER, EVAL_API_KEY and EVAL_MODEL to run live evals.");
-  process.exit(2);
-}
+/** Organisation whose own saved AI setup runs the evals (slug); default "yavar". */
+const evalOrg = process.env["EVAL_ORG"]?.trim() || "yavar";
 
 // Phone screening evals: a phone line on paper (nothing is dialled in an eval)
 // and a key to store the organisation's voice credential with.
@@ -64,7 +64,30 @@ const { runScenario } = await import("../src/server/agents/eval.server");
 const { scenarios } = await import("./evals/scenarios");
 const { sql } = await import("../src/server/db");
 
-setEvalModelOverride({ provider, model, apiKey });
+// The model: the organisation's own AI setup (Integrations → AI model, its
+// saved key or Vertex route) on this local database — the same route its
+// agents use — unless EVAL_PROVIDER / EVAL_API_KEY / EVAL_MODEL are all given.
+if (provider && apiKey && model) setEvalModelOverride({ provider, model, apiKey });
+else {
+  const { db } = await import("../src/server/db");
+  const { organizations } = await import("../drizzle/schema");
+  const { eq } = await import("drizzle-orm");
+  const { resolveAiConfig } = await import("../src/lib/ai-gateway.server");
+  const [org] = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(eq(organizations.slug, evalOrg))
+    .limit(1);
+  const cfg = org ? await resolveAiConfig(org.id) : null;
+  if (!cfg || (!cfg.apiKey && !cfg.vertex)) {
+    console.error(
+      `Organisation "${evalOrg}" has no AI model set up on this database (Integrations → AI model). Set EVAL_ORG to one that has.`,
+    );
+    process.exit(2);
+  }
+  setEvalModelOverride(cfg);
+  console.log(`Model: organisation "${evalOrg}"'s own AI setup`);
+}
 let failed = 0;
 const only = process.env["EVAL_ONLY"]?.toLowerCase();
 for (const s of scenarios().filter((x) => !only || x.name.toLowerCase().includes(only))) {
