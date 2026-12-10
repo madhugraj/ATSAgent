@@ -1017,7 +1017,18 @@ export type ScheduleData = Omit<z.infer<typeof ScheduleInput>, "panel"> & {
 };
 
 export const scheduleInterviewCore = createServerOnlyFn(async function scheduleInterviewCore(
-  ctx: { orgId: string; actor: string },
+  /**
+   * moveBooked: a round already booked at this level is moved to the new time
+   * (the candidate picking from an offer) instead of refused.
+   */
+  ctx: { orgId: string; actor: string; moveBooked?: boolean },
+  data: ScheduleData,
+): Promise<Awaited<ReturnType<typeof scheduleInterviewCoreImpl>>> {
+  return scheduleInterviewCoreImpl(ctx, data);
+});
+
+async function scheduleInterviewCoreImpl(
+  ctx: { orgId: string; actor: string; moveBooked?: boolean },
   data: ScheduleData,
 ) {
   const actor = ctx.actor;
@@ -1129,6 +1140,13 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
         ),
       )
       .limit(1);
+    if (open && open.status !== "pending_scheduling" && ctx.moveBooked)
+      return scheduleInterviewCoreImpl(ctx, {
+        ...data,
+        interviewId: open.id,
+        rescheduleReason:
+          data.rescheduleReason?.trim() || `${actor}: moved to the newly chosen time`,
+      });
     if (open && open.status !== "pending_scheduling")
       throw new Error(
         `L${data.level} is already booked for this candidate — re-schedule that round instead of booking it again.`,
@@ -1357,7 +1375,7 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
   }
 
   return { ok: true as const, rescheduled, candidateEmail, interviewId };
-});
+}
 
 export const scheduleInterview = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("recruiting.interviews")])

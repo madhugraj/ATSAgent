@@ -7,7 +7,7 @@
  * Run: DATABASE_URL=postgres://…/atsagent_test bun test scripts/panel-transcripts.test.ts
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const {
@@ -128,7 +128,14 @@ afterAll(async () => {
 
 const actor = () => ({ userId, memberEmail: `panel-${stamp}@test.local` });
 
+/** Tests reuse one candidate: free a level before booking it afresh (one live round per level). */
+const freeLevel = (applicationId: string, level: number) =>
+  db.execute(
+    sql`update interviews set status = 'cancelled' where application_id = ${applicationId} and level = ${level} and status in ('pending_scheduling', 'scheduled', 'rescheduled')`,
+  );
+
 async function book(level: number, at: Date, link: string | null = JOIN) {
+  await freeLevel(applicationId, level);
   const r = await scheduleInterviewCore(
     { orgId, actor: "test" },
     {

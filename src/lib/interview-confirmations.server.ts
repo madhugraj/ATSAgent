@@ -776,11 +776,15 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
   // Re-offers are bounded: once the panel has turned down REOFFER_LIMIT offers
   // for this round, a person picks the time instead of the coordinator going
   // round again (each re-offer e-mails the whole panel).
-  const [{ n: turnedDown } = { n: 0 }] = (await db.execute(sql`
-    select count(*)::int n from ${interviewSlotOffers}
-    where org_id = ${orgId} and application_id = ${c.applicationId}
-      and level = ${c.level} and status = 'cancelled'
+  // Counted from the panel's own rejections (offers replaced by a newer offer
+  // are cancelled too, but were never turned down), this one included.
+  const [{ n: before } = { n: 0 }] = (await db.execute(sql`
+    select count(*)::int n from agent_events
+    where org_id = ${orgId} and type = 'interview.panel_times_rejected'
+      and subject_type = 'application' and subject_id = ${c.applicationId}
+      and (payload->>'level')::int = ${c.level}
       and created_at > now() - interval '7 days'`)) as unknown as { n: number }[];
+  const turnedDown = before + 1;
   if (turnedDown >= REOFFER_LIMIT) {
     await tellDesk(
       orgId,

@@ -97,6 +97,12 @@ const rowsOf = (interviewId: string) =>
     .from(interviewConfirmations)
     .where(eq(interviewConfirmations.interviewId, interviewId));
 
+/** Tests reuse one candidate: free a level before booking it afresh (one live round per level). */
+const freeLevel = (applicationId: string, level: number) =>
+  db.execute(
+    sql`update interviews set status = 'cancelled' where application_id = ${applicationId} and level = ${level} and status in ('pending_scheduling', 'scheduled', 'rescheduled')`,
+  );
+
 describe("interview confirmations", () => {
   test("panelAgreed waits for every live panelist", () => {
     expect(conf.panelAgreed([])).toBe(true);
@@ -320,6 +326,10 @@ describe("interview confirmations", () => {
   });
 
   test("no time in common: the offer stops and the coordinator gets the suggestions", async () => {
+    // An earlier test's rejection would count toward the re-offer cap (2 a week).
+    await db.execute(
+      sql`delete from agent_events where subject_id = ${app} and type = 'interview.panel_times_rejected'`,
+    );
     const r = await offerTwo([15, 16]);
     const tok = await tokensOf(r.offerId);
     const sugg = inDays(17, 11).toISOString();
@@ -497,6 +507,7 @@ describe("interview confirmations", () => {
   });
 
   test("going back to an earlier time sends a fresh invite once the panel accepts", async () => {
+    await freeLevel(app, 3);
     const at = inDays(25, 7);
     const book = (when: Date, id?: string) =>
       scheduleInterviewCore(
@@ -531,7 +542,7 @@ describe("interview confirmations", () => {
       );
     expect(briefs).toHaveLength(2);
     // The same time again while they have not answered: no duplicate brief.
-    await book(at);
+    await book(at, id);
     const again = await db
       .select({ key: emailOutbox.idempotencyKey })
       .from(emailOutbox)
@@ -612,6 +623,7 @@ describe("interview confirmations", () => {
   });
 
   test("a time the candidate picked that the panel never approved holds their invite", async () => {
+    await freeLevel(app, 1);
     const r = await scheduleInterviewCore(
       { orgId, actor: "candidate (AI scheduling call)" },
       {
@@ -629,6 +641,25 @@ describe("interview confirmations", () => {
     expect(mails.every((m) => m.status === "held")).toBe(true);
   });
 
+  test("the panel turning down a second set of times stops the coordinator", async () => {
+    await db.execute(
+      sql`delete from agent_events where subject_id = ${app} and type = 'interview.panel_times_rejected'`,
+    );
+    const reject = async (days: number[]) => {
+      const r = await offerTwo(days);
+      const tok = await tokensOf(r.offerId);
+      await conf.answerConfirmation(tok[lead]!, { accept: true, okSlots: [r.slots[0]!] });
+      await conf.answerConfirmation(tok[second]!, { accept: true, okSlots: [r.slots[1]!] });
+    };
+    await reject([50, 51]);
+    await reject([52, 53]);
+    const [{ n }] = (await db.execute(
+      sql`select count(*)::int n from agent_events where subject_id = ${app} and type = 'interview.panel_times_rejected'`,
+    )) as unknown as { n: number }[];
+    expect(conf.REOFFER_LIMIT).toBe(2);
+    expect(n).toBe(1);
+  });
+
   test("silence is never a yes (pure)", () => {
     const t = ["2026-12-03T05:00:00.000Z"];
     expect(conf.panelAgreed([{ party: "panelist", state: "lapsed" }])).toBe(false);
@@ -641,6 +672,7 @@ describe("interview confirmations", () => {
   });
 
   test("a silent panelist on a booked round: a stand-in is asked for, the invite stays held", async () => {
+    await freeLevel(app, 1);
     const r = await scheduleInterviewCore(
       { orgId, actor: "Madhu" },
       {
