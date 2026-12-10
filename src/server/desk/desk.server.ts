@@ -410,6 +410,24 @@ const Command = z.discriminatedUnion("type", [
     reason: z.string().trim().max(500).optional(),
   }),
   z.object({
+    // A booked interview round, from the chat: when it is, move it (time,
+    // lead or panel), mark that it did not happen, or cancel it.
+    type: z.literal("manage_interview"),
+    action: z.enum(["when", "move", "not_held", "cancel"]),
+    name: z.string().trim().max(120).optional(),
+    ranks: z.array(z.number().int().min(1).max(50)).max(1).optional(),
+    level: z.number().int().min(1).max(5).optional(),
+    /** The organisation's local time "YYYY-MM-DD HH:mm". */
+    when: z.string().trim().max(40).optional(),
+    /** The lead interviewer, by name or e-mail, when they change it. */
+    interviewer: z.string().trim().max(120).optional(),
+    /** The whole panel besides the lead, by name or e-mail, when they change it. */
+    panel: z.array(z.string().trim().max(120)).max(8).optional(),
+    /** not_held: who did not turn up. */
+    outcome: z.enum(["candidate_no_show", "interviewer_unavailable", "cancelled"]).optional(),
+    reason: z.string().trim().max(500).optional(),
+  }),
+  z.object({
     // Going back a step (the organisation's rule: only for a reason the desk judges).
     type: z.literal("go_back"),
     step: z.enum(["rescore", "move_candidate"]),
@@ -521,6 +539,7 @@ const SYSTEM = [
   '- Candidates: "show me the candidates / the list", "who is shortlisted?", "who is in L1?" → {"type":"show_candidates"} with "stage" when they ask about one stage (shortlisted, l1, …); the system posts the list with names. "Any other / more matching CVs in the pool?", "rescan / search / check the pool", "find more candidates like X" → {"type":"search_pool"}; the system searches the talent pool for people not yet in this role\'s pipeline. Right after a pool search, "add them", "add Priya and Arun", "add all" → {"type":"add_from_pool"} with "names" (as they said them) or "all":true. Never answer these from FACTS counts and never send the person to another page instead; never treat a pool search as a re-score.',
   '- Going back a step: "re-score the candidates" → {"type":"go_back","step":"rescore"}; "send Meera back to screening", "move candidate 2 back to shortlisted", "undo the rejection of Ravi", "bring her back to L1" → {"type":"go_back","step":"move_candidate"} with "name" or "ranks":[n] and "toStage" (one of sourced, applied, ai_screened, shortlisted, l1, l2, l3, reserve — "screening" is "applied", undoing a rejection is "shortlisted" unless they say otherwise). Add "reason":"<their words>" when they say why; when the desk has just asked why and they answer, it is the same go_back command with "reason" and the details from the conversation. Never feedback.',
   '- An AI screening call that FACTS shows is already arranged: "when is the call?" → {"type":"manage_call","action":"when"}; "call now", "call her now", "move the call to Friday 3 pm", "she is unavailable tomorrow, call on Thursday" → {"type":"manage_call","action":"move","when":"now" or "YYYY-MM-DD HH:mm" in the organisation\'s time (NOW gives today)}; "cancel the call" → {"type":"manage_call","action":"cancel"}. Add "name" when they name the candidate and "reason" with their words. With no call arranged, calling is call_candidate.',
+  '- An interview round (L1, L2, L3): "when is Sweatha\'s L2?" → {"type":"manage_interview","action":"when"}; "move Sweatha\'s L2 to Friday 3 pm", "reschedule it with Priya and Ravi", "change the panel to Priya" → {"type":"manage_interview","action":"move","when":"YYYY-MM-DD HH:mm" in the organisation\'s time (only when they gave a time),"interviewer":"the lead they named","panel":["the others they named"]}; "the L2 did not happen", "she did not turn up", "the panel did not join" → {"type":"manage_interview","action":"not_held","outcome":"candidate_no_show"|"interviewer_unavailable"|"cancelled"}; "cancel the interview" → {"type":"manage_interview","action":"cancel"}. Add "name" for the candidate, "level" when they say the round, and "reason" with their words. Interviews are never manage_call.',
   '- "call again", "do the screening call again", "redo the AI call", "phone Meera", "call candidate 2" → {"type":"call_candidate"} with "name" when they name the candidate (as they said it) or "ranks":[n] for a rank — never feedback, even when OPEN REQUESTS lists something: the system arranges an AI phone screening call. Add "reason":"<their words>" when they say why. When the desk has just asked why a call should be repeated and they answer, that is the same command with "reason" (and the name from the conversation).',
   '- When the person delegates a detail to you or to the market ("as per market needs", "you decide", "what does the market say?", "pick it up from research") → {"type":"research","fields":[...]} with the fields they delegated: "skills", "experience" and/or "budget". (JD details are not a research command — for those set researchRole true as above.) When OPEN PROPOSAL is yes and they agree ("ok", "yes", "use these", "go ahead") → {"type":"accept"}.',
   '- "show / see / open / read the JD (job description)" → {"type":"show_jd"}; the system posts the full text. Never summarise the JD instead or send the person elsewhere to read it.',
@@ -2014,6 +2033,10 @@ async function handleUserMessageInner(
   }
   if (cmd.type === "manage_call") {
     await manageCallFromDesk(conv, userId, cmd);
+    return;
+  }
+  if (cmd.type === "manage_interview") {
+    await manageInterviewFromDesk(conv, userId, cmd);
     return;
   }
   if (cmd.type === "go_back") {
@@ -5771,6 +5794,208 @@ export async function manageCallFromDesk(
  * asked) the one the role's latest screening call was with. Says why when none or
  * several match, and returns null.
  */
+/**
+ * A booked interview round, from the chat (RCA REQ-2026-003: a person stuck
+ * with a round nobody could move from the thread). Same roles as the
+ * Interviews page; every change goes through the same cores — a move is a
+ * re-schedule with the person's reason (panel asked to confirm again, the
+ * candidate re-invited once they have), "did not happen" is the round outcome
+ * (the Interview coordinator offers new times), cancel withdraws the round.
+ */
+export async function manageInterviewFromDesk(
+  conv: Conversation,
+  userId: string,
+  cmd: {
+    action: "when" | "move" | "not_held" | "cancel";
+    name?: string | undefined;
+    ranks?: number[] | undefined;
+    level?: number | undefined;
+    when?: string | undefined;
+    interviewer?: string | undefined;
+    panel?: string[] | undefined;
+    outcome?: "candidate_no_show" | "interviewer_unavailable" | "cancelled" | undefined;
+    reason?: string | undefined;
+  },
+): Promise<void> {
+  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  if (!conv.requisitionId) {
+    await say("Choose or create the role first.");
+    return;
+  }
+  const { assertRole } = await import("@/lib/auth.middleware");
+  try {
+    await assertRole(userId, conv.orgId, ["recruiter", "hr_head", "president_cbo"]);
+  } catch {
+    await say("Only TA, the HR head or the CBO can change an interview.");
+    return;
+  }
+  const app = await pickCandidate(conv, cmd, say);
+  if (!app) return;
+  const { interviews, orgMembers, panelists, users } = await import("@db/schema");
+  const rounds = await db
+    .select()
+    .from(interviews)
+    .where(
+      and(
+        eq(interviews.orgId, conv.orgId),
+        eq(interviews.applicationId, app.id),
+        inArray(interviews.status, ["scheduled", "rescheduled"]),
+        cmd.level ? eq(interviews.level, cmd.level) : undefined,
+      ),
+    )
+    .orderBy(desc(interviews.level));
+  const round = rounds[0];
+  const tz = await orgTimeZone(conv.orgId);
+  if (!round) {
+    await say(
+      `${app.name} has no booked${cmd.level ? ` L${cmd.level}` : ""} interview. To book one, use Interviews → Schedule, or ask the Interview coordinator to arrange it.`,
+    );
+    return;
+  }
+  const at = round.scheduledAt ? localWhen(round.scheduledAt, tz) : "no time yet";
+  const people = [
+    round.interviewer ?? round.interviewerEmail,
+    ...(round.panel ?? []).map((p) => p.name ?? p.email),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  if (cmd.action === "when") {
+    await say(`${app.name}'s L${round.level} is ${at}${people ? ` with ${people}` : ""}.`);
+    return;
+  }
+  const [me] = await db
+    .select({ email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const email = me?.email ?? `user:${userId}`;
+  const reason = cmd.reason?.trim() || "changed from the hiring desk";
+  if (cmd.action === "not_held" || cmd.action === "cancel") {
+    const { markInterviewOutcomeCore } = await import("@/lib/interviews.functions");
+    try {
+      await markInterviewOutcomeCore(
+        { orgId: conv.orgId, userId, email },
+        {
+          interviewId: round.id,
+          outcome: cmd.action === "cancel" ? "cancelled" : (cmd.outcome ?? "cancelled"),
+          note: reason,
+        },
+      );
+    } catch (e) {
+      await say((e as Error).message);
+      return;
+    }
+    await say(
+      `Recorded: ${app.name}'s L${round.level} (${at}) did not go ahead. The Interview coordinator offers new times with the panel first — or tell me a time and the panel, and I'll book it.`,
+    );
+    return;
+  }
+  // Move: a new time and/or new people. Names resolve to the organisation's
+  // members and panel directory — never guessed.
+  const resolve = async (who: string): Promise<{ name: string; email: string } | null> => {
+    const w = who.trim().toLowerCase();
+    if (/^[^\s@]+@[^\s@]+$/.test(w)) return { name: w, email: w };
+    const like = `%${w}%`;
+    const m = await db
+      .select({ name: orgMembers.fullName, email: orgMembers.email })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, conv.orgId),
+          eq(orgMembers.status, "active"),
+          sql`lower(coalesce(${orgMembers.fullName}, '')) like ${like}`,
+        ),
+      )
+      .limit(2);
+    const d = await db
+      .select({ name: panelists.fullName, email: panelists.email })
+      .from(panelists)
+      .where(and(eq(panelists.orgId, conv.orgId), sql`lower(${panelists.fullName}) like ${like}`))
+      .limit(2);
+    const all = new Map<string, { name: string; email: string }>();
+    for (const r of [...m, ...d])
+      if (r.email)
+        all.set(r.email.toLowerCase(), { name: r.name ?? r.email, email: r.email.toLowerCase() });
+    return all.size === 1 ? [...all.values()][0]! : null;
+  };
+  let lead = { name: round.interviewer ?? "", email: round.interviewerEmail ?? "" };
+  if (cmd.interviewer) {
+    const r = await resolve(cmd.interviewer);
+    if (!r) {
+      await say(
+        `I can't tell who "${cmd.interviewer}" is — nobody, or more than one person, in the team or the panel directory matches. Give their full name or e-mail.`,
+      );
+      return;
+    }
+    lead = r;
+  }
+  let panel = (round.panel ?? []).filter((p) => p.email.toLowerCase() !== lead.email.toLowerCase());
+  if (cmd.panel) {
+    const out: { name: string; email: string }[] = [];
+    for (const who of cmd.panel) {
+      const r = await resolve(who);
+      if (!r) {
+        await say(
+          `I can't tell who "${who}" is — nobody, or more than one person, matches. Give their full name or e-mail.`,
+        );
+        return;
+      }
+      if (r.email !== lead.email.toLowerCase()) out.push(r);
+    }
+    panel = out;
+  }
+  let scheduledAt = round.scheduledAt;
+  if (cmd.when) {
+    const m = cmd.when.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    const { zonedTime } = await import("@/lib/calendar-availability.server");
+    const t = m
+      ? zonedTime(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), tz)
+      : Number.NaN;
+    if (!Number.isFinite(t) || t < Date.now() + 30 * 60_000) {
+      await say('Give a time at least 30 minutes from now, e.g. "Friday 3 pm".');
+      return;
+    }
+    scheduledAt = new Date(t);
+  }
+  if (!scheduledAt) {
+    await say(`Which time should ${app.name}'s L${round.level} move to?`);
+    return;
+  }
+  if (!cmd.when && !cmd.interviewer && !cmd.panel) {
+    await say(`Tell me the new time, or who should take ${app.name}'s L${round.level}.`);
+    return;
+  }
+  const { scheduleInterviewCore } = await import("@/lib/interviews.functions");
+  try {
+    await scheduleInterviewCore(
+      { orgId: conv.orgId, actor: email },
+      {
+        applicationId: app.id,
+        level: round.level,
+        interviewId: round.id,
+        rescheduleReason: `${reason} (hiring desk)`,
+        interviewer: lead.name || null,
+        interviewerEmail: lead.email || null,
+        scheduledAt: scheduledAt.toISOString(),
+        durationMins: round.durationMins,
+        mode: round.mode as "online" | "onsite" | "phone",
+        meetingLink: round.teamsLink,
+        agenda: round.agenda,
+        panel,
+      },
+    );
+  } catch (e) {
+    await say((e as Error).message);
+    return;
+  }
+  const who = [lead.name || lead.email, ...panel.map((p) => p.name || p.email)]
+    .filter(Boolean)
+    .join(", ");
+  await say(
+    `Moved ${app.name}'s L${round.level} to ${localWhen(scheduledAt, tz)}${who ? ` with ${who}` : ""}. The panel is asked to confirm the time; ${app.name} gets the new invite once they have.`,
+  );
+}
+
 async function pickCandidate(
   conv: Conversation,
   cmd: { name?: string | undefined; ranks?: number[] | undefined },
