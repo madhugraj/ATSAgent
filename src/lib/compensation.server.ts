@@ -234,12 +234,17 @@ async function orgInfo(orgId: string) {
   return { orgName: o?.name ?? "", timeZone: settings.timezone, settings };
 }
 
-async function tellThread(orgId: string, requisitionId: string | null, body: string) {
+async function tellThread(
+  orgId: string,
+  requisitionId: string | null,
+  body: string,
+  applicationId: string | null = null,
+) {
   if (!requisitionId) return;
   try {
     const desk = await import("../server/desk/desk.server");
     const conv = await desk.conversationForRequisition(orgId, requisitionId);
-    if (conv) await desk.postMessage(conv, { role: "desk", body });
+    if (conv) await desk.postMessage(conv, { role: "desk", body, applicationId });
   } catch {
     /* the record and audit stand without the thread */
   }
@@ -351,6 +356,7 @@ export async function requestCompensation(
     orgId,
     app.requisitionId,
     `${app.name ?? "The candidate"} was sent the pay & availability form (due ${dayText(t.dueAt, timeZone)}). Only TA and HR see the answers.`,
+    app.id,
   );
   return {
     requestId: row.id,
@@ -505,6 +511,7 @@ export async function submitCompensation(
     r.orgId,
     a.requisitionId,
     `${a.name ?? "The candidate"} shared their pay and availability. TA and HR can see it on the candidate's page.`,
+    a.id,
   );
   await announce(r.orgId, r.applicationId, null);
   return { ok: true };
@@ -566,6 +573,7 @@ export async function recordCompensation(
     actor.orgId,
     app.requisitionId,
     `${actor.memberEmail} recorded ${app.name ?? "the candidate"}'s pay and availability${source === "screening_call" ? " from the screening call" : ""}.`,
+    app.id,
   );
   if (view.complete) await announce(actor.orgId, app.id, actor.userId);
   return { ok: true, complete: view.complete };
@@ -679,6 +687,7 @@ export async function recordCallDetails(
       orgId,
       app.requisitionId,
       `${app.name ?? "The candidate"} gave their pay and availability on the AI screening call.`,
+      app.id,
     );
     await announce(orgId, app.id, null);
   }
@@ -786,6 +795,7 @@ export async function runCompensationSweep(
           r.orgId,
           app.requisitionId,
           `${app.name ?? "The candidate"} did not fill in the pay & availability form, so the link has closed. Ask them on a call and enter it on their page, or send a new form.`,
+          app.id,
         );
       }
     } else if (step === "remind") {

@@ -4216,9 +4216,18 @@ export const hiringMessages = pgTable(
     agentType: text("agent_type"),
     body: text("body").notNull().default(""),
     card: jsonb("card").$type<Record<string, unknown>>(),
+    /** The candidate this message is about (0132); null = the requisition as a whole. */
+    applicationId: uuid("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("hiring_messages_conv_idx").on(t.conversationId, t.createdAt)],
+  (t) => [
+    index("hiring_messages_conv_idx").on(t.conversationId, t.createdAt),
+    index("hiring_messages_application_idx")
+      .on(t.applicationId)
+      .where(sql`${t.applicationId} is not null`),
+  ],
 );
 
 /* ------------------------------------------------- agent cost rates (0031) */

@@ -154,6 +154,7 @@ export async function recordPanelCheck(
       if (conv)
         await desk.postMessage(conv, {
           role: "desk",
+          applicationId: r.applicationId,
           body: `${c?.name ?? "The candidate"}'s L${r.level} panel has scored, and the L${r.level} panel agent's independent view of the call disagrees with it. The move is on hold until the HR head reviews both.`,
         });
     } catch {
@@ -519,6 +520,7 @@ export async function performReviewGate(
       if (conv)
         await desk.postMessage(conv, {
           role: "desk",
+          applicationId: a.applicationId,
           body: `After the L${a.level} panel review the HR head stopped the candidate: ${cancelled} later round(s) not yet held were cancelled. The candidate is not told automatically — let them know.`,
         });
     } catch {

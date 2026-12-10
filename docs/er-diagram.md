@@ -1346,6 +1346,7 @@ erDiagram
 | `hiring_conversations` | `requisition_id` | `requisitions` | no action |
 | `hiring_conversations` | `reuse_jd_from` | `requisitions` | no action |
 | `hiring_conversations` | `workflow_run_id` | `workflow_runs` | no action |
+| `hiring_messages` | `application_id` | `applications` | no action |
 | `hiring_messages` | `conversation_id` | `hiring_conversations` | cascade |
 | `hiring_messages` | `org_id` | `organizations` | cascade |
 | `hr_incentive_schemes` | `org_id` | `organizations` | cascade |
@@ -1657,7 +1658,7 @@ erDiagram
 | `evaluations` | Candidates & pipeline | 15 | — |
 | `exchange_rates` | — | 9 | — |
 | `hiring_conversations` | — | 16 | — |
-| `hiring_messages` | — | 8 | — |
+| `hiring_messages` | — | 9 | — |
 | `hr_incentive_schemes` | Offers & onboarding | 9 | — |
 | `hrms_employees` | — | 15 | (integrationId+externalId) |
 | `hrms_field_mappings` | — | 6 | (integration_id) |

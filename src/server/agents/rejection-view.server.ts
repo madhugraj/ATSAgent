@@ -19,11 +19,16 @@ export async function rejectionRows(
   rows: { id: string; kind: string; proposedAction: unknown }[],
   type: "rejection" | "shortlist" = "rejection",
 ): Promise<Map<string, RejectionCandidateView[]>> {
-  const items = new Map<string, { applicationId: string; reason: string }[]>();
+  const items = new Map<string, { applicationId: string; reason: string; expects?: string }[]>();
   for (const r of rows) {
     const subject = (
       r.proposedAction as {
-        args?: { subject?: { type?: string; items?: { applicationId: string; reason: string }[] } };
+        args?: {
+          subject?: {
+            type?: string;
+            items?: { applicationId: string; reason: string; expects?: string }[];
+          };
+        };
       } | null
     )?.args?.subject;
     if (r.kind === "gate" && subject?.type === type && Array.isArray(subject.items))
@@ -48,7 +53,12 @@ export async function rejectionRows(
     out.set(
       taskId,
       list
-        .filter((i) => byApp.has(i.applicationId))
+        // Someone who moved on since the batch was proposed is skipped on
+        // approval (runtime applyDecision), so the card must not count them.
+        .filter((i) => {
+          const a = byApp.get(i.applicationId);
+          return a !== undefined && (!i.expects || a.stage === i.expects);
+        })
         .map((i) => {
           const a = byApp.get(i.applicationId)!;
           return {

@@ -176,12 +176,17 @@ async function context(row: Row) {
   };
 }
 
-async function tellThread(orgId: string, requisitionId: string | null, body: string) {
+async function tellThread(
+  orgId: string,
+  requisitionId: string | null,
+  body: string,
+  applicationId: string | null = null,
+) {
   if (!requisitionId) return;
   try {
     const desk = await import("../server/desk/desk.server");
     const conv = await desk.conversationForRequisition(orgId, requisitionId);
-    if (conv) await desk.postMessage(conv, { role: "desk", body });
+    if (conv) await desk.postMessage(conv, { role: "desk", body, applicationId });
   } catch {
     /* the record and audit stand without the thread */
   }
@@ -279,6 +284,7 @@ export async function extendAssessment(
     actor.orgId,
     row.requisitionId,
     `${actor.memberEmail} gave ${ctx.name} until ${dayText(dueAt, ctx.timeZone)} for the written assessment${input.notify ? " and told them" : ""}.`,
+    row.applicationId,
   );
   return { dueAt: dueAt.toISOString() };
 }
@@ -320,6 +326,7 @@ export async function waiveAssessment(
     actor.orgId,
     row.requisitionId,
     `${actor.memberEmail}: ${label.toLowerCase()} for ${ctx.name} — "${reason}". The link is closed.`,
+    row.applicationId,
   );
   return { ok: true };
 }
@@ -342,6 +349,7 @@ export async function onAssessmentCompleted(a: {
       a.orgId,
       a.requisitionId,
       `${ctx.name} completed the written assessment${a.score != null ? ` (${a.score}/100)` : ""}. The screening-call questions are being refreshed to build on it, and the Screening agent is writing its recommendation; you decide who moves to an interview round.`,
+      a.applicationId,
     );
     // The screening-call kit now builds on the written result: no repeats,
     // the weakest areas and open CV inferences are what the call probes.
@@ -435,6 +443,7 @@ export async function runAssessmentSweep(orgId?: string, now = new Date()): Prom
           row.orgId,
           row.requisitionId,
           `${ctx.name} did not complete the written assessment, so the link has closed. Send a new one, screen them by phone, or decide without it.`,
+          row.applicationId,
         );
       }
     } else if (step === "overdue") {
@@ -447,6 +456,7 @@ export async function runAssessmentSweep(orgId?: string, now = new Date()): Prom
         row.orgId,
         row.requisitionId,
         `${ctx.name}'s written assessment is overdue (it was due ${row.dueAt ? dayText(row.dueAt, ctx.timeZone) : "earlier"}; the link closes ${row.closesAt ? dayText(row.closesAt, ctx.timeZone) : "soon"}). Extend it, screen them by phone, or decide without it — from the pop-up or the candidate's page.`,
+        row.applicationId,
       );
     } else if (step === "remind") {
       if (!auto.has(row.orgId)) auto.set(row.orgId, await remindersAutomatic(row.orgId));

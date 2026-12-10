@@ -2005,6 +2005,55 @@ export async function aiResearchJson<T>(
   );
 }
 
+/**
+ * Gemini's documented stand-in for a thought signature it did not issue: the
+ * provider skips validation for that call. Used when the saved signatures can
+ * no longer match — another model is serving the step, or the provider has
+ * rejected them (a run resumed after a long pause or a deploy changed its
+ * instructions).
+ */
+export const SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+export function isThoughtSignatureError(message: string | undefined): boolean {
+  return /thought.?signature/i.test(message ?? "");
+}
+
+/** The transcript with every saved tool-call signature replaced by the stand-in. */
+export function withSkippedSignatures(messages: AgentMessage[]): AgentMessage[] {
+  return messages.map((m) =>
+    m.role === "assistant" && m.toolCalls?.some((c) => c.signature)
+      ? {
+          ...m,
+          toolCalls: m.toolCalls.map((c) =>
+            c.signature ? { ...c, signature: SKIP_THOUGHT_SIGNATURE } : c,
+          ),
+        }
+      : m,
+  );
+}
+
+/**
+ * One agent step. A fallback model never issued the saved signatures, so it
+ * gets the stand-in up front; on the primary, a rejected signature is retried
+ * once with the stand-in instead of failing the run.
+ */
+async function agentStepKeepingSignatures(
+  opts: Parameters<typeof aiAgentStepCall>[0],
+  config: AiConfig | undefined,
+): Promise<AgentStepResult> {
+  const base = config ? { ...opts, config } : opts;
+  if (config?.fallback)
+    return aiAgentStepCall({ ...base, messages: withSkippedSignatures(opts.messages) });
+  const first = await aiAgentStepCall(base);
+  if (first.ok || !isThoughtSignatureError(first.message)) return first;
+  const { log } = await import("../server/log");
+  log.warn("ai.thought_signature_retry", {
+    ...(opts.orgId ? { org_id: opts.orgId } : {}),
+    feature: opts.feature,
+  });
+  return aiAgentStepCall({ ...base, messages: withSkippedSignatures(opts.messages) });
+}
+
 export async function aiAgentStep(
   opts: Parameters<typeof aiAgentStepCall>[0],
 ): Promise<AgentStepResult> {
@@ -2013,7 +2062,7 @@ export async function aiAgentStep(
   return withInferenceCapture(
     () =>
       withAiPriority(opts.orgId, () =>
-        withFallback(dated, (config) => aiAgentStepCall(config ? { ...dated, config } : dated)),
+        withFallback(dated, (config) => agentStepKeepingSignatures(dated, config)),
       ),
     (r, latencyMs) => ({
       orgId: opts.orgId,

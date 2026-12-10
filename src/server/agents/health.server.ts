@@ -633,6 +633,26 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "skills.thought_signature",
+    element: "skills",
+    severity: "serious",
+    description:
+      "An agent run failed because the AI model rejected the reasoning state saved from its earlier steps, even after one retry without it. It happens when a paused run resumes after a long wait or a change to the agent. Start the step again from the hiring desk; if it repeats, export the run trail.",
+    evaluate: async (orgId) => {
+      const r = await rows<{ agent_type: string; n: number }>(sql`
+        select agent_type, count(*)::int n from agent_runs
+        where org_id = ${orgId} and status = 'failed'
+          and last_error ~* 'thought.?signature'
+          and updated_at >= now() - interval '24 hours'
+        group by 1`);
+      return r.map((x) => ({
+        agentType: x.agent_type,
+        title: `${x.n} run(s) failed: saved reasoning state rejected on resume (24 h)`,
+        detail: { runs: x.n },
+      }));
+    },
+  },
+  {
     id: "skills.latency",
     element: "skills",
     severity: "warning",

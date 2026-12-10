@@ -15,6 +15,7 @@
 import { CEILING_MESSAGE, LEG_LIMIT_MESSAGE } from "../agents/run-messages";
 import { localWhen } from "@/lib/local-time";
 import { placeLabel } from "@/lib/work-mode";
+import { AGENT_LABEL } from "@/lib/agents.catalog";
 import type { Stage } from "@/lib/lifecycle";
 import { sourceLabel as channelSourceLabel } from "@/lib/job-channels";
 import {
@@ -296,7 +297,14 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 
 export async function postMessage(
   conv: { id: string; orgId: string },
-  m: { role: "user" | "desk" | "agent"; body: string; agentType?: string | null; card?: DeskCard },
+  m: {
+    role: "user" | "desk" | "agent";
+    body: string;
+    agentType?: string | null;
+    card?: DeskCard;
+    /** The candidate the message is about; omit for the requisition as a whole. */
+    applicationId?: string | null;
+  },
 ): Promise<void> {
   await db.insert(hiringMessages).values({
     conversationId: conv.id,
@@ -305,11 +313,30 @@ export async function postMessage(
     agentType: m.agentType ?? null,
     body: clipText(m.body, MESSAGE_MAX),
     card: (m.card ?? null) as never,
+    applicationId: m.applicationId ?? null,
   });
   await db
     .update(hiringConversations)
     .set({ updatedAt: new Date() })
     .where(eq(hiringConversations.id, conv.id));
+}
+
+/**
+ * The first of these ids that is an application in this organisation: which
+ * candidate a run result or request is about (null = the whole requisition).
+ */
+export async function candidateOf(
+  orgId: string,
+  ...ids: (string | null | undefined)[]
+): Promise<string | null> {
+  const want = ids.filter((x): x is string => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x));
+  if (!want.length) return null;
+  const found = await db
+    .select({ id: applications.id })
+    .from(applications)
+    .where(and(eq(applications.orgId, orgId), inArray(applications.id, want)));
+  const ok = new Set(found.map((f) => f.id));
+  return want.find((id) => ok.has(id)) ?? null;
 }
 
 /** Refusal for desk actions that would start work inside a workflow's thread. */
@@ -1889,12 +1916,36 @@ export async function handleUserMessage(
   userId: string,
   text: string,
   card?: DeskCard,
+  /** The candidate the chat is filtered to: the message is about them unless it names someone. */
+  about?: string,
 ): Promise<void> {
   // The desk's AI work for a role counts towards that role's hiring cost.
   const { withAiSubject } = await import("../agents/context");
+  const aboutApp = about ? await candidateInRole(conv, about) : null;
   return withAiSubject({ requisitionId: conv.requisitionId }, () =>
-    handleUserMessageInner(conv, userId, text, card),
+    handleUserMessageInner(conv, userId, text, card, aboutApp),
   );
+}
+
+/** An application of this thread's requisition (org-scoped), with the candidate's name. */
+async function candidateInRole(
+  conv: Conversation,
+  applicationId: string,
+): Promise<{ id: string; name: string } | null> {
+  if (!conv.requisitionId) return null;
+  const [a] = await db
+    .select({ id: applications.id, name: candidates.fullName })
+    .from(applications)
+    .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+    .where(
+      and(
+        eq(applications.id, applicationId),
+        eq(applications.orgId, conv.orgId),
+        eq(applications.requisitionId, conv.requisitionId),
+      ),
+    )
+    .limit(1);
+  return a ? { id: a.id, name: a.name ?? "" } : null;
 }
 
 /**
@@ -1968,8 +2019,14 @@ async function handleUserMessageInner(
   userId: string,
   text: string,
   card?: DeskCard,
+  about?: { id: string; name: string } | null,
 ): Promise<void> {
-  await postMessage(conv, { role: "user", body: text, ...(card ? { card } : {}) });
+  await postMessage(conv, {
+    role: "user",
+    body: text,
+    ...(card ? { card } : {}),
+    applicationId: about?.id ?? null,
+  });
   const history = await db
     .select({ role: hiringMessages.role, body: hiringMessages.body })
     .from(hiringMessages)
@@ -2002,7 +2059,14 @@ async function handleUserMessageInner(
   }
 
   // Commands the person gave in words.
-  const cmd = turn.command;
+  // Filtered to one candidate: a command that names nobody is about them.
+  const cmd =
+    about?.name &&
+    "name" in turn.command &&
+    !turn.command.name?.trim() &&
+    !("ranks" in turn.command && turn.command.ranks?.length)
+      ? { ...turn.command, name: about.name }
+      : turn.command;
   if (conv.status === "closed" && cmd.type !== "none") {
     await postMessage(conv, {
       role: "desk",
@@ -2184,6 +2248,8 @@ export async function onRunFinished(run: {
   status: "done" | "failed";
   result: string | null;
   error: string | null;
+  subjectType?: string | null;
+  subjectId?: string | null;
 }): Promise<void> {
   if (run.mode === "replay") return;
   // This run may have been holding the role's slot for queued desk work.
@@ -2193,11 +2259,14 @@ export async function onRunFinished(run: {
   if (!run.conversationId) return;
   const conv = await loadConversation(run.orgId, run.conversationId).catch(() => null);
   if (!conv) return;
-  const name = AGENT_NAME[run.agentType] ?? `${run.agentType} agent`;
+  const name = AGENT_NAME[run.agentType] ?? AGENT_LABEL[run.agentType] ?? "agent";
   if (run.status === "done" && (await recapAlreadyPosted(conv, run))) return;
+  const applicationId =
+    run.subjectType === "application" ? await candidateOf(run.orgId, run.subjectId) : null;
   await postMessage(conv, {
     role: "agent",
     agentType: run.agentType,
+    applicationId,
     body:
       run.status === "done"
         ? readableAgentText(run.result ?? "Done.")
@@ -2278,7 +2347,13 @@ export function taskStep(
 }
 
 export async function onTaskOpened(
-  run: { conversationId: string | null; orgId: string; agentType: string },
+  run: {
+    conversationId: string | null;
+    orgId: string;
+    agentType: string;
+    subjectType?: string | null;
+    subjectId?: string | null;
+  },
   task: {
     id: string;
     kind: string;
@@ -2320,9 +2395,25 @@ export async function onTaskOpened(
   const body = clipText(readableAgentText(task.body), 6000);
   const revision = task.kind === "approval" ? await revisionOf(conv, task) : null;
   const repeated = (prev?.card as { body?: string } | null)?.body === body && body.length > 0;
+  const actionArgs = (
+    task.proposedAction as {
+      args?: {
+        applicationId?: string;
+        subject?: { applicationId?: string; id?: string; type?: string };
+      };
+    } | null
+  )?.args;
+  const applicationId = await candidateOf(
+    conv.orgId,
+    actionArgs?.subject?.applicationId,
+    actionArgs?.applicationId,
+    actionArgs?.subject?.type === "application" ? actionArgs.subject.id : null,
+    run.subjectType === "application" ? run.subjectId : null,
+  );
   await postMessage(conv, {
     role: "agent",
     agentType: run.agentType,
+    applicationId,
     body:
       task.kind === "clarification"
         ? run.agentType === "expert_interview"
@@ -5673,7 +5764,8 @@ export async function manageCallFromDesk(
     reason?: string | undefined;
   },
 ): Promise<void> {
-  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
   if (!conv.requisitionId) {
     await say("Choose or create the role first.");
     return;
@@ -5686,6 +5778,7 @@ export async function manageCallFromDesk(
     return;
   }
   const app = await pickCandidate(conv, cmd, say, { lastCalled: true });
+  if (app) aboutApp = app.id;
   if (!app) return;
   const call = await openCallFor(conv.orgId, app.id);
   const tz = await orgTimeZone(conv.orgId);
@@ -5829,7 +5922,8 @@ export async function decideCandidateFromDesk(
     reason?: string | undefined;
   },
 ): Promise<void> {
-  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
   if (!conv.requisitionId) {
     await say("Choose or create the role first.");
     return;
@@ -5847,6 +5941,7 @@ export async function decideCandidateFromDesk(
     return;
   }
   const app = await pickCandidate(conv, cmd, say);
+  if (app) aboutApp = app.id;
   if (!app) return;
   const reason = cmd.reason?.trim() || "";
   if ((cmd.outcome === "reject" || cmd.outcome === "hold") && !reason) {
@@ -6021,7 +6116,8 @@ export async function manageInterviewFromDesk(
     reason?: string | undefined;
   },
 ): Promise<void> {
-  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
   if (!conv.requisitionId) {
     await say("Choose or create the role first.");
     return;
@@ -6034,6 +6130,7 @@ export async function manageInterviewFromDesk(
     return;
   }
   const app = await pickCandidate(conv, cmd, say);
+  if (app) aboutApp = app.id;
   if (!app) return;
   const { interviews, orgMembers, panelists, users } = await import("@db/schema");
   const rounds = await db
@@ -6316,7 +6413,8 @@ export async function callCandidateFromDesk(
     reason?: string | undefined;
   },
 ): Promise<void> {
-  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
   if (!conv.requisitionId) {
     await say("Choose or create the role first, then I can arrange a screening call.");
     return;
@@ -6329,6 +6427,7 @@ export async function callCandidateFromDesk(
     return;
   }
   const app = await pickCandidate(conv, cmd, say, { lastCalled: true });
+  if (app) aboutApp = app.id;
   if (!app) return;
   // Already arranged: "call now" moves that call — never a dead end.
   if (await openCallFor(conv.orgId, app.id)) {
@@ -6384,6 +6483,7 @@ export async function callCandidateFromDesk(
     const soon = r.dueAt.getTime() - Date.now() < 2 * 60_000;
     const because = accepted ? ` Reason accepted: ${accepted.why}` : "";
     await postMessage(conv, {
+      applicationId: app.id,
       role: "desk",
       body: soon
         ? `Arranged an AI screening call with ${app.name} — it rings in a minute or two.${because}`
@@ -6593,7 +6693,8 @@ export async function goBackFromDesk(
     reason?: string | undefined;
   },
 ): Promise<void> {
-  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
   if (!conv.requisitionId) {
     await say("Choose or create the role first.");
     return;
@@ -6620,6 +6721,7 @@ export async function goBackFromDesk(
     return;
   }
   const app = await pickCandidate(conv, cmd, say);
+  if (app) aboutApp = app.id;
   if (!app) return;
   const [row] = await db
     .select({ stage: applications.stage })
