@@ -24,6 +24,7 @@ export const AGENT_EVENT_TYPES = [
   "interview.panellist_unavailable",
   "interview.slots_unanswered",
   "interview.panel_times_rejected",
+  "interview.time_unagreed",
   "interview.slots_no_reply",
   "interview.transcript_ready",
   "panel.review_due",

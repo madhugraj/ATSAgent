@@ -1136,9 +1136,10 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
   // A scored last round with nothing next waits on a decision; a candidate who
   // has not confirmed a round starting soon is raised before the panel joins.
   try {
-    const { sweepDecisionsWaiting, sweepUnconfirmedCandidates } =
+    const { sweepDecisionsWaiting, sweepUnconfirmedCandidates, sweepRoundsWithoutTime } =
       await import("@/lib/round-followups.server");
     await sweepDecisionsWaiting(opts.orgId);
+    await sweepRoundsWithoutTime(opts.orgId);
     await sweepUnconfirmedCandidates(opts.orgId);
   } catch (err) {
     log.warn("interview.followup_sweep_failed", { error: err as Error });

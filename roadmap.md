@@ -53,6 +53,7 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 ## Interview scheduling guards (2026-12-10, RCA REQ-2026-003)
 
 - Shipped: one live coordinator run per application (migration 0130), no double booking per level, re-offer cap (2 a week, then a person picks), panel agreement needs answers, brief dedupe per time, escalations skip the round's own people, daily decision-waiting chase, unconfirmed-candidate alert 3 hours before, three health rules, Interview coordinator 2.9.0 with an eval that verifies no second live round.
+- Shipped (closing the time, 2026-12-10): a time the panel suggests goes to the candidate when it is at least 2 hours away (same-day included; nearer, the desk is told why); the re-offer cap counts only since the round last did not happen and never stops while the panel has suggested a time; a stop is recorded (`interview.time_unagreed`) and every round with no time booked or on offer for 12 hours is chased daily to the deciders with a ready hiring-desk line; critical health rule `interview.round_without_time` (24 hours). Next: a per-round negotiation engine (parallel asks, deadline-driven plan, channel escalation on silence, commitment level, live state in the desk chat).
 
 ## One live pipeline per candidate (2026-12-09)
 

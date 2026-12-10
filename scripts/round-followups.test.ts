@@ -6,7 +6,7 @@
 process.env["SECRET_ENCRYPTION_KEY"] ??= Buffer.alloc(32, 7).toString("base64");
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const {
@@ -143,5 +143,54 @@ describe("decision waiting", () => {
       status: "scheduled",
     } as never);
     expect(await sweepDecisionsWaiting(orgId)).toBe(0);
+  });
+});
+
+describe("round without a time", () => {
+  test("a round that did not happen and has no time is chased daily, until one is booked", async () => {
+    const { roundsWithoutTime, sweepRoundsWithoutTime, ROUND_UNBOOKED_HOURS } =
+      await import("../src/lib/round-followups.server");
+    const [r] = await db
+      .select({ req: applications.requisitionId, cand: applications.candidateId })
+      .from(applications)
+      .where(eq(applications.id, appId));
+    const cand = (
+      await db
+        .insert(candidates)
+        .values({ orgId, fullName: "Stalled Person", email: `stall-${stamp}@cand.local` })
+        .returning({ id: candidates.id })
+    )[0]!.id;
+    const app2 = (
+      await db
+        .insert(applications)
+        .values({ orgId, requisitionId: r!.req, candidateId: cand, stage: "l2" as never })
+        .returning({ id: applications.id })
+    )[0]!.id;
+    const { emitAgentEvent } = await import("../src/server/agents/events");
+    await emitAgentEvent({
+      orgId,
+      type: "interview.missed",
+      subjectType: "application",
+      subjectId: app2,
+      actorUserId: null,
+      payload: { level: 2, outcome: "cancelled" },
+    });
+    // Fresh: not yet.
+    expect((await roundsWithoutTime(orgId, ROUND_UNBOOKED_HOURS)).length).toBe(0);
+    await db.execute(
+      sql`update agent_events set created_at = now() - interval '13 hours' where subject_id = ${app2}`,
+    );
+    const due = await roundsWithoutTime(orgId, ROUND_UNBOOKED_HOURS);
+    expect(due.map((x) => x.application_id)).toEqual([app2]);
+    expect(await sweepRoundsWithoutTime(orgId)).toBe(1);
+    // Booked: no longer chased.
+    await db.insert(interviews).values({
+      orgId,
+      applicationId: app2,
+      level: 2,
+      scheduledAt: new Date(Date.now() + 24 * HOUR),
+      status: "scheduled",
+    } as never);
+    expect((await roundsWithoutTime(orgId, ROUND_UNBOOKED_HOURS)).length).toBe(0);
   });
 });

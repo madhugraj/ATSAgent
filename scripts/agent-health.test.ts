@@ -1653,6 +1653,50 @@ describe("panel not answering", () => {
   });
 });
 
+describe("round without a time", () => {
+  test("a round left with no agreed time is critical; clears once booked", async () => {
+    const { requisitions, candidates, applications, interviews } =
+      await import("../drizzle/schema");
+    const { sql: q } = await import("drizzle-orm");
+    const [req] = await db
+      .insert(requisitions)
+      .values({ orgId, code: `H-R-${stamp}`, title: "Round Test", status: "approved" } as never)
+      .returning({ id: requisitions.id });
+    const [cand] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: "No Time", email: `nt-${stamp}@cand.local` })
+      .returning({ id: candidates.id });
+    const [app] = await db
+      .insert(applications)
+      .values({ orgId, requisitionId: req!.id, candidateId: cand!.id, stage: "l2" as never })
+      .returning({ id: applications.id });
+    const { emitAgentEvent } = await import("../src/server/agents/events");
+    await emitAgentEvent({
+      orgId,
+      type: "interview.time_unagreed",
+      subjectType: "application",
+      subjectId: app!.id,
+      actorUserId: null,
+      payload: { level: 2 },
+    });
+    await db.execute(
+      q`update agent_events set created_at = now() - interval '30 hours' where subject_id = ${app!.id}`,
+    );
+    const rule = async () => (await open()).find((i) => i.rule === "interview.round_without_time");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "interview", severity: "critical" });
+    await db.insert(interviews).values({
+      orgId,
+      applicationId: app!.id,
+      level: 2,
+      scheduledAt: new Date(Date.now() + 48 * 3600_000),
+      status: "scheduled",
+    } as never);
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+  });
+});
+
 describe("panel liberty", () => {
   test("a scorecard proposal left undecided is flagged; cleared once decided", async () => {
     const { planChangeProposals, requisitions } = await import("../drizzle/schema");

@@ -92,6 +92,8 @@ export const HEALTH = {
    * window (4 h) has closed and nobody acted on the stand-in or "Send invite now".
    */
   panelAnswerHours: 8,
+  /** A round left with no time booked or on offer this long. */
+  roundWithoutTimeHours: 24,
   /** A panelist's scorecard proposal left undecided this long. */
   planProposalHours: 8,
   /** Panelists who moved or stepped down from this many rounds in 14 days. */
@@ -857,6 +859,24 @@ export const RULES: Rule[] = [
           agentType: "interview",
           title: `${x.missed} of ${x.closed} interview-time offers in 7 days were not taken up`,
           detail: { closed: x.closed, missed: x.missed },
+        },
+      ];
+    },
+  },
+  {
+    id: "interview.round_without_time",
+    element: "hitl",
+    severity: "critical",
+    description: `A round that did not happen, or whose times the panel kept turning down, has had no time booked or on offer for more than ${HEALTH.roundWithoutTimeHours} hours — the candidate is waiting and the hiring SLA slips. Book it from the hiring desk chat or the Interviews page.`,
+    evaluate: async (orgId) => {
+      const { roundsWithoutTime } = await import("@/lib/round-followups.server");
+      const r = await roundsWithoutTime(orgId, HEALTH.roundWithoutTimeHours);
+      if (!r.length) return [];
+      return [
+        {
+          agentType: "interview",
+          title: `${r.length} interview round${r.length === 1 ? " has" : "s have"} no agreed time`,
+          detail: { rounds: r.length, candidates: r.map((x) => x.full_name ?? "?").slice(0, 10) },
         },
       ];
     },

@@ -658,6 +658,64 @@ describe("interview confirmations", () => {
     )) as unknown as { n: number }[];
     expect(conf.REOFFER_LIMIT).toBe(2);
     expect(n).toBe(1);
+    // The stop is owned: it is recorded so the round is chased until booked.
+    const [{ u }] = (await db.execute(
+      sql`select count(*)::int u from agent_events where subject_id = ${app} and type = 'interview.time_unagreed'`,
+    )) as unknown as { u: number }[];
+    expect(u).toBe(1);
+  });
+
+  test("rejections from before the round last did not happen do not count toward the cap", async () => {
+    await db.execute(
+      sql`delete from agent_events where subject_id = ${app} and type in ('interview.panel_times_rejected', 'interview.time_unagreed', 'interview.missed')`,
+    );
+    const reject = async (days: number[]) => {
+      const r = await offerTwo(days);
+      const tok = await tokensOf(r.offerId);
+      await conf.answerConfirmation(tok[lead]!, { accept: true, okSlots: [r.slots[0]!] });
+      await conf.answerConfirmation(tok[second]!, { accept: true, okSlots: [r.slots[1]!] });
+    };
+    await reject([54, 55]);
+    const { emitAgentEvent } = await import("../src/server/agents/events");
+    await emitAgentEvent({
+      orgId,
+      type: "interview.missed",
+      subjectType: "application",
+      subjectId: app,
+      actorUserId: null,
+      payload: { level: 1, outcome: "cancelled" },
+    });
+    await reject([56, 57]);
+    const [{ n, u }] = (await db.execute(
+      sql`select count(*) filter (where type = 'interview.panel_times_rejected')::int n,
+                 count(*) filter (where type = 'interview.time_unagreed')::int u
+            from agent_events where subject_id = ${app}`,
+    )) as unknown as { n: number; u: number }[];
+    expect(n).toBe(2); // the coordinator was asked again
+    expect(u).toBe(0); // not stopped
+  });
+
+  test("a same-day time the sole panellist suggests still goes to the candidate", async () => {
+    const r = await offers.offerSlotsCore(
+      orgId,
+      { userId, runId: null },
+      {
+        applicationId: app,
+        level: 1,
+        interviewerEmail: lead,
+        slots: [inDays(40, 9).toISOString(), inDays(41, 9).toISOString()],
+        durationMins: 60,
+        mode: "online",
+      },
+    );
+    const tok = await tokensOf(r.offerId);
+    // 7 hours away: under the 12-hour planning lead, over the 2-hour pick lead.
+    const soon = new Date(Math.ceil((Date.now() + 7 * 3600_000) / 900_000) * 900_000).toISOString();
+    await conf.answerConfirmation(tok[lead]!, { accept: false, okSlots: [], suggestedAt: soon });
+    const o = await offerOf(r.offerId);
+    expect(o.status).toBe("offered");
+    expect(o.slots.map((x) => Date.parse(x))).toEqual([Date.parse(soon)]);
+    expect(o.linkEmailedAt).not.toBeNull();
   });
 
   test("silence is never a yes (pure)", () => {
