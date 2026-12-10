@@ -410,6 +410,15 @@ const Command = z.discriminatedUnion("type", [
     reason: z.string().trim().max(500).optional(),
   }),
   z.object({
+    // A hiring decision after interviews, from the chat: select (to the offer
+    // step), another round, hold, or reject — by the people who decide.
+    type: z.literal("decide_candidate"),
+    outcome: z.enum(["select", "next_round", "hold", "reject"]),
+    name: z.string().trim().max(120).optional(),
+    ranks: z.array(z.number().int().min(1).max(50)).max(1).optional(),
+    reason: z.string().trim().max(500).optional(),
+  }),
+  z.object({
     // A booked interview round, from the chat: when it is, move it (time,
     // lead or panel), mark that it did not happen, or cancel it.
     type: z.literal("manage_interview"),
@@ -539,6 +548,7 @@ const SYSTEM = [
   '- Candidates: "show me the candidates / the list", "who is shortlisted?", "who is in L1?" → {"type":"show_candidates"} with "stage" when they ask about one stage (shortlisted, l1, …); the system posts the list with names. "Any other / more matching CVs in the pool?", "rescan / search / check the pool", "find more candidates like X" → {"type":"search_pool"}; the system searches the talent pool for people not yet in this role\'s pipeline. Right after a pool search, "add them", "add Priya and Arun", "add all" → {"type":"add_from_pool"} with "names" (as they said them) or "all":true. Never answer these from FACTS counts and never send the person to another page instead; never treat a pool search as a re-score.',
   '- Going back a step: "re-score the candidates" → {"type":"go_back","step":"rescore"}; "send Meera back to screening", "move candidate 2 back to shortlisted", "undo the rejection of Ravi", "bring her back to L1" → {"type":"go_back","step":"move_candidate"} with "name" or "ranks":[n] and "toStage" (one of sourced, applied, ai_screened, shortlisted, l1, l2, l3, reserve — "screening" is "applied", undoing a rejection is "shortlisted" unless they say otherwise). Add "reason":"<their words>" when they say why; when the desk has just asked why and they answer, it is the same go_back command with "reason" and the details from the conversation. Never feedback.',
   '- An AI screening call that FACTS shows is already arranged: "when is the call?" → {"type":"manage_call","action":"when"}; "call now", "call her now", "move the call to Friday 3 pm", "she is unavailable tomorrow, call on Thursday" → {"type":"manage_call","action":"move","when":"now" or "YYYY-MM-DD HH:mm" in the organisation\'s time (NOW gives today)}; "cancel the call" → {"type":"manage_call","action":"cancel"}. Add "name" when they name the candidate and "reason" with their words. With no call arranged, calling is call_candidate.',
+  '- A hiring decision on a candidate who has been interviewed: "select Vishal", "go ahead with Vishal", "make Vishal an offer" → {"type":"decide_candidate","outcome":"select"}; "one more round for Vishal", "move him to L3" (forward, after interviews) → {"type":"decide_candidate","outcome":"next_round"}; "put Vishal on hold" → {"type":"decide_candidate","outcome":"hold"}; "reject Vishal", "not moving ahead with him" → {"type":"decide_candidate","outcome":"reject"}. Add "name" and "reason" with their words. Moving back a step is go_back, never this.',
   '- An interview round (L1, L2, L3): "when is Sweatha\'s L2?" → {"type":"manage_interview","action":"when"}; "move Sweatha\'s L2 to Friday 3 pm", "reschedule it with Priya and Ravi", "change the panel to Priya" → {"type":"manage_interview","action":"move","when":"YYYY-MM-DD HH:mm" in the organisation\'s time (only when they gave a time),"interviewer":"the lead they named","panel":["the others they named"]}; "the L2 did not happen", "she did not turn up", "the panel did not join" → {"type":"manage_interview","action":"not_held","outcome":"candidate_no_show"|"interviewer_unavailable"|"cancelled"}; "cancel the interview" → {"type":"manage_interview","action":"cancel"}. Add "name" for the candidate, "level" when they say the round, and "reason" with their words. Interviews are never manage_call.',
   '- "call again", "do the screening call again", "redo the AI call", "phone Meera", "call candidate 2" → {"type":"call_candidate"} with "name" when they name the candidate (as they said it) or "ranks":[n] for a rank — never feedback, even when OPEN REQUESTS lists something: the system arranges an AI phone screening call. Add "reason":"<their words>" when they say why. When the desk has just asked why a call should be repeated and they answer, that is the same command with "reason" (and the name from the conversation).',
   '- When the person delegates a detail to you or to the market ("as per market needs", "you decide", "what does the market say?", "pick it up from research") → {"type":"research","fields":[...]} with the fields they delegated: "skills", "experience" and/or "budget". (JD details are not a research command — for those set researchRole true as above.) When OPEN PROPOSAL is yes and they agree ("ok", "yes", "use these", "go ahead") → {"type":"accept"}.',
@@ -2033,6 +2043,10 @@ async function handleUserMessageInner(
   }
   if (cmd.type === "manage_call") {
     await manageCallFromDesk(conv, userId, cmd);
+    return;
+  }
+  if (cmd.type === "decide_candidate") {
+    await decideCandidateFromDesk(conv, userId, cmd);
     return;
   }
   if (cmd.type === "manage_interview") {
@@ -5794,6 +5808,196 @@ export async function manageCallFromDesk(
  * asked) the one the role's latest screening call was with. Says why when none or
  * several match, and returns null.
  */
+/**
+ * A hiring decision from the chat (RCA REQ-2026-003: Vishal's L3 was scored on
+ * 3 December and nobody could move him from the thread). Only the people who
+ * decide — the hiring manager, the HR head or the CBO. When the Evaluation
+ * agent's hiring-decision request is open, the chat answers it as the person
+ * (agreeing approves it; deciding otherwise declines it with the reason and
+ * applies the person's decision); with none open the same effects apply:
+ * select → noted and handed to the Offer step (hiring.selected), next round →
+ * the next interview level (the Interview coordinator arranges it), hold or
+ * reject → the stage, with the reason. Audited either way.
+ */
+export async function decideCandidateFromDesk(
+  conv: Conversation,
+  userId: string,
+  cmd: {
+    outcome: "select" | "next_round" | "hold" | "reject";
+    name?: string | undefined;
+    ranks?: number[] | undefined;
+    reason?: string | undefined;
+  },
+): Promise<void> {
+  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  if (!conv.requisitionId) {
+    await say("Choose or create the role first.");
+    return;
+  }
+  const { assertRole, activeOrgOf } = await import("@/lib/auth.middleware");
+  try {
+    await assertRole(userId, conv.orgId, ["hiring_manager", "hr_head", "president_cbo"]);
+  } catch {
+    await say("Only the hiring manager, the HR head or the CBO can make a hiring decision.");
+    return;
+  }
+  const org = await activeOrgOf(userId);
+  if (!org || org.orgId !== conv.orgId) {
+    await say("You are not a member of this organisation any more.");
+    return;
+  }
+  const app = await pickCandidate(conv, cmd, say);
+  if (!app) return;
+  const reason = cmd.reason?.trim() || "";
+  if ((cmd.outcome === "reject" || cmd.outcome === "hold") && !reason) {
+    await say(
+      `Why ${cmd.outcome === "reject" ? "is " + app.name + " not moving ahead" : "put " + app.name + " on hold"}? The reason is kept on their record.`,
+    );
+    return;
+  }
+  const { interviews } = await import("@db/schema");
+  const [row] = await db
+    .select({ stage: applications.stage, candidateId: applications.candidateId })
+    .from(applications)
+    .where(and(eq(applications.id, app.id), eq(applications.orgId, conv.orgId)))
+    .limit(1);
+  const { STAGE_LABEL } = await import("@/lib/lifecycle");
+  const stage = (row?.stage ?? "") as Stage;
+  const m = /^l(\d)$/.exec(stage);
+  if (!row || !m) {
+    await say(
+      `${app.name} is at ${STAGE_LABEL[stage] ?? stage}, not in an interview round — a hiring decision is made after their interviews.`,
+    );
+    return;
+  }
+  const level = Number(m[1]);
+  const live = await db
+    .select({ level: interviews.level })
+    .from(interviews)
+    .where(
+      and(
+        eq(interviews.orgId, conv.orgId),
+        eq(interviews.applicationId, app.id),
+        inArray(interviews.status, ["pending_scheduling", "scheduled", "rescheduled"]),
+      ),
+    )
+    .limit(1);
+  if (live.length && cmd.outcome !== "reject" && cmd.outcome !== "hold") {
+    await say(
+      `${app.name}'s L${live[0]!.level} is still booked or being arranged. Decide after it, or say "the L${live[0]!.level} did not happen" first.`,
+    );
+    return;
+  }
+  const actor = { orgId: conv.orgId, userId, memberEmail: org.memberEmail };
+  const audit = (detail: Record<string, unknown>) =>
+    writeAudit({
+      actor: `user:${userId}`,
+      actorUserId: userId,
+      orgId: conv.orgId,
+      action: "desk.hiring_decision",
+      entityType: "application",
+      entityId: app.id,
+      detail: {
+        via: "hiring_desk",
+        conversation_id: conv.id,
+        outcome: cmd.outcome,
+        reason,
+        ...detail,
+      },
+    });
+  // The Evaluation agent's open request, if any: answered, never left hanging.
+  const [task] = await db
+    .select({ id: agentTasks.id, action: agentTasks.proposedAction })
+    .from(agentTasks)
+    .where(
+      and(
+        eq(agentTasks.orgId, conv.orgId),
+        eq(agentTasks.status, "open"),
+        sql`${agentTasks.proposedAction} #>> '{args,subject,type}' = 'hiring_decision'`,
+        sql`${agentTasks.proposedAction} #>> '{args,subject,applicationId}' = ${app.id}`,
+      ),
+    )
+    .limit(1);
+  const recommended = (task?.action as { args?: { subject?: { recommendation?: string } } } | null)
+    ?.args?.subject?.recommendation;
+  const { resolveTask } = await import("../agents/runtime.server");
+  try {
+    if (task && recommended === cmd.outcome) {
+      await resolveTask({
+        orgId: conv.orgId,
+        taskId: task.id,
+        userId,
+        decision: { status: "approved", comment: reason || undefined },
+      });
+      await audit({ taskId: task.id, agreed: true });
+      await say(
+        `Done — ${app.name}: ${OUTCOME_SAID[cmd.outcome]}, as the Evaluation agent recommended.${cmd.outcome === "select" ? " The Offer step takes it from here." : ""}`,
+      );
+      return;
+    }
+    if (task)
+      await resolveTask({
+        orgId: conv.orgId,
+        taskId: task.id,
+        userId,
+        decision: {
+          status: "rejected",
+          reason: `Decided from the hiring desk: ${OUTCOME_SAID[cmd.outcome]}${reason ? ` — ${reason}` : ""}`,
+        },
+      });
+    const pipeline = await import("@/lib/pipeline.server");
+    if (cmd.outcome === "select") {
+      await pipeline.addCandidateNoteCore(actor, {
+        candidateId: row.candidateId,
+        body: `Hiring decision: SELECT (hiring desk).${reason ? ` ${reason}` : ""}`,
+      });
+      const { emitAgentEvent } = await import("../agents/events");
+      await emitAgentEvent({
+        orgId: conv.orgId,
+        type: "hiring.selected",
+        subjectType: "application",
+        subjectId: app.id,
+        actorUserId: userId,
+        payload: { rationale: reason || "Selected from the hiring desk." },
+      });
+    } else if (cmd.outcome === "next_round") {
+      if (level >= 3) {
+        await say(`${app.name} has had L${level}, the last round. Select, hold or reject them.`);
+        return;
+      }
+      await pipeline.moveStageCore(actor, {
+        applicationId: app.id,
+        toStage: `l${level + 1}` as Stage,
+        reason: reason || `Moved to L${level + 1} from the hiring desk`,
+      });
+    } else {
+      await pipeline.moveStageCore(actor, {
+        applicationId: app.id,
+        toStage: cmd.outcome === "reject" ? "rejected" : "on_hold",
+        reason,
+      });
+    }
+  } catch (e) {
+    await say((e as Error).message);
+    return;
+  }
+  await audit({ taskId: task?.id ?? null, agreed: false });
+  await say(
+    cmd.outcome === "select"
+      ? `Done — ${app.name} is selected. The Offer step takes it from here.`
+      : cmd.outcome === "next_round"
+        ? `Done — ${app.name} moves to L${level + 1}; the Interview coordinator arranges it with the panel.`
+        : `Done — ${app.name} is ${OUTCOME_SAID[cmd.outcome]}. The reason is on their record.`,
+  );
+}
+
+const OUTCOME_SAID = {
+  select: "selected",
+  next_round: "another round",
+  hold: "on hold",
+  reject: "not moving ahead",
+} as const;
+
 /**
  * A booked interview round, from the chat (RCA REQ-2026-003: a person stuck
  * with a round nobody could move from the thread). Same roles as the

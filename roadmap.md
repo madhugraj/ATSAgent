@@ -48,7 +48,7 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 ## Interviews from the hiring desk chat (2026-12-10)
 
-- Shipped: the chat answers when a round is, moves it (time, lead, panel) with the person's reason, records a round that did not happen, and cancels — through the Interviews page's cores. Next: forward hiring decisions from the chat (move to offer / reject, by the people who decide).
+- Shipped: the chat answers when a round is, moves it (time, lead, panel) with the person's reason, records a round that did not happen, and cancels — through the Interviews page's cores. Forward hiring decisions followed the same day (select / next round / hold / reject, by the people who decide).
 
 ## Interview scheduling guards (2026-12-10, RCA REQ-2026-003)
 
