@@ -677,14 +677,20 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     await import("./slot-offers.server");
   let common = commonTimes(c.times, rows);
   let fromSuggestion = false;
+  const tooSoon: string[] = [];
   if (!common.length) {
     // A time the panel suggested and every one of them agrees to is their yes —
     // offer it to the candidate rather than asking the panel all over again.
     const { assertAfterEarlierRounds } = await import("./calendar-availability.server");
-    const soonest = Date.now() + SLOT_OFFER.leadHours * 3600_000;
+    // The panel's own time needs only the candidate's pick lead, not the
+    // coordinator's planning lead: a same-day time the panel offers still goes.
+    const soonest = Date.now() + SLOT_OFFER.pickLeadHours * 3600_000;
     const ok: string[] = [];
     for (const t of agreedSuggestions(rows)) {
-      if (Date.parse(t) < soonest) continue;
+      if (Date.parse(t) < soonest) {
+        tooSoon.push(t);
+        continue;
+      }
       try {
         await assertAfterEarlierRounds(orgId, c.applicationId, c.level, [new Date(t)]);
         ok.push(t);
@@ -774,24 +780,44 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     .where(eq(interviewSlotOffers.id, offerId))
     .limit(1);
   // Re-offers are bounded: once the panel has turned down REOFFER_LIMIT offers
-  // for this round, a person picks the time instead of the coordinator going
-  // round again (each re-offer e-mails the whole panel).
-  // Counted from the panel's own rejections (offers replaced by a newer offer
-  // are cancelled too, but were never turned down), this one included.
+  // for this attempt at the round, a person picks the time instead of the
+  // coordinator going round again (each re-offer e-mails the whole panel).
+  // Counted from the panel's own rejections since the round last did not
+  // happen (an earlier attempt's rejections do not count), this one included.
+  // A time the panel suggested keeps the coordinator going: it starts there.
   const [{ n: before } = { n: 0 }] = (await db.execute(sql`
-    select count(*)::int n from agent_events
-    where org_id = ${orgId} and type = 'interview.panel_times_rejected'
-      and subject_type = 'application' and subject_id = ${c.applicationId}
-      and (payload->>'level')::int = ${c.level}
-      and created_at > now() - interval '7 days'`)) as unknown as { n: number }[];
+    select count(*)::int n from agent_events e
+    where e.org_id = ${orgId} and e.type = 'interview.panel_times_rejected'
+      and e.subject_type = 'application' and e.subject_id = ${c.applicationId}
+      and (e.payload->>'level')::int = ${c.level}
+      and e.created_at > now() - interval '7 days'
+      and e.created_at > coalesce((
+        select max(m.created_at) from agent_events m
+         where m.org_id = e.org_id and m.type = 'interview.missed'
+           and m.subject_type = 'application' and m.subject_id = e.subject_id
+           and (m.payload->>'level')::int = ${c.level}), '-infinity')`)) as unknown as {
+    n: number;
+  }[];
   const turnedDown = before + 1;
-  if (turnedDown >= REOFFER_LIMIT) {
+  const tooSoonSaid = tooSoon.length
+    ? ` The panel's own time ${tooSoon.map((t) => localWhen(new Date(t), tz)).join(", ")} is under ${SLOT_OFFER.pickLeadHours} hours away, too close to give the candidate notice.`
+    : "";
+  if (turnedDown >= REOFFER_LIMIT && !suggested.length) {
     await tellDesk(
       orgId,
       c.applicationId,
       (cand) =>
-        `The panel has turned down ${turnedDown} sets of L${c.level} times for ${cand} (${said}). The coordinator stops offering: pick the time with the panel and book it on Interviews.`,
+        `The panel has turned down ${turnedDown} sets of L${c.level} times for ${cand} (${said}).${tooSoonSaid} The coordinator stops offering; the people who decide are reminded until it is booked. Book it here: "book ${cand}'s L${c.level} on <day> <time> with <panelist>".`,
     );
+    const { emitAgentEvent } = await import("../server/agents/events");
+    await emitAgentEvent({
+      orgId,
+      type: "interview.time_unagreed",
+      subjectType: "application",
+      subjectId: c.applicationId,
+      actorUserId: null,
+      payload: { offerId, level: c.level, said },
+    });
     return;
   }
   const { emitAgentEvent } = await import("../server/agents/events");
@@ -814,7 +840,7 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     orgId,
     c.applicationId,
     (cand) =>
-      `No proposed L${c.level} time suits the whole panel for ${cand} (${said}). The times were not sent to the candidate; the Interview coordinator offers new ones${suggested.length ? ", starting from the panel's suggestions" : ""}.`,
+      `No proposed L${c.level} time suits the whole panel for ${cand} (${said}).${tooSoonSaid} The times were not sent to the candidate; the Interview coordinator offers new ones${suggested.length ? ", starting from the panel's suggestions" : ""}.`,
   );
 }
 
