@@ -46,6 +46,10 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## Interviews from the hiring desk chat (2026-12-10)
+
+- Shipped: the chat answers when a round is, moves it (time, lead, panel) with the person's reason, records a round that did not happen, and cancels — through the Interviews page's cores. Next: forward hiring decisions from the chat (move to offer / reject, by the people who decide).
+
 ## Interview scheduling guards (2026-12-10, RCA REQ-2026-003)
 
 - Shipped: one live coordinator run per application (migration 0130), no double booking per level, re-offer cap (2 a week, then a person picks), panel agreement needs answers, brief dedupe per time, escalations skip the round's own people, daily decision-waiting chase, unconfirmed-candidate alert 3 hours before, three health rules, Interview coordinator 2.9.0 with an eval that verifies no second live round.
