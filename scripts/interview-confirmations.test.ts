@@ -716,6 +716,16 @@ describe("interview confirmations", () => {
     expect(o.status).toBe("offered");
     expect(o.slots.map((x) => Date.parse(x))).toEqual([Date.parse(soon)]);
     expect(o.linkEmailedAt).not.toBeNull();
+
+    // The candidate takes it: the panel's own time is their yes, so the
+    // candidate's invite goes out without asking the panel again.
+    await offers.chooseSlot(o.token, soon);
+    const [b] = (await db.execute(
+      sql`select k.state from interview_confirmations k
+            join interview_slot_offers x on x.interview_id = k.interview_id
+           where x.id = ${r.offerId} and k.party = 'panelist' and k.state <> 'superseded'`,
+    )) as unknown as { state: string }[];
+    expect(b?.state).toBe("accepted");
   });
 
   test("silence is never a yes (pure)", () => {

@@ -145,26 +145,22 @@ export async function panelistConfirmation(
   return { token, state, created: true };
 }
 
-/** Did this panelist suggest this very time for the round? */
+/** Did this panelist suggest this very time for the round (on it or on an offer for it)? */
 async function suggestedThis(
   orgId: string,
   interviewId: string,
   email: string,
   at: Date,
 ): Promise<boolean> {
-  const [x] = await db
-    .select({ id: interviewConfirmations.id })
-    .from(interviewConfirmations)
-    .where(
-      and(
-        eq(interviewConfirmations.orgId, orgId),
-        eq(interviewConfirmations.interviewId, interviewId),
-        eq(interviewConfirmations.email, email),
-        eq(interviewConfirmations.suggestedAt, at),
-      ),
-    )
+  // Suggested on this round, or on an offer for it (declining the listed
+  // times and naming this one) — either way it is their own time.
+  const [i] = await db
+    .select({ applicationId: interviews.applicationId, level: interviews.level })
+    .from(interviews)
+    .where(and(eq(interviews.id, interviewId), eq(interviews.orgId, orgId)))
     .limit(1);
-  return Boolean(x);
+  if (!i) return false;
+  return (await ownSuggestions(orgId, i.applicationId, i.level, email)).has(at.getTime());
 }
 
 /** Did this panelist accept an offer for this round that included this time? */
