@@ -677,6 +677,16 @@ export const markInterviewOutcomeCore = createServerOnlyFn(async function markIn
   ctx: { orgId: string; userId: string; email: string },
   data: z.infer<typeof OutcomeInput>,
 ): Promise<{ ok: true }> {
+  const r = await markInterviewOutcomeCoreImpl(ctx, data);
+  const { touchRound } = await import("./round-negotiation.server");
+  await touchRound(ctx.orgId, { interviewId: data.interviewId });
+  return r;
+});
+
+async function markInterviewOutcomeCoreImpl(
+  ctx: { orgId: string; userId: string; email: string },
+  data: z.infer<typeof OutcomeInput>,
+): Promise<{ ok: true }> {
   const [r] = await db
     .select({
       id: interviews.id,
@@ -723,7 +733,7 @@ export const markInterviewOutcomeCore = createServerOnlyFn(async function markIn
     missed,
   );
   return { ok: true };
-});
+}
 
 /**
  * Record a booked round that did not (or will not) happen, tell the hiring
@@ -1024,7 +1034,10 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
   ctx: { orgId: string; actor: string; moveBooked?: boolean },
   data: ScheduleData,
 ): Promise<Awaited<ReturnType<typeof scheduleInterviewCoreImpl>>> {
-  return scheduleInterviewCoreImpl(ctx, data);
+  const r = await scheduleInterviewCoreImpl(ctx, data);
+  const { touchRound } = await import("./round-negotiation.server");
+  await touchRound(ctx.orgId, { applicationId: data.applicationId, level: data.level });
+  return r;
 });
 
 async function scheduleInterviewCoreImpl(
