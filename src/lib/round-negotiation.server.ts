@@ -208,7 +208,14 @@ export function deriveNegotiation(x: {
           lastCall,
         },
         nextStep: "candidate picks a time",
-        nextStepDue: x.offer.expiresAt,
+        // Worked back from the slot: the candidate must pick 2 hours before
+        // the earliest time, or the offer's expiry if sooner.
+        nextStepDue: new Date(
+          Math.min(
+            x.offer.expiresAt.getTime(),
+            Math.min(...(x.offer.slots ?? []).map((t) => Date.parse(t))) - 2 * HOUR,
+          ),
+        ),
         since,
         note: "The panel agreed; the candidate has been offered the times.",
       };
@@ -403,6 +410,7 @@ async function save(orgId: string, applicationId: string, level: number, d: Deri
     openedAt,
     closedAt: ended ? (prev?.closedAt ?? new Date(now)) : null,
     history,
+    ...(prev && prev.nextStep === d.nextStep ? {} : { nudges: 0, nudgedAt: null }),
     updatedAt: new Date(now),
   };
   await db

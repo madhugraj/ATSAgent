@@ -142,3 +142,138 @@ describe("deriveNegotiation", () => {
     );
   });
 });
+
+const { nudgeDue, driveNegotiations, ESCALATE_AFTER_HOURS } =
+  await import("../src/lib/round-negotiation-drive.server");
+
+describe("escalation ladder (pure)", () => {
+  const rec = (o: Record<string, unknown> = {}) =>
+    ({
+      status: "seeking",
+      nextStepDue: new Date(now - H),
+      targetBy: new Date(now + 20 * H),
+      nudges: 0,
+      nudgedAt: null,
+      closedAt: null,
+      candidate: {},
+      ...o,
+    }) as never;
+  test("not yet due, or closed: nothing", () => {
+    expect(nudgeDue(rec({ nextStepDue: new Date(now + H) }), now)).toBeNull();
+    expect(nudgeDue(rec({ closedAt: new Date(now) }), now)).toBeNull();
+  });
+  test("rung 1 is the step's own owner acting again", () => {
+    expect(nudgeDue(rec(), now)).toEqual({ rung: 1, act: "ask_coordinator" });
+    expect(nudgeDue(rec({ status: "panel_agreed", candidate: { via: "email" } }), now)).toEqual({
+      rung: 1,
+      act: "call_candidate",
+    });
+    expect(nudgeDue(rec({ status: "panel_agreed", candidate: { via: "call" } }), now)).toEqual({
+      rung: 1,
+      act: "tell_desk",
+    });
+    expect(nudgeDue(rec({ status: "handed_off" }), now)).toEqual({ rung: 1, act: "tell_owner" });
+  });
+  test("rung 2 after the escalation wait or once the target passed; then daily", () => {
+    const one = { nudges: 1, nudgedAt: new Date(now - H) };
+    expect(nudgeDue(rec(one), now)).toBeNull();
+    expect(
+      nudgeDue(rec({ ...one, nudgedAt: new Date(now - ESCALATE_AFTER_HOURS * H) }), now),
+    ).toEqual({
+      rung: 2,
+      act: "tell_owner",
+    });
+    expect(nudgeDue(rec({ ...one, targetBy: new Date(now - 1) }), now)?.rung).toBe(2);
+    expect(nudgeDue(rec({ nudges: 2, nudgedAt: new Date(now - 23 * H) }), now)).toBeNull();
+    expect(nudgeDue(rec({ nudges: 2, nudgedAt: new Date(now - 24 * H) }), now)?.rung).toBe(3);
+  });
+});
+
+describe("escalation ladder on a real round", () => {
+  test("an overdue round asks the coordinator, then tells the decider, once per rung", async () => {
+    const { db } = await import("../src/server/db");
+    const { sql } = await import("drizzle-orm");
+    const s = await import("../drizzle/schema");
+    const { refreshNegotiation } = await import("../src/lib/round-negotiation.server");
+    const { emitAgentEvent } = await import("../src/server/agents/events");
+    const stamp = Date.now();
+    const [org] = await db
+      .insert(s.organizations)
+      .values({ name: "Ladder", slug: `ladder-${stamp}`, status: "active" })
+      .returning({ id: s.organizations.id });
+    const orgId = org!.id;
+    const [u] = await db
+      .insert(s.users)
+      .values({ email: `raiser-${stamp}@x.test` })
+      .returning({ id: s.users.id });
+    try {
+      const [req] = await db
+        .insert(s.requisitions)
+        .values({
+          orgId,
+          code: `LD${stamp}`,
+          title: "AI Intern",
+          status: "approved",
+          createdBy: u!.id,
+        } as never)
+        .returning({ id: s.requisitions.id });
+      const [cand] = await db
+        .insert(s.candidates)
+        .values({ orgId, fullName: "Stuck Person", email: `stuck-${stamp}@cand.local` })
+        .returning({ id: s.candidates.id });
+      const [app] = await db
+        .insert(s.applications)
+        .values({ orgId, requisitionId: req!.id, candidateId: cand!.id, stage: "l2" as never })
+        .returning({ id: s.applications.id });
+      const appId = app!.id;
+      await emitAgentEvent({
+        orgId,
+        type: "interview.missed",
+        subjectType: "application",
+        subjectId: appId,
+        actorUserId: null,
+        payload: { level: 2, outcome: "cancelled" },
+      });
+      await db.execute(
+        sql`update agent_events set created_at = now() - interval '5 hours' where subject_id = ${appId}`,
+      );
+      const d = await refreshNegotiation(orgId, appId, 2);
+      expect(d?.status).toBe("seeking");
+
+      // Rung 1: the coordinator is asked; not twice.
+      expect(await driveNegotiations(orgId)).toBe(1);
+      expect(await driveNegotiations(orgId)).toBe(0);
+      const [{ asked }] = (await db.execute(
+        sql`select count(*)::int asked from agent_events where subject_id = ${appId} and type = 'interview.time_needed'`,
+      )) as unknown as { asked: number }[];
+      expect(asked).toBe(1);
+
+      // Rung 2 after the wait: the decider (the role's raiser here) is e-mailed.
+      await db.execute(
+        sql`update round_negotiations set nudged_at = now() - interval '3 hours' where application_id = ${appId}`,
+      );
+      expect(await driveNegotiations(orgId)).toBe(1);
+      const mails = (await db.execute(
+        sql`select to_email from email_outbox where application_id = ${appId} and idempotency_key like 'negotiation-overdue:%'`,
+      )) as unknown as { to_email: string }[];
+      expect(mails.map((m) => m.to_email)).toContain(`raiser-${stamp}@x.test`);
+      const [n] = await db
+        .select()
+        .from(s.roundNegotiations)
+        .where(sql`application_id = ${appId}`);
+      expect(n!.nudges).toBe(2);
+      expect(n!.history.some((h) => h.note.startsWith("Overdue (rung 2)"))).toBe(true);
+
+      // A refresh with the same step keeps the ladder; a new step resets it.
+      await refreshNegotiation(orgId, appId, 2);
+      const [kept] = await db
+        .select()
+        .from(s.roundNegotiations)
+        .where(sql`application_id = ${appId}`);
+      expect(kept!.nudges).toBe(2);
+    } finally {
+      await db.delete(s.organizations).where(sql`id = ${orgId}`);
+      await db.delete(s.users).where(sql`id = ${u!.id}`);
+    }
+  });
+});

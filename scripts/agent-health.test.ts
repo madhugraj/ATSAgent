@@ -1697,6 +1697,43 @@ describe("round without a time", () => {
   });
 });
 
+describe("negotiation overdue", () => {
+  test("a round still overdue after escalation is critical; clears once it moves", async () => {
+    const { requisitions, candidates, applications, roundNegotiations } =
+      await import("../drizzle/schema");
+    const [req] = await db
+      .insert(requisitions)
+      .values({ orgId, code: `H-N-${stamp}`, title: "Neg Test", status: "approved" } as never)
+      .returning({ id: requisitions.id });
+    const [cand] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: "Overdue", email: `od-${stamp}@cand.local` })
+      .returning({ id: candidates.id });
+    const [app] = await db
+      .insert(applications)
+      .values({ orgId, requisitionId: req!.id, candidateId: cand!.id, stage: "l2" as never })
+      .returning({ id: applications.id });
+    await db.insert(roundNegotiations).values({
+      orgId,
+      applicationId: app!.id,
+      level: 2,
+      status: "seeking",
+      nextStep: "coordinator offers times",
+      nextStepDue: new Date(Date.now() - 5 * 3600_000),
+      nudges: 2,
+    });
+    const rule = async () => (await open()).find((i) => i.rule === "interview.negotiation_overdue");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "interview", severity: "critical" });
+    await db
+      .update(roundNegotiations)
+      .set({ nudges: 0, nextStepDue: new Date(Date.now() + 3600_000) })
+      .where(eq(roundNegotiations.applicationId, app!.id));
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+  });
+});
+
 describe("panel liberty", () => {
   test("a scorecard proposal left undecided is flagged; cleared once decided", async () => {
     const { planChangeProposals, requisitions } = await import("../drizzle/schema");
