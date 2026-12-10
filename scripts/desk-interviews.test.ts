@@ -153,7 +153,24 @@ describe("interviews from the hiring desk", () => {
     expect(await last()).toMatch(/did not go ahead\. The Interview coordinator offers new times/);
     expect((await round()).status).not.toMatch(/^(scheduled|rescheduled)$/);
     await desk.manageInterviewFromDesk(conv as never, userId, { action: "when", name: "Sweatha" });
-    expect(await last()).toMatch(/has no booked interview/);
+    expect(await last()).toMatch(/has no booked interview\. To book one, tell me the time/);
+  });
+
+  test("book: with nothing booked, a time books the round afresh with that level's people", async () => {
+    const d = new Date(Date.now() + 5 * 86_400_000);
+    const when = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} 11:00`;
+    await desk.manageInterviewFromDesk(conv as never, userId, {
+      action: "move",
+      name: "Sweatha",
+      when,
+      reason: "the 4 Dec round did not happen",
+    });
+    expect(await last()).toMatch(/^Booked Sweatha Test's L2 for .* with Priya Raman, Ravi Kumar\./);
+    const live = await db
+      .select({ id: s.interviews.id, status: s.interviews.status })
+      .from(s.interviews)
+      .where(and(eq(s.interviews.applicationId, appId), eq(s.interviews.level, 2)));
+    expect(live.filter((r) => r.status === "scheduled")).toHaveLength(1);
   });
 
   test("only TA, the HR head or the CBO", async () => {
