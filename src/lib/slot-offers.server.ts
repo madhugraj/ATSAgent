@@ -669,6 +669,8 @@ async function bookOfferSlot(
           channel.by === "phone"
             ? "candidate (chose the time on an AI scheduling call)"
             : "candidate (chose the time)",
+        // A round still booked at this level moves to the chosen time.
+        moveBooked: true,
       },
       {
         applicationId: offer.applicationId,

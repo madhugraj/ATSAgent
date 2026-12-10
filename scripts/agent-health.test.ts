@@ -2363,3 +2363,104 @@ describe("AI pay calls (negotiation_call)", () => {
     await db.delete(requisitions).where(eq(requisitions.id, q!.id));
   });
 });
+
+describe("interview follow-ups (RCA REQ-2026-003)", () => {
+  async function roleWith(stage: string, tag: string) {
+    const { applications, candidates, requisitions } = await import("../drizzle/schema");
+    const [req] = await db
+      .insert(requisitions)
+      .values({
+        orgId,
+        code: `H-RCA-${tag}-${stamp}`,
+        title: `RCA ${tag}`,
+        status: "approved",
+      } as never)
+      .returning({ id: requisitions.id });
+    const [cand] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: `RCA ${tag}`, email: `rca-${tag}-${stamp}@cand.local` } as never)
+      .returning({ id: candidates.id });
+    const [app] = await db
+      .insert(applications)
+      .values({ orgId, requisitionId: req!.id, candidateId: cand!.id, stage } as never)
+      .returning({ id: applications.id });
+    return { req: req!.id, cand: cand!.id, app: app!.id };
+  }
+  async function drop(x: { req: string; cand: string }) {
+    const { candidates, requisitions } = await import("../drizzle/schema");
+    await db.delete(requisitions).where(eq(requisitions.id, x.req));
+    await db.delete(candidates).where(eq(candidates.id, x.cand));
+  }
+
+  test("a round long past with no outcome (even when re-scheduled) is critical; marking it clears it", async () => {
+    const { interviews } = await import("../drizzle/schema");
+    const x = await roleWith("l2", "stale");
+    const [iv] = await db
+      .insert(interviews)
+      .values({
+        orgId,
+        applicationId: x.app,
+        level: 2,
+        interviewerEmail: "lead@x.test",
+        scheduledAt: new Date(Date.now() - 3 * 86_400_000),
+        status: "rescheduled",
+      } as never)
+      .returning({ id: interviews.id });
+    const rule = async () =>
+      (await open()).find((i) => i.rule === "interview.round_outcome_missing");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "interview", severity: "critical" });
+    await db.update(interviews).set({ status: "cancelled" }).where(eq(interviews.id, iv!.id));
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+    await drop(x);
+  });
+
+  test("a scored last round with nothing next for days waits on a decision", async () => {
+    const { interviews, evaluations } = await import("../drizzle/schema");
+    const x = await roleWith("l3", "decide");
+    const [iv] = await db
+      .insert(interviews)
+      .values({
+        orgId,
+        applicationId: x.app,
+        level: 3,
+        interviewerEmail: "lead@x.test",
+        scheduledAt: new Date(Date.now() - 4 * 86_400_000),
+        completedAt: new Date(Date.now() - 4 * 86_400_000),
+        status: "completed",
+      } as never)
+      .returning({ id: interviews.id });
+    await db
+      .insert(evaluations)
+      .values({ orgId, applicationId: x.app, interviewId: iv!.id, level: 3 } as never);
+    const rule = async () => (await open()).find((i) => i.rule === "interview.decision_waiting");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "evaluation", severity: "warning" });
+    await drop(x);
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+  });
+
+  test("three offers for one round in a day is the re-offer loop", async () => {
+    const { interviewSlotOffers } = await import("../drizzle/schema");
+    const x = await roleWith("l2", "loop");
+    for (let i = 0; i < 3; i++)
+      await db.insert(interviewSlotOffers).values({
+        orgId,
+        applicationId: x.app,
+        level: 2,
+        status: "cancelled",
+        slots: [new Date(Date.now() + 86_400_000).toISOString()],
+        token: `loop-${stamp}-${i}`,
+        interviewerEmail: "lead@x.test",
+        expiresAt: new Date(Date.now() + 86_400_000),
+      } as never);
+    const rule = async () => (await open()).find((i) => i.rule === "interview.reoffer_loop");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "interview" });
+    await drop(x);
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+  });
+});

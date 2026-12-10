@@ -209,14 +209,13 @@ async function escalateToHr(
   overdue: number,
   step: number,
 ) {
-  const heads = (await db.execute(sql`
-    select distinct u.email from user_roles ur join users u on u.id = ur.user_id
-     where ur.org_id = ${orgId} and ur.role = 'hr_head'
-    union
-    select distinct m.email from org_members m
-     where m.org_id = ${orgId} and m.is_owner and m.email is not null
-       and not exists (select 1 from user_roles x where x.org_id = ${orgId} and x.role = 'hr_head')
-  `)) as unknown as { email: string }[];
+  // HR heads (else owners), never the round's own people — the late panelist
+  // is not the one to escalate to; with nobody left, the role's raiser and
+  // hiring manager (interview-reminders deciders).
+  const { deciders, roundPeople } = await import("./interview-reminders.server");
+  const heads = (
+    await deciders(orgId, r.applicationId, [email, ...(await roundPeople(orgId, r.id))])
+  ).map((e) => ({ email: e }));
   if (!heads.length) return;
   // The round's panel agent, if it read the call: what is at stake.
   const [view] = (await db.execute(sql`

@@ -1017,7 +1017,18 @@ export type ScheduleData = Omit<z.infer<typeof ScheduleInput>, "panel"> & {
 };
 
 export const scheduleInterviewCore = createServerOnlyFn(async function scheduleInterviewCore(
-  ctx: { orgId: string; actor: string },
+  /**
+   * moveBooked: a round already booked at this level is moved to the new time
+   * (the candidate picking from an offer) instead of refused.
+   */
+  ctx: { orgId: string; actor: string; moveBooked?: boolean },
+  data: ScheduleData,
+): Promise<Awaited<ReturnType<typeof scheduleInterviewCoreImpl>>> {
+  return scheduleInterviewCoreImpl(ctx, data);
+});
+
+async function scheduleInterviewCoreImpl(
+  ctx: { orgId: string; actor: string; moveBooked?: boolean },
   data: ScheduleData,
 ) {
   const actor = ctx.actor;
@@ -1114,11 +1125,45 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
       });
     }
   } else {
-    const [created] = await db
-      .insert(interviews)
-      .values({ ...row, orgId: ctx.orgId })
-      .returning({ id: interviews.id });
-    interviewId = created?.id ?? null;
+    // One live round per application and level: the placeholder a passed round
+    // left ("pending scheduling") is filled, never shadowed by a second row; a
+    // round already booked is re-scheduled, not booked twice.
+    const [open] = await db
+      .select({ id: interviews.id, status: interviews.status })
+      .from(interviews)
+      .where(
+        and(
+          eq(interviews.orgId, ctx.orgId),
+          eq(interviews.applicationId, app.id),
+          eq(interviews.level, data.level),
+          inArray(interviews.status, ["pending_scheduling", "scheduled", "rescheduled"]),
+        ),
+      )
+      .limit(1);
+    if (open && open.status !== "pending_scheduling" && ctx.moveBooked)
+      return scheduleInterviewCoreImpl(ctx, {
+        ...data,
+        interviewId: open.id,
+        rescheduleReason:
+          data.rescheduleReason?.trim() || `${actor}: moved to the newly chosen time`,
+      });
+    if (open && open.status !== "pending_scheduling")
+      throw new Error(
+        `L${data.level} is already booked for this candidate — re-schedule that round instead of booking it again.`,
+      );
+    if (open) {
+      await db
+        .update(interviews)
+        .set({ ...row })
+        .where(and(eq(interviews.orgId, ctx.orgId), eq(interviews.id, open.id)));
+      interviewId = open.id;
+    } else {
+      const [created] = await db
+        .insert(interviews)
+        .values({ ...row, orgId: ctx.orgId })
+        .returning({ id: interviews.id });
+      interviewId = created?.id ?? null;
+    }
   }
 
   /* The silent panel agent: transcription switched on (or off) for this round's call. */
@@ -1330,7 +1375,7 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
   }
 
   return { ok: true as const, rescheduled, candidateEmail, interviewId };
-});
+}
 
 export const scheduleInterview = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("recruiting.interviews")])

@@ -4167,7 +4167,7 @@ export async function onRequisitionEnded(
     select
       (select count(*) from interviews i join applications a on a.id = i.application_id
         where a.requisition_id = ${requisitionId} and i.org_id = ${orgId}
-          and i.status = 'scheduled' and i.scheduled_at > now())::int as rounds,
+          and i.status in ('scheduled', 'rescheduled') and i.scheduled_at > now())::int as rounds,
       (select count(*) from offers o join applications a on a.id = o.application_id
         where a.requisition_id = ${requisitionId} and o.org_id = ${orgId}
           and o.status in ('draft','pending_hr','pending_cbo','approved','released','countered'))::int as offers,

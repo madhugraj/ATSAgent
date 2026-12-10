@@ -46,6 +46,10 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## Interview scheduling guards (2026-12-10, RCA REQ-2026-003)
+
+- Shipped: one live coordinator run per application (migration 0130), no double booking per level, re-offer cap (2 a week, then a person picks), panel agreement needs answers, brief dedupe per time, escalations skip the round's own people, daily decision-waiting chase, unconfirmed-candidate alert 3 hours before, three health rules, Interview coordinator 2.9.0 with an eval that verifies no second live round.
+
 ## One live pipeline per candidate (2026-12-09)
 
 - Shipped: closing a role closes its open applications (Kept for later,
