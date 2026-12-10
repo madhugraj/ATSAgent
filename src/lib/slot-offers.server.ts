@@ -89,6 +89,17 @@ export async function offerSlotsCore(
   orgId: string,
   by: { userId: string | null; runId: string | null },
   input: OfferInput,
+): Promise<Awaited<ReturnType<typeof offerSlotsCoreImpl>>> {
+  const r = await offerSlotsCoreImpl(orgId, by, input);
+  const { touchRound } = await import("./round-negotiation.server");
+  await touchRound(orgId, { offerId: r.offerId });
+  return r;
+}
+
+async function offerSlotsCoreImpl(
+  orgId: string,
+  by: { userId: string | null; runId: string | null },
+  input: OfferInput,
 ): Promise<{
   offerId: string;
   slots: string[];
@@ -570,10 +581,20 @@ type Channel =
     };
 
 /** The candidate picked a time from the e-mailed link. */
+/** Refresh the round's negotiation record after a change; pass the result through. */
+async function touched<T>(
+  offer: { orgId: string; applicationId: string; level: number },
+  result: T,
+): Promise<T> {
+  const { touchRound } = await import("./round-negotiation.server");
+  await touchRound(offer.orgId, { applicationId: offer.applicationId, level: offer.level });
+  return result;
+}
+
 export async function chooseSlot(token: string, slot: string): Promise<SlotChoice> {
   const o = await byToken(token);
   if (!o) return { booked: false, reason: "This link is not valid." };
-  return bookOfferSlot(o, slot, { by: "link" });
+  return touched(o.offer, await bookOfferSlot(o, slot, { by: "link" }));
 }
 
 /**
@@ -590,7 +611,7 @@ export async function chooseSlotByOffer(
 ): Promise<SlotChoice> {
   const o = await byOffer(orgId, offerId);
   if (!o) return { booked: false, reason: "That interview offer was not found." };
-  return bookOfferSlot(o, slot, { by: "phone", ...call });
+  return touched(o.offer, await bookOfferSlot(o, slot, { by: "phone", ...call }));
 }
 
 async function bookOfferSlot(
@@ -742,7 +763,7 @@ async function raiseUnanswered(
 export async function declineSlots(token: string, note: string): Promise<boolean> {
   const o = await byToken(token);
   if (!o || o.offer.status !== "offered") return false;
-  return declineOffer(o, note, "link");
+  return touched(o.offer, await declineOffer(o, note, "link"));
 }
 
 /** None of the times worked on an AI scheduling call: the same path as the link. */
@@ -753,7 +774,7 @@ export async function declineSlotsByOffer(
 ): Promise<boolean> {
   const o = await byOffer(orgId, offerId);
   if (!o || o.offer.status !== "offered") return false;
-  return declineOffer(o, note, "phone");
+  return touched(o.offer, await declineOffer(o, note, "phone"));
 }
 
 async function declineOffer(

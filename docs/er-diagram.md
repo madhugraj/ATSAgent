@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-157 tables across 9 domains.
+158 tables across 9 domains.
 
 ## Identity & access
 
@@ -1488,6 +1488,10 @@ erDiagram
 | `role_panels` | `approved_by` | `users` | no action |
 | `role_panels` | `org_id` | `organizations` | cascade |
 | `role_panels` | `requisition_id` | `requisitions` | cascade |
+| `round_negotiations` | `application_id` | `applications` | cascade |
+| `round_negotiations` | `interview_id` | `interviews` | no action |
+| `round_negotiations` | `offer_id` | `interview_slot_offers` | no action |
+| `round_negotiations` | `org_id` | `organizations` | cascade |
 | `round_substitutes` | `application_id` | `applications` | cascade |
 | `round_substitutes` | `approved_by` | `users` | no action |
 | `round_substitutes` | `org_id` | `organizations` | cascade |
@@ -1711,6 +1715,7 @@ erDiagram
 | `requisition_board_postings` | — | 16 | (requisitionId+provider) |
 | `requisitions` | Requisitions & job content | 57 | (orgId+code) |
 | `role_panels` | — | 9 | (requisitionId+level) |
+| `round_negotiations` | — | 20 | — |
 | `round_substitutes` | — | 11 | — |
 | `salary_benchmarks` | Intelligence | 15 | — |
 | `scorecard_chases` | — | 7 | (interviewId+email) |

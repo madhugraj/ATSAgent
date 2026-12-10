@@ -696,6 +696,10 @@ describe("interview confirmations", () => {
   });
 
   test("a same-day time the sole panellist suggests still goes to the candidate", async () => {
+    // A real round: the candidate is at L1 with nothing else live there.
+    await freeLevel(app, 1);
+    await db.execute(sql`update applications set stage = 'l1' where id = ${app}`);
+    await db.execute(sql`delete from round_negotiations where application_id = ${app}`);
     const r = await offers.offerSlotsCore(
       orgId,
       { userId, runId: null },
@@ -726,6 +730,17 @@ describe("interview confirmations", () => {
            where x.id = ${r.offerId} and k.party = 'panelist' and k.state <> 'superseded'`,
     )) as unknown as { state: string }[];
     expect(b?.state).toBe("accepted");
+    // The round's live record followed each step: proposed → panel agreed
+    // (candidate offered the panel's time) → booked, waiting on the candidate.
+    const { roundNegotiations } = await import("../drizzle/schema");
+    const [n] = await db
+      .select()
+      .from(roundNegotiations)
+      .where(and(eq(roundNegotiations.applicationId, app), eq(roundNegotiations.level, 1)));
+    expect(n?.history.map((h) => h.status)).toEqual(["proposed", "panel_agreed", "closed"]);
+    await db.execute(sql`update applications set stage = 'shortlisted' where id = ${app}`);
+    expect(n?.commitment).toBe(4);
+    expect(n?.scheduledAt?.getTime()).toBe(Date.parse(soon));
   });
 
   test("silence is never a yes (pure)", () => {

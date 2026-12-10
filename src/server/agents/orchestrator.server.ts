@@ -1144,6 +1144,21 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
   } catch (err) {
     log.warn("interview.followup_sweep_failed", { error: err as Error });
   }
+  // Round negotiations (docs/round-negotiation-plan.md): keep each round's live
+  // record current; the first tick after deploy backfills open rounds.
+  try {
+    const { sweepNegotiations, backfillNegotiations } =
+      await import("@/lib/round-negotiation.server");
+    const { sql: q } = await import("drizzle-orm");
+    const [{ n } = { n: 0 }] = (await db.execute(
+      q`select count(*)::int n from round_negotiations
+          where (${opts.orgId ?? null}::uuid is null or org_id = ${opts.orgId ?? null}::uuid)`,
+    )) as unknown as { n: number }[];
+    if (!n) await backfillNegotiations(opts.orgId);
+    await sweepNegotiations(opts.orgId);
+  } catch (err) {
+    log.warn("interview.negotiation_sweep_failed", { error: err as Error });
+  }
   // Scorecards are due 2 hours after a round: reminders, then the HR head.
   try {
     const { sweepScorecards } = await import("@/lib/scorecard-chase.server");

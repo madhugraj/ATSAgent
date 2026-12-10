@@ -1494,6 +1494,83 @@ export const interviewSlotOffers = pgTable(
   ],
 );
 
+/** One step in a round negotiation's timeline. */
+export type NegotiationEvent = {
+  at: string;
+  status: string;
+  commitment: number;
+  note: string;
+};
+
+/**
+ * Where closing a candidate round's time stands (docs/round-negotiation-plan.md,
+ * migration 0131): one row per application and level, derived from offers,
+ * confirmations, bookings and calls by refreshNegotiation.
+ * commitment: 0 none · 1 times proposed · 2 panel agreed · 3 candidate agreed ·
+ * 4 both accepted the booked time.
+ */
+export const roundNegotiations = pgTable(
+  "round_negotiations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    level: integer("level").notNull(),
+    status: text("status")
+      .$type<
+        | "seeking"
+        | "proposed"
+        | "panel_agreed"
+        | "candidate_agreed"
+        | "closed"
+        | "handed_off"
+        | "held"
+        | "abandoned"
+      >()
+      .notNull()
+      .default("seeking"),
+    commitment: integer("commitment").notNull().default(0),
+    proposed: jsonb("proposed").$type<{ at: string; by: string }[]>().notNull().default([]),
+    panel: jsonb("panel")
+      .$type<
+        { email: string; state: string; suggestedAt: string | null; answeredAt: string | null }[]
+      >()
+      .notNull()
+      .default([]),
+    candidate: jsonb("candidate")
+      .$type<{
+        state?: string;
+        contactedAt?: string | null;
+        via?: string | null;
+        lastCall?: string | null;
+        answeredAt?: string | null;
+      }>()
+      .notNull()
+      .default({}),
+    offerId: uuid("offer_id").references(() => interviewSlotOffers.id, { onDelete: "set null" }),
+    interviewId: uuid("interview_id").references(() => interviews.id, { onDelete: "set null" }),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
+    nextStep: text("next_step"),
+    nextStepDue: timestamp("next_step_due", { withTimezone: true }),
+    targetBy: timestamp("target_by", { withTimezone: true }),
+    ownerEmail: text("owner_email"),
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    history: jsonb("history").$type<NegotiationEvent[]>().notNull().default([]),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("round_negotiations_round_key").on(t.orgId, t.applicationId, t.level),
+    index("round_negotiations_open_idx")
+      .on(t.orgId, t.nextStepDue)
+      .where(sql`closed_at is null`),
+  ],
+);
+
 /**
  * A panelist's or candidate's answer to an interview time (migration 0085):
  * for a booked round (`interviewId`) or for the times about to be e-mailed to

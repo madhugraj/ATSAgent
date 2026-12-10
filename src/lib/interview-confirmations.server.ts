@@ -551,6 +551,18 @@ export function commonTimes(
 
 /** A panelist's or candidate's answer. */
 export async function answerConfirmation(
+  ...args: Parameters<typeof answerConfirmationImpl>
+): Promise<AnswerResult> {
+  const res = await answerConfirmationImpl(...args);
+  const r = await rowByToken(args[0]);
+  if (r?.orgId) {
+    const { touchRound } = await import("./round-negotiation.server");
+    await touchRound(r.orgId, r.offerId ? { offerId: r.offerId } : { interviewId: r.interviewId! });
+  }
+  return res;
+}
+
+async function answerConfirmationImpl(
   token: string,
   acceptOrAnswer: boolean | Answer,
   note?: string | null,
