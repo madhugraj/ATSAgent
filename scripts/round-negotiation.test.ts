@@ -136,5 +136,9 @@ describe("deriveNegotiation", () => {
     expect(
       deriveNegotiation({ ...base, stage: "l3", round: round({ status: "completed" }) }).status,
     ).toBe("held");
+    // Still at the round's stage after it took place (decision pending): held.
+    expect(deriveNegotiation({ ...base, round: round({ status: "completed" }) }).status).toBe(
+      "held",
+    );
   });
 });

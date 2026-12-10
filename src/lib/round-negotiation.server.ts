@@ -172,6 +172,23 @@ export function deriveNegotiation(x: {
     };
   }
 
+  // The round took place: nothing left to negotiate (the decision is chased
+  // elsewhere), unless times are on offer again after it.
+  if (
+    x.round?.status === "completed" &&
+    !(x.offer && x.offer.createdAt.getTime() > x.round.createdAt.getTime())
+  ) {
+    return {
+      ...base,
+      status: "held",
+      commitment: 4,
+      nextStep: null,
+      nextStepDue: null,
+      since,
+      note: "The round took place.",
+    };
+  }
+
   // A round placeholder with no time yet, or nothing at all: look at the offer.
   const offerLive = x.offer && x.offer.status === "offered" && x.offer.expiresAt.getTime() > x.now;
   if (x.offer && offerLive) {
