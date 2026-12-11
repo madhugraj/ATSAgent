@@ -2070,7 +2070,8 @@ function Thread({
         data: {
           id,
           message,
-          ...(about !== "all" && about !== "req" ? { about } : {}),
+          // A workflow thread only takes the hiring details: never about one candidate.
+          ...(!workflow && about !== "all" && about !== "req" ? { about } : {}),
         },
       });
       refresh();
@@ -2106,7 +2107,7 @@ function Thread({
   const openTasks = d.messages.filter(isOpenTask).length;
   const superseded = supersededMessages(d);
   // Read by candidate: the filter narrows the thread to one person (or the role).
-  const who = workflow ? {} : (d.messageCandidates ?? {});
+  const who = d.messageCandidates ?? {};
   const order = threadCandidates(d.messages, who);
   const aboutOf = (m: DeskMessageView) =>
     m.applicationId && who[m.applicationId] ? m.applicationId : "req";
@@ -2295,7 +2296,7 @@ function Thread({
             </>
           ) : (
             <>
-              {filter !== "all" && filter !== "req" && who[filter] ? (
+              {!workflow && filter !== "all" && filter !== "req" && who[filter] ? (
                 <AboutChip
                   name={who[filter]!.name}
                   hue={order.indexOf(filter)}

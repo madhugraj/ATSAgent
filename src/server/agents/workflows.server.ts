@@ -710,7 +710,11 @@ async function adoptRun(orgId: string, runId: string, conversationId: string): P
       .where(
         and(eq(agentRuns.id, runId), eq(agentRuns.orgId, orgId), isNull(agentRuns.conversationId)),
       )
-      .returning({ agentType: agentRuns.agentType });
+      .returning({
+        agentType: agentRuns.agentType,
+        subjectType: agentRuns.subjectType,
+        subjectId: agentRuns.subjectId,
+      });
     if (!moved.length) return;
     const { agentTasks } = await import("@db/schema");
     const open = await db
@@ -724,8 +728,7 @@ async function adoptRun(orgId: string, runId: string, conversationId: string): P
         ),
       );
     const { onTaskOpened } = await import("../desk/desk.server");
-    for (const t of open)
-      await onTaskOpened({ conversationId, orgId, agentType: moved[0]!.agentType }, t);
+    for (const t of open) await onTaskOpened({ conversationId, orgId, ...moved[0]! }, t);
   } catch (e) {
     log.warn("workflow.adopt_failed", { org_id: orgId, error: e as Error });
   }

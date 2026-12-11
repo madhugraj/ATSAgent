@@ -20,7 +20,7 @@ const {
   requisitions,
   users,
 } = await import("../drizzle/schema");
-const { onRunFinished, candidateOf } = await import("../src/server/desk/desk.server");
+const { onRunFinished, onTaskOpened, candidateOf } = await import("../src/server/desk/desk.server");
 const { rejectionRows } = await import("../src/server/agents/rejection-view.server");
 
 const stamp = Date.now();
@@ -112,6 +112,25 @@ describe("desk messages by candidate", () => {
     expect(m!.applicationId).toBe(appA);
     expect(m!.body).toStartWith("The L3 panel agent stopped:");
     expect(m!.body).not.toContain("panel_l3");
+  });
+
+  test("a request from a run about an application (as a workflow adopts it) is tagged", async () => {
+    await onTaskOpened(
+      {
+        conversationId: convId,
+        orgId,
+        agentType: "screening",
+        subjectType: "application",
+        subjectId: appB,
+      },
+      { id: crypto.randomUUID(), kind: "clarification", title: "A question", body: "Which time?" },
+    );
+    const rows = await db
+      .select({ app: hiringMessages.applicationId, card: hiringMessages.card })
+      .from(hiringMessages)
+      .where(eq(hiringMessages.conversationId, convId));
+    const task = rows.find((r) => (r.card as { type?: string } | null)?.type === "task");
+    expect(task?.app).toBe(appB);
   });
 
   test("candidateOf ignores ids from another organisation", async () => {
