@@ -472,6 +472,76 @@ export function roundNotYet(stage: string, level: number): string | null {
 }
 
 /** Withdraw the not-yet-sent "pick a time" e-mails of these offers (their links no longer work). */
+/**
+ * One source of truth per round: when a round is booked or moved any other
+ * way, every still-open offer for that candidate's round is closed — its
+ * e-mails withdrawn, its panel questions superseded and its waiting scheduling
+ * call stopped — so a late answer to it can never reach the candidate with a
+ * second time. Returns how many offers were closed.
+ */
+export async function closeOffersForRound(
+  orgId: string,
+  applicationId: string,
+  level: number,
+): Promise<number> {
+  const closed = await db
+    .update(interviewSlotOffers)
+    .set({ status: "cancelled", updatedAt: new Date() })
+    .where(
+      and(
+        eq(interviewSlotOffers.orgId, orgId),
+        eq(interviewSlotOffers.applicationId, applicationId),
+        eq(interviewSlotOffers.level, level),
+        eq(interviewSlotOffers.status, "offered"),
+      ),
+    )
+    .returning({ id: interviewSlotOffers.id });
+  const ids = closed.map((c) => c.id);
+  if (!ids.length) return 0;
+  await withdrawOfferEmails(orgId, ids);
+  const { interviewConfirmations, screeningCalls, emailOutbox } = await import("@db/schema");
+  await db
+    .update(interviewConfirmations)
+    .set({ state: "superseded" })
+    .where(
+      and(
+        eq(interviewConfirmations.orgId, orgId),
+        inArray(interviewConfirmations.offerId, ids),
+        inArray(interviewConfirmations.state, ["pending", "lapsed"]),
+      ),
+    );
+  // The panel's "which of these times work?" e-mails not yet sent.
+  await db
+    .update(emailOutbox)
+    .set({ status: "suppressed" })
+    .where(
+      and(
+        eq(emailOutbox.orgId, orgId),
+        inArray(emailOutbox.status, ["queued", "held"]),
+        sql`${emailOutbox.idempotencyKey} like any (array[${sql.join(
+          ids.map((id) => sql`${`panel-time-check:${id}:%`}`),
+          sql`, `,
+        )}])`,
+      ),
+    );
+  await db
+    .update(screeningCalls)
+    .set({
+      status: "cancelled",
+      dueAt: null,
+      endReason: "round booked another way",
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(screeningCalls.orgId, orgId),
+        inArray(screeningCalls.slotOfferId, ids),
+        inArray(screeningCalls.status, ["requested", "approved", "callback", "no_answer"]),
+      ),
+    );
+  return ids.length;
+}
+
 export async function withdrawOfferEmails(orgId: string, offerIds: string[]): Promise<void> {
   if (!offerIds.length) return;
   const { emailOutbox } = await import("@db/schema");

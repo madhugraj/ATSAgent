@@ -449,8 +449,10 @@ const Command = z.discriminatedUnion("type", [
     // A booked interview round, from the chat: when it is, move it (time,
     // lead or panel), mark that it did not happen, or cancel it.
     type: z.literal("manage_interview"),
-    action: z.enum(["when", "move", "not_held", "cancel"]),
+    action: z.enum(["when", "check", "move", "not_held", "cancel"]),
     name: z.string().trim().max(120).optional(),
+    /** The round's length when they give or change it. */
+    durationMins: z.number().int().min(15).max(180).optional(),
     ranks: z.array(z.number().int().min(1).max(50)).max(1).optional(),
     level: z.number().int().min(1).max(5).optional(),
     /** The organisation's local time "YYYY-MM-DD HH:mm". */
@@ -576,7 +578,7 @@ const SYSTEM = [
   '- Going back a step: "re-score the candidates" → {"type":"go_back","step":"rescore"}; "send Meera back to screening", "move candidate 2 back to shortlisted", "undo the rejection of Ravi", "bring her back to L1" → {"type":"go_back","step":"move_candidate"} with "name" or "ranks":[n] and "toStage" (one of sourced, applied, ai_screened, shortlisted, l1, l2, l3, reserve — "screening" is "applied", undoing a rejection is "shortlisted" unless they say otherwise). Add "reason":"<their words>" when they say why; when the desk has just asked why and they answer, it is the same go_back command with "reason" and the details from the conversation. Never feedback.',
   '- An AI screening call that FACTS shows is already arranged: "when is the call?" → {"type":"manage_call","action":"when"}; "call now", "call her now", "move the call to Friday 3 pm", "she is unavailable tomorrow, call on Thursday" → {"type":"manage_call","action":"move","when":"now" or "YYYY-MM-DD HH:mm" in the organisation\'s time (NOW gives today)}; "cancel the call" → {"type":"manage_call","action":"cancel"}. Add "name" when they name the candidate and "reason" with their words. With no call arranged, calling is call_candidate.',
   '- A hiring decision on a candidate who has been interviewed: "select Vishal", "go ahead with Vishal", "make Vishal an offer" → {"type":"decide_candidate","outcome":"select"}; "one more round for Vishal", "move him to L3" (forward, after interviews) → {"type":"decide_candidate","outcome":"next_round"}; "put Vishal on hold" → {"type":"decide_candidate","outcome":"hold"}; "reject Vishal", "not moving ahead with him" → {"type":"decide_candidate","outcome":"reject"}. Add "name" and "reason" with their words. Moving back a step is go_back, never this.',
-  '- An interview round (L1, L2, L3): "when is Sweatha\'s L2?" → {"type":"manage_interview","action":"when"}; "move Sweatha\'s L2 to Friday 3 pm", "book her L2 on Friday 3 pm with Priya", "reschedule it with Priya and Ravi", "change the panel to Priya" → {"type":"manage_interview","action":"move","when":"YYYY-MM-DD HH:mm" in the organisation\'s time (only when they gave a time),"interviewer":"the lead they named","panel":["the others they named"]}; "the L2 did not happen", "she did not turn up", "the panel did not join" → {"type":"manage_interview","action":"not_held","outcome":"candidate_no_show"|"interviewer_unavailable"|"cancelled"}; "cancel the interview" → {"type":"manage_interview","action":"cancel"}. Add "name" for the candidate, "level" when they say the round, and "reason" with their words. Interviews are never manage_call.',
+  '- An interview round (L1, L2, L3): "when is Sweatha\'s L2?" → {"type":"manage_interview","action":"when"}; "move Sweatha\'s L2 to Friday 3 pm", "book her L2 on Friday 3 pm with Priya", "reschedule it with Priya and Ravi", "change the panel to Priya", "make it 30 minutes" → {"type":"manage_interview","action":"move","when":"YYYY-MM-DD HH:mm" in the organisation\'s time (only when they gave a time),"interviewer":"the lead they named","panel":["the others they named"],"durationMins":the length when they say it}; "is Priya free for Sweatha\'s L2 at 4 pm?", "check her availability today at 4 pm" → {"type":"manage_interview","action":"check","when":"YYYY-MM-DD HH:mm","interviewer":"who they named","durationMins":the length if said} — checking never books; book only when they say book, schedule, move or "yes, book it"; "the L2 did not happen", "she did not turn up", "the panel did not join" → {"type":"manage_interview","action":"not_held","outcome":"candidate_no_show"|"interviewer_unavailable"|"cancelled"}; "cancel the interview" → {"type":"manage_interview","action":"cancel"}. Add "name" for the candidate, "level" when they say the round, and "reason" with their words. Interviews are never manage_call.',
   '- "call again", "do the screening call again", "redo the AI call", "phone Meera", "call candidate 2" → {"type":"call_candidate"} with "name" when they name the candidate (as they said it) or "ranks":[n] for a rank — never feedback, even when OPEN REQUESTS lists something: the system arranges an AI phone screening call. Add "reason":"<their words>" when they say why. When the desk has just asked why a call should be repeated and they answer, that is the same command with "reason" (and the name from the conversation).',
   '- When the person delegates a detail to you or to the market ("as per market needs", "you decide", "what does the market say?", "pick it up from research") → {"type":"research","fields":[...]} with the fields they delegated: "skills", "experience" and/or "budget". (JD details are not a research command — for those set researchRole true as above.) When OPEN PROPOSAL is yes and they agree ("ok", "yes", "use these", "go ahead") → {"type":"accept"}.',
   '- "show / see / open / read the JD (job description)" → {"type":"show_jd"}; the system posts the full text. Never summarise the JD instead or send the person elsewhere to read it.',
@@ -6105,8 +6107,9 @@ export async function manageInterviewFromDesk(
   conv: Conversation,
   userId: string,
   cmd: {
-    action: "when" | "move" | "not_held" | "cancel";
+    action: "when" | "check" | "move" | "not_held" | "cancel";
     name?: string | undefined;
+    durationMins?: number | undefined;
     ranks?: number[] | undefined;
     level?: number | undefined;
     when?: string | undefined;
@@ -6151,7 +6154,7 @@ export async function manageInterviewFromDesk(
   // they named, else the candidate's current round — taking length, mode and
   // people from that level's last round (one that did not happen, say).
   let fresh = false;
-  if (!round && cmd.action === "move" && cmd.when) {
+  if (!round && (cmd.action === "move" || cmd.action === "check") && cmd.when) {
     const [a] = await db
       .select({ stage: applications.stage })
       .from(applications)
@@ -6299,10 +6302,71 @@ export async function manageInterviewFromDesk(
     await say(`Which time should ${app.name}'s L${round.level} move to?`);
     return;
   }
-  if (!cmd.when && !cmd.interviewer && !cmd.panel) {
-    await say(`Tell me the new time, or who should take ${app.name}'s L${round.level}.`);
+  const duration = cmd.durationMins ?? round.durationMins ?? 60;
+  const everyone = [lead.email, ...panel.map((p) => p.email)].filter(Boolean);
+  const names = [lead.name || lead.email, ...panel.map((p) => p.name || p.email)]
+    .filter(Boolean)
+    .join(", ");
+  const { allFree } = await import("@/lib/interview-confirmations.server");
+  const avail = await allFree(
+    conv.orgId,
+    everyone,
+    scheduledAt,
+    duration,
+    fresh ? undefined : round.id,
+  );
+  const calNote = avail.checked
+    ? ""
+    : " (their calendar is not connected, so only interviews booked here were checked)";
+  if (cmd.action === "check") {
+    await say(
+      avail.free
+        ? `${names || "The panel"} ${everyone.length > 1 ? "are" : "is"} free ${localWhen(scheduledAt, tz)} for ${duration} minutes${calNote}. Nothing is booked yet — say "book it" to book ${app.name}'s L${round.level} then.`
+        : `${names || "The panel"} ${everyone.length > 1 ? "are" : "is"} not free ${localWhen(scheduledAt, tz)} for ${duration} minutes. Nothing was booked — give me another time.`,
+    );
     return;
   }
+  if (!cmd.when && !cmd.interviewer && !cmd.panel && !cmd.durationMins) {
+    await say(`Tell me the new time, length, or who should take ${app.name}'s L${round.level}.`);
+    return;
+  }
+  // Say so when nothing would change, instead of re-booking the same round.
+  const samePeople =
+    (round.interviewerEmail ?? "").toLowerCase() === lead.email.toLowerCase() &&
+    [...(round.panel ?? []).map((p) => p.email.toLowerCase())].sort().join() ===
+      panel
+        .map((p) => p.email.toLowerCase())
+        .sort()
+        .join();
+  if (
+    !fresh &&
+    round.scheduledAt?.getTime() === scheduledAt.getTime() &&
+    round.durationMins === duration &&
+    samePeople
+  ) {
+    await say(
+      `Nothing to change: ${app.name}'s L${round.level} is already ${localWhen(scheduledAt, tz)}, ${duration} minutes${names ? `, with ${names}` : ""}.`,
+    );
+    return;
+  }
+  if (!avail.free) {
+    await say(
+      `${names || "The panel"} ${everyone.length > 1 ? "are" : "is"} not free ${localWhen(scheduledAt, tz)} for ${duration} minutes, so nothing was changed. Give me another time.`,
+    );
+    return;
+  }
+  const { interviewSlotOffers } = await import("@db/schema");
+  const [{ n: openOffers } = { n: 0 }] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(interviewSlotOffers)
+    .where(
+      and(
+        eq(interviewSlotOffers.orgId, conv.orgId),
+        eq(interviewSlotOffers.applicationId, app.id),
+        eq(interviewSlotOffers.level, round.level),
+        eq(interviewSlotOffers.status, "offered"),
+      ),
+    );
   const { scheduleInterviewCore } = await import("@/lib/interviews.functions");
   try {
     await scheduleInterviewCore(
@@ -6314,7 +6378,7 @@ export async function manageInterviewFromDesk(
         interviewer: lead.name || null,
         interviewerEmail: lead.email || null,
         scheduledAt: scheduledAt.toISOString(),
-        durationMins: round.durationMins,
+        durationMins: duration,
         mode: round.mode as "online" | "onsite" | "phone",
         meetingLink: round.teamsLink,
         agenda: round.agenda,
@@ -6329,7 +6393,7 @@ export async function manageInterviewFromDesk(
     .filter(Boolean)
     .join(", ");
   await say(
-    `${fresh ? "Booked" : "Moved"} ${app.name}'s L${round.level} ${fresh ? "for" : "to"} ${localWhen(scheduledAt, tz)}${who ? ` with ${who}` : ""}. The panel is asked to confirm the time; ${app.name} gets the new invite once they have.`,
+    `${fresh ? "Booked" : "Updated"} ${app.name}'s L${round.level}: ${localWhen(scheduledAt, tz)}, ${duration} minutes${who ? `, with ${who}` : ""}${calNote}.${openOffers ? ` The times offered earlier for this round were withdrawn, so ${app.name} hears only this one.` : ""} The panel is asked to confirm; ${app.name} gets the invite once they have.`,
   );
 }
 
