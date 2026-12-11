@@ -27,14 +27,15 @@ const Email = ({
   note,
 }: Props) => (
   <EmailLayout
-    preview={`Documents for your offer — ${jobTitle}`}
+    preview={`Your offer for ${jobTitle} is approved — documents next`}
     orgName={orgName}
-    heading="Documents we need before your offer"
+    heading="Your offer is approved"
     greeting={candidateName ? `Hi ${candidateName},` : "Hello,"}
   >
     <p style={text}>
-      To prepare your offer for <strong>{jobTitle}</strong> with <strong>{orgName}</strong>, please
-      send us the following documents:
+      Good news: your offer for <strong>{jobTitle}</strong> with <strong>{orgName}</strong> has been
+      approved. Before we send you the formal offer letter, we need to verify a few documents.
+      Please send us:
     </p>
     {note ? (
       <p style={text}>
@@ -60,12 +61,18 @@ const Email = ({
       )}
       {dueDate ? ` by ${dueDate}` : ""}. Clear scans or photos are fine.
     </p>
+    <p style={text}>
+      Please reply from this email address and name each file after the document (for example
+      &ldquo;PAN.pdf&rdquo;), so we can match them to your application. Your offer letter follows
+      once they are checked.
+    </p>
   </EmailLayout>
 );
 
 export const template = {
   component: Email,
-  subject: (data: Props) => `Documents for your offer — ${data["jobTitle"] ?? "your new role"}`,
+  subject: (data: Props) =>
+    `Your offer is approved — documents for your offer letter (${data["jobTitle"] ?? "your new role"})`,
   displayName: "Pre-onboarding document request",
   previewData: {
     candidateName: "Sana",
