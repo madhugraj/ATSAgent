@@ -49,7 +49,12 @@ import {
   type ObservabilityView,
   type TrendDay,
 } from "@/lib/agents-observability.functions";
-import { AGENT_CATALOG, AGENT_LABEL, AUTONOMY_OPTIONS } from "@/lib/agents.catalog";
+import {
+  AGENT_CATALOG,
+  AGENT_LABEL,
+  agentDisplayName,
+  AUTONOMY_OPTIONS,
+} from "@/lib/agents.catalog";
 import { AgentDetailDrawer, type DrawerTab } from "@/components/AgentDetailDrawer";
 import { AgentUtilisation } from "@/components/AgentUtilisation";
 import { VoiceObservability } from "@/components/VoiceObservability";
@@ -1142,8 +1147,8 @@ function IssuesPanel({
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium">{i.title}</p>
                 <p className="text-xs text-muted-foreground">
-                  {i.agentType === "*" ? "Orchestrator" : (AGENT_LABEL[i.agentType] ?? i.agentType)}{" "}
-                  · {i.element} · <code>{i.rule}</code> · since{" "}
+                  {i.agentType === "*" ? "Orchestrator" : agentDisplayName(i.agentType)} ·{" "}
+                  {i.element} · <code>{i.rule}</code> · since{" "}
                   {new Date(i.firstSeenAt).toLocaleString()} · seen {i.occurrences}×
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">{i.description}</p>

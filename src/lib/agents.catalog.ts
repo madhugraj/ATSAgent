@@ -281,6 +281,18 @@ export const AGENT_LABEL: Record<string, string> = Object.fromEntries(
   AGENT_CATALOG.map((a) => [a.type, a.label]),
 );
 
+/**
+ * The name people see for an agent. Never the internal type id ("panel_l3"):
+ * an agent missing from the catalog (an Agent studio agent without its saved
+ * name) reads as `fallback` or "the agent".
+ */
+export function agentDisplayName(
+  type: string | null | undefined,
+  fallback?: string | null,
+): string {
+  return (type ? AGENT_LABEL[type] : undefined) ?? (fallback?.trim() || "the agent");
+}
+
 export const ROLE_NAME: Record<string, string> = {
   recruiter: "Recruiter",
   hiring_manager: "Hiring manager",
