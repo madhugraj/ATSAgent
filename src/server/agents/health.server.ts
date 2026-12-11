@@ -882,6 +882,27 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "interview.negotiation_overdue",
+    element: "hitl",
+    severity: "critical",
+    description: `An interview round's next step (offering times, the panel's answer, the candidate's pick or confirmation) is overdue and has already been escalated to the people who decide — the time is still not closed. Open the round's hiring desk thread and book it, or answer for the side that is silent.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n from round_negotiations
+         where org_id = ${orgId} and closed_at is null and nudges >= 2
+           and next_step_due < now()`);
+      const n = r[0]?.n ?? 0;
+      if (!n) return [];
+      return [
+        {
+          agentType: "interview",
+          title: `${n} interview round${n === 1 ? " is" : "s are"} overdue after escalation`,
+          detail: { rounds: n },
+        },
+      ];
+    },
+  },
+  {
     id: "interview.panel_not_answering",
     element: "hitl",
     severity: "warning",

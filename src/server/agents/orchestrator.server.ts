@@ -517,6 +517,15 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
     );
   }
 
+  if (e.type === "interview.time_needed" && applicationId) {
+    const p = e.payload as { level?: number; since?: string };
+    await dispatch(
+      "interview",
+      `Candidate application ${applicationId} (${req.code} "${req.title}") has needed an L${p.level ?? "?"} interview time since ${p.since ?? "earlier"} and nothing is booked or on offer — the step is overdue. Offer times for that round now with its panel (find_interview_slots; the panel is asked before the candidate hears). If that is not possible, handoff with the reason so a person books it.`,
+      { type: "application", id: applicationId },
+    );
+  }
+
   if (e.type === "interview.missed" && applicationId) {
     const p = e.payload as {
       level?: number;
@@ -1136,10 +1145,9 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
   // A scored last round with nothing next waits on a decision; a candidate who
   // has not confirmed a round starting soon is raised before the panel joins.
   try {
-    const { sweepDecisionsWaiting, sweepUnconfirmedCandidates, sweepRoundsWithoutTime } =
+    const { sweepDecisionsWaiting, sweepUnconfirmedCandidates } =
       await import("@/lib/round-followups.server");
     await sweepDecisionsWaiting(opts.orgId);
-    await sweepRoundsWithoutTime(opts.orgId);
     await sweepUnconfirmedCandidates(opts.orgId);
   } catch (err) {
     log.warn("interview.followup_sweep_failed", { error: err as Error });
@@ -1156,6 +1164,9 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
     )) as unknown as { n: number }[];
     if (!n) await backfillNegotiations(opts.orgId);
     await sweepNegotiations(opts.orgId);
+    // Nothing sits overdue: one rung of the escalation ladder per round.
+    const { driveNegotiations } = await import("@/lib/round-negotiation-drive.server");
+    await driveNegotiations(opts.orgId);
   } catch (err) {
     log.warn("interview.negotiation_sweep_failed", { error: err as Error });
   }
