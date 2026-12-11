@@ -230,8 +230,8 @@ Where the tripwire runs:
 
 - Every automated email to a candidate passes one cap in the outbox, so no
   agent or job can get around it: at most 3 in 24 hours and 6 in 7 days per
-  recipient, counted across every kind. Acknowledgements and released offers
-  are exempt. Mail over the cap is stored `suppressed` (reason in
+  recipient, counted across every kind. Acknowledgements, released offers,
+  booking invites and moved-interview notices always go (they still count). Mail over the cap is stored `suppressed` (reason in
   `last_error`), never sent, and the role's hiring desk is told. Invites held
   for panel confirmation are checked when released. Test:
   `scripts/candidate-email-cap.test.ts`.

@@ -32,7 +32,16 @@ const CLAIM_LEASE_MINUTES = 5;
  */
 export const CANDIDATE_DAILY_CAP = 3;
 export const CANDIDATE_WEEKLY_CAP = 6;
-const CAP_EXEMPT: ReadonlySet<EmailOutboxKind> = new Set(["ack", "offer_released"]);
+/**
+ * Never capped: they confirm what the candidate did or must know (an
+ * acknowledgement, a released offer, the invite for a booked round). They
+ * still count towards the cap, so the chasers after them are held back.
+ */
+const CAP_EXEMPT: ReadonlySet<EmailOutboxKind> = new Set([
+  "ack",
+  "offer_released",
+  "interview_invite",
+]);
 /** Mail to the candidate (staff mail has no per-kind toggle). */
 export function isCandidateMail(kind: EmailOutboxKind): boolean {
   return KIND_TOGGLE[kind] !== null;
@@ -54,7 +63,7 @@ async function candidateMailCounts(
   to: string,
 ): Promise<{ day: number; week: number }> {
   const candidateKinds = (Object.keys(KIND_TOGGLE) as EmailOutboxKind[]).filter(
-    (k) => isCandidateMail(k) && !CAP_EXEMPT.has(k),
+    (k) => isCandidateMail(k) && k !== "ack",
   );
   const [row] = await db
     .select({
@@ -240,6 +249,8 @@ export interface EnqueueEmailInput {
   availableAt?: Date;
   /** Park it as `held` until `releaseHeldEmails` (interview confirmations). */
   hold?: boolean;
+  /** Something the candidate must know (a moved or cancelled interview): never capped. */
+  essential?: boolean;
 }
 
 /** Queue held emails whose key starts with this prefix; returns how many. */
@@ -250,6 +261,7 @@ export async function releaseHeldEmails(orgId: string, keyPrefix: string): Promi
       to: emailOutbox.toEmail,
       kind: emailOutbox.kind,
       applicationId: emailOutbox.applicationId,
+      essential: sql<boolean>`${emailOutbox.idempotencyKey} like 'interview-moved:%'`,
     })
     .from(emailOutbox)
     .where(
@@ -261,7 +273,7 @@ export async function releaseHeldEmails(orgId: string, keyPrefix: string): Promi
     );
   // The per-candidate cap applies at release.
   for (const w of waiting) {
-    if (!isCandidateMail(w.kind) || CAP_EXEMPT.has(w.kind)) continue;
+    if (!isCandidateMail(w.kind) || CAP_EXEMPT.has(w.kind) || w.essential) continue;
     const n = await candidateMailCounts(orgId, w.to);
     const reason = capReason(n.day, n.week);
     if (!reason) continue;
@@ -331,7 +343,12 @@ export async function enqueueEmail(input: EnqueueEmailInput): Promise<void> {
 
   let capped: string | null = null;
   // Held mail (waiting on the panel) is capped when it is released, not now.
-  if (status === "queued" && isCandidateMail(input.kind) && !CAP_EXEMPT.has(input.kind)) {
+  if (
+    status === "queued" &&
+    !input.essential &&
+    isCandidateMail(input.kind) &&
+    !CAP_EXEMPT.has(input.kind)
+  ) {
     const n = await candidateMailCounts(input.orgId, to);
     capped = capReason(n.day, n.week);
     if (capped) status = "suppressed";

@@ -851,6 +851,7 @@ async function apologiseToCandidate(
     toEmail: c.email,
     applicationId: r.applicationId,
     idempotencyKey: `interview-moved:${r.id}`,
+    essential: true,
     templateData: {
       candidateName: c.name?.split(" ")[0] ?? undefined,
       orgName: c.orgName,
