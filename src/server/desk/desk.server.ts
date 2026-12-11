@@ -15,7 +15,7 @@
 import { CEILING_MESSAGE, LEG_LIMIT_MESSAGE } from "../agents/run-messages";
 import { localWhen } from "@/lib/local-time";
 import { placeLabel } from "@/lib/work-mode";
-import { AGENT_LABEL } from "@/lib/agents.catalog";
+import { AGENT_LABEL, agentDisplayName } from "@/lib/agents.catalog";
 import type { Stage } from "@/lib/lifecycle";
 import { sourceLabel as channelSourceLabel } from "@/lib/job-channels";
 import {
@@ -626,9 +626,7 @@ export async function runTurn(
     `OPEN REQUESTS (from agents in this thread): ${
       requests.length
         ? requests
-            .map(
-              (r) => `"${r.title}" by the ${AGENT_TITLE[r.agentType] ?? r.agentType} (${r.kind})`,
-            )
+            .map((r) => `"${r.title}" by the ${agentTitle(r.agentType)} (${r.kind})`)
             .join("; ")
         : "none"
     }`,
@@ -767,7 +765,7 @@ async function startForThread(
   if (!(await agentOn(conv.orgId, agentType))) {
     await postMessage(conv, {
       role: "desk",
-      body: `The ${AGENT_NAME[agentType] ?? agentType} is switched off, so I can't continue automatically. Switch it on in Agent settings, or carry on from the requisition page.`,
+      body: `The ${agentTitle(agentType)} is switched off, so I can't continue automatically. Switch it on in Agent settings, or carry on from the requisition page.`,
     });
     return null;
   }
@@ -1004,7 +1002,7 @@ type QueuedWork = {
  * drainQueuedWork starts it once that run ends.
  */
 async function queueWork(conv: Conversation, w: Omit<QueuedWork, "type" | "state">): Promise<void> {
-  const name = AGENT_NAME[w.agentType] ?? w.agentType;
+  const name = agentTitle(w.agentType);
   const run = await blockingRun(conv.orgId, w.agentType, w.requisitionId);
   let why = `The ${name} is mid-way through other work on this role.`;
   if (run?.status === "awaiting_human") {
@@ -2261,7 +2259,7 @@ export async function onRunFinished(run: {
   if (!run.conversationId) return;
   const conv = await loadConversation(run.orgId, run.conversationId).catch(() => null);
   if (!conv) return;
-  const name = AGENT_NAME[run.agentType] ?? AGENT_LABEL[run.agentType] ?? "agent";
+  const name = agentTitle(run.agentType);
   if (run.status === "done" && (await recapAlreadyPosted(conv, run))) return;
   const applicationId =
     run.subjectType === "application" ? await candidateOf(run.orgId, run.subjectId) : null;
@@ -2759,6 +2757,11 @@ const AGENT_TITLE: Record<string, string> = {
   copilot: "Aditi",
 };
 
+/** The desk's name for an agent: its desk wording, else the shared catalog's — never the type id. */
+function agentTitle(type: string): string {
+  return AGENT_TITLE[type] ?? AGENT_NAME[type] ?? agentDisplayName(type);
+}
+
 /** Agents that work alongside the journey rather than being a step of it. */
 const SIDE_STEP: Record<string, string> = {
   publishing:
@@ -2873,7 +2876,7 @@ export async function deskProgress(conv: Conversation): Promise<DeskProgress> {
     ? await (
         await import("./interview-board.server")
       ).interviewBoard(conv.orgId, conv.requisitionId, {
-        agentTitle: (t) => AGENT_TITLE[t] ?? t,
+        agentTitle,
         when: (d) =>
           d.toLocaleString("en-IN", {
             weekday: "short",
@@ -2978,7 +2981,7 @@ export async function deskProgress(conv: Conversation): Promise<DeskProgress> {
       stage: cur,
       text: TEXT[cur],
       agentType,
-      agentName: agentType ? (AGENT_TITLE[agentType] ?? agentType) : null,
+      agentName: agentType ? agentTitle(agentType) : null,
       agentEnabled,
       run,
       waitingForYou: Number(w?.n ?? 0),
@@ -3289,7 +3292,7 @@ export async function retryRun(conv: Conversation, userId: string, runId: string
   if (conv.kind === "workflow") throw new Error(WORKFLOW_THREAD_MESSAGE);
   if (!(await agentOn(conv.orgId, r.agentType))) {
     throw new Error(
-      `The ${AGENT_TITLE[r.agentType] ?? r.agentType} is switched off — switch it on in Agent settings first.`,
+      `The ${agentTitle(r.agentType)} is switched off — switch it on in Agent settings first.`,
     );
   }
   // One run per agent per piece of work: a second click (or a colleague's)
@@ -3312,7 +3315,7 @@ export async function retryRun(conv: Conversation, userId: string, runId: string
   if (busy) {
     const at = localWhen(busy.createdAt, await orgTimeZone(conv.orgId));
     throw new Error(
-      `The ${AGENT_TITLE[r.agentType] ?? r.agentType} is already working on this — it started ${at}${busy.status === "awaiting_human" ? " and is waiting for a person" : ""}. Nothing new was started.`,
+      `The ${agentTitle(r.agentType)} is already working on this — it started ${at}${busy.status === "awaiting_human" ? " and is waiting for a person" : ""}. Nothing new was started.`,
     );
   }
   const { startRun } = await import("../agents/runtime.server");
@@ -3336,7 +3339,7 @@ export async function retryRun(conv: Conversation, userId: string, runId: string
   });
   await postMessage(conv, {
     role: "desk",
-    body: `Trying the ${AGENT_TITLE[r.agentType] ?? r.agentType} again.`,
+    body: `Trying the ${agentTitle(r.agentType)} again.`,
     agentType: r.agentType,
   });
   const { kickAgents } = await import("../agents/orchestrator.server");
@@ -3359,7 +3362,7 @@ export async function noteHeldWork(
 ): Promise<void> {
   const conv = await conversationForRequisition(orgId, requisitionId);
   if (!conv) return;
-  const name = AGENT_TITLE[agentType] ?? agentType;
+  const name = agentTitle(agentType);
   const tasks = await db
     .select({ title: agentTasks.title })
     .from(agentTasks)
@@ -3396,7 +3399,7 @@ export async function notifyAgentOff(
   if (!conv) return;
   const body =
     SIDE_STEP[agentType] ??
-    `The next step needs the ${AGENT_TITLE[agentType] ?? agentType}, which is switched off. Switch it on in Agent settings and I'll continue — or do this step yourself in Manual mode.`;
+    `The next step needs the ${agentTitle(agentType)}, which is switched off. Switch it on in Agent settings and I'll continue — or do this step yourself in Manual mode.`;
   const [last] = await db
     .select({ body: hiringMessages.body })
     .from(hiringMessages)
@@ -3582,7 +3585,7 @@ export async function deskActivity(conv: Conversation): Promise<DeskActivity> {
   const working = !paused && (run.status === "running" || run.status === "queued");
   return {
     agentType: run.agentType,
-    agentName: AGENT_TITLE[run.agentType] ?? run.agentType,
+    agentName: agentTitle(run.agentType),
     status: paused ? "paused" : run.status,
     steps: working
       ? [...steps, { label: run.status === "queued" ? "Starting" : "Thinking", state: "working" }]
@@ -3679,7 +3682,7 @@ export async function workflowRunActivity(
   if (working)
     recent.push({ label: run.status === "queued" ? "Starting" : "Thinking", state: "working" });
   return {
-    agentName: AGENT_TITLE[run.agentType] ?? run.agentType,
+    agentName: agentTitle(run.agentType),
     status: paused ? "paused" : run.status,
     lines: recent,
   };
@@ -4218,7 +4221,7 @@ export async function stopRoleAgents(conv: Conversation, userId: string): Promis
     );
   const { cancelRun } = await import("../agents/runtime.server");
   for (const r of active) await cancelRun({ orgId: conv.orgId, runId: r.id, userId });
-  const names = [...new Set(active.map((r) => AGENT_NAME[r.agentType] ?? r.agentType))];
+  const names = [...new Set(active.map((r) => agentTitle(r.agentType)))];
   await postMessage(conv, {
     role: "desk",
     body: names.length
@@ -4781,7 +4784,7 @@ export async function sendFeedback(
       role: "desk",
       body: `Which request is that about — ${allRequests
         .slice(0, 5)
-        .map((r) => `"${r.title}" (${AGENT_TITLE[r.agentType] ?? r.agentType})`)
+        .map((r) => `"${r.title}" (${agentTitle(r.agentType)})`)
         .join(", ")} — or something else? Nothing was sent yet.`,
     });
     return;
@@ -4796,7 +4799,7 @@ export async function sendFeedback(
           r.kind === "clarification" ||
           (r.kind === "gate" && (r.subjectType === "jd" || r.subjectType === "requisition")),
     ) ?? null;
-  const agent = (r: OpenRequest) => AGENT_TITLE[r.agentType] ?? `${r.agentType} agent`;
+  const agent = (r: OpenRequest) => agentTitle(r.agentType);
   if (!target && template?.trim() && conv.requisitionId) {
     // Nothing to send back, but the question deserves an answer: which
     // template shaped the current job description?
@@ -5178,7 +5181,19 @@ export function fixPlurals(text: string): string {
  * plurals, times in the organisation's time zone.
  */
 export function tidyForPeople(text: string, timeZone: string): string {
-  return fixPlurals(localizeUtc(readableAgentText(text), timeZone));
+  return fixPlurals(localizeUtc(readableAgentText(withAgentNames(text)), timeZone));
+}
+
+/**
+ * Messages saved before agents were always named by label ("The panel_l1
+ * agent stopped…") read with the label: "The L1 panel agent stopped…".
+ */
+export function withAgentNames(text: string): string {
+  return text.replace(/\b(?:[Tt]he )?([a-z]+(?:_[a-z0-9]+)+) agent\b/g, (whole, type: string) => {
+    const label = AGENT_LABEL[type];
+    if (!label) return whole;
+    return /^the /i.test(whole) ? `${whole[0]}he ${label}` : label;
+  });
 }
 
 export const deskTimeZone = (orgId: string) => orgTimeZone(orgId);
@@ -5418,7 +5433,7 @@ async function explainAfterJd(conv: Conversation, jdId: string | null): Promise<
   for (const n of NEXT_AFTER_JD)
     items.push({
       agentType: n.agentType,
-      name: AGENT_TITLE[n.agentType] ?? n.agentType,
+      name: agentTitle(n.agentType),
       text: n.text,
       enabled: await agentOn(orgId, n.agentType),
     });

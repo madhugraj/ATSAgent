@@ -1484,7 +1484,8 @@ export async function workflowReadiness(
 ): Promise<WorkflowReadiness> {
   const { resolveAiConfig } = await import("../../lib/ai-gateway.server");
   const { loadPolicy } = await import("./policy");
-  const { AGENT_LABEL, AUTONOMY_OPTIONS } = await import("../../lib/agents.catalog");
+  const { AGENT_LABEL, AUTONOMY_OPTIONS, agentDisplayName } =
+    await import("../../lib/agents.catalog");
   const level = (a: string) => AUTONOMY_OPTIONS.find((o) => o.value === a)?.label ?? a;
   const items: ReadinessItem[] = [];
   const cfg = await resolveAiConfig(orgId);
@@ -1496,7 +1497,7 @@ export async function workflowReadiness(
   });
   for (const type of agentsOf(graph)) {
     const name = graph.nodes.find((n) => n.data.agentType === type)?.data.label;
-    const label = AGENT_LABEL[type] ?? name ?? type;
+    const label = agentDisplayName(type, name);
     if (type.startsWith("studio:")) {
       const { publishedStudioAgent, hasGrant } = await import("./blueprints.server");
       const p = await publishedStudioAgent(type);
@@ -1600,7 +1601,7 @@ export async function waitingOnFor(
   const out = new Map<string, WaitingOn>();
   const waiting = rows.filter((r) => r.status === "waiting");
   const runIds = [...new Set(waiting.map((r) => r.waitingRunId).filter(Boolean) as string[])];
-  const { AGENT_LABEL } = await import("../../lib/agents.catalog");
+  const { AGENT_LABEL, agentDisplayName } = await import("../../lib/agents.catalog");
   const runs = runIds.length
     ? await db
         .select({ id: agentRuns.id, agentType: agentRuns.agentType, status: agentRuns.status })
@@ -1637,7 +1638,7 @@ export async function waitingOnFor(
         .from(agentRuns)
         .where(eq(agentRuns.id, stoppedId))
         .limit(1);
-      const nm = st ? (AGENT_LABEL[st.agentType] ?? st.agentType) : "The agent";
+      const nm = st ? agentDisplayName(st.agentType) : "The agent";
       out.set(r.id, {
         kind: "stopped",
         text: `${nm} stopped at its run limit — Retry or Skip`,
@@ -1658,7 +1659,7 @@ export async function waitingOnFor(
     }
     const run = runs.find((x) => x.id === r.waitingRunId);
     if (!run) continue;
-    const name = AGENT_LABEL[run.agentType] ?? run.agentType;
+    const name = agentDisplayName(run.agentType);
     const earlier = (r.context as WorkflowContext | null)?.queuedBehind === run.id;
     const open = tasks.filter((t) => t.runId === run.id);
     if (open.length) {

@@ -8,7 +8,7 @@ import { PageHeader, StatCard } from "@/components/ats";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { usePlatform } from "@/hooks/usePlatform";
-import { AGENT_LABEL } from "@/lib/agents.catalog";
+import { AGENT_LABEL, agentDisplayName } from "@/lib/agents.catalog";
 import { platformAgentConsole } from "@/lib/platform-agents.functions";
 
 export const Route = createFileRoute("/platform-agents")({
@@ -251,7 +251,7 @@ function PlatformAgents() {
               ]}
               empty="No runs in this period."
               rows={d.byAgent.map((a) => [
-                AGENT_LABEL[a.agentType] ?? a.agentType,
+                agentDisplayName(a.agentType),
                 a.orgs,
                 a.runs,
                 `${a.failed} (${pct(a.failed, a.runs)})`,
@@ -293,7 +293,7 @@ function PlatformAgents() {
               rows={d.failures.map((f) => [
                 new Date(f.at).toLocaleString(),
                 f.orgName,
-                AGENT_LABEL[f.agentType] ?? f.agentType,
+                agentDisplayName(f.agentType),
                 <span key={f.runId} className="block max-w-md truncate text-left" title={f.error}>
                   {f.error || "—"}
                 </span>,
