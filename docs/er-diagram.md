@@ -1716,7 +1716,7 @@ erDiagram
 | `requisition_board_postings` | — | 16 | (requisitionId+provider) |
 | `requisitions` | Requisitions & job content | 57 | (orgId+code) |
 | `role_panels` | — | 9 | (requisitionId+level) |
-| `round_negotiations` | — | 20 | — |
+| `round_negotiations` | — | 22 | — |
 | `round_substitutes` | — | 11 | — |
 | `salary_benchmarks` | Intelligence | 15 | — |
 | `scorecard_chases` | — | 7 | (interviewId+email) |

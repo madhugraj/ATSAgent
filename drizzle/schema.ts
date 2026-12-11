@@ -1561,6 +1561,9 @@ export const roundNegotiations = pgTable(
     openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
     history: jsonb("history").$type<NegotiationEvent[]>().notNull().default([]),
+    /** Escalation ladder for the current overdue step (migration 0132). */
+    nudges: integer("nudges").notNull().default(0),
+    nudgedAt: timestamp("nudged_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

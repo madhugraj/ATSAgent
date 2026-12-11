@@ -172,6 +172,23 @@ export function deriveNegotiation(x: {
     };
   }
 
+  // The round took place: nothing left to negotiate (the decision is chased
+  // elsewhere), unless times are on offer again after it.
+  if (
+    x.round?.status === "completed" &&
+    !(x.offer && x.offer.createdAt.getTime() > x.round.createdAt.getTime())
+  ) {
+    return {
+      ...base,
+      status: "held",
+      commitment: 4,
+      nextStep: null,
+      nextStepDue: null,
+      since,
+      note: "The round took place.",
+    };
+  }
+
   // A round placeholder with no time yet, or nothing at all: look at the offer.
   const offerLive = x.offer && x.offer.status === "offered" && x.offer.expiresAt.getTime() > x.now;
   if (x.offer && offerLive) {
@@ -191,7 +208,14 @@ export function deriveNegotiation(x: {
           lastCall,
         },
         nextStep: "candidate picks a time",
-        nextStepDue: x.offer.expiresAt,
+        // Worked back from the slot: the candidate must pick 2 hours before
+        // the earliest time, or the offer's expiry if sooner.
+        nextStepDue: new Date(
+          Math.min(
+            x.offer.expiresAt.getTime(),
+            Math.min(...(x.offer.slots ?? []).map((t) => Date.parse(t))) - 2 * HOUR,
+          ),
+        ),
         since,
         note: "The panel agreed; the candidate has been offered the times.",
       };
@@ -386,6 +410,7 @@ async function save(orgId: string, applicationId: string, level: number, d: Deri
     openedAt,
     closedAt: ended ? (prev?.closedAt ?? new Date(now)) : null,
     history,
+    ...(prev && prev.nextStep === d.nextStep ? {} : { nudges: 0, nudgedAt: null }),
     updatedAt: new Date(now),
   };
   await db
