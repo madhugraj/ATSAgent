@@ -4219,7 +4219,7 @@ export const hiringMessages = pgTable(
     agentType: text("agent_type"),
     body: text("body").notNull().default(""),
     card: jsonb("card").$type<Record<string, unknown>>(),
-    /** The candidate this message is about (0132); null = the requisition as a whole. */
+    /** The candidate this message is about (0133); null = the requisition as a whole. */
     applicationId: uuid("application_id").references(() => applications.id, {
       onDelete: "set null",
     }),
