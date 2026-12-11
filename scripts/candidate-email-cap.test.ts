@@ -60,9 +60,9 @@ describe("per-candidate email cap", () => {
     const to = `sweatha-${stamp}@test.local`;
     const kinds = [
       "interview_slots",
-      "interview_invite",
       "interview_reminder",
-      "interview_invite",
+      "interview_slots",
+      "interview_reminder",
       "document_request",
     ] as const;
     for (const [i, k] of kinds.entries()) await send(to, k, i);
@@ -119,6 +119,26 @@ describe("per-candidate email cap", () => {
     expect((await rows(to))[0]?.status).toBe("held");
     await releaseHeldEmails(orgId, `held-${stamp}:`);
     const held = (await rows(to)).find((x) => x.kind === "interview_invite");
-    expect(held?.status).toBe("suppressed");
+    // The invite for a booked round always goes.
+    expect(held?.status).toBe("queued");
+  });
+
+  test("booking confirmations and moved notices go past the cap and still count", async () => {
+    const to = `sweatha2-${stamp}@test.local`;
+    for (let i = 0; i < CANDIDATE_DAILY_CAP; i++) await send(to, "interview_slots", i);
+    await send(to, "interview_invite", 0);
+    await enqueueEmail({
+      orgId,
+      kind: "interview_reminder",
+      templateName: "stage_update",
+      toEmail: to,
+      idempotencyKey: `interview-moved:${stamp}`,
+      availableAt: later,
+      essential: true,
+    });
+    await send(to, "interview_reminder", 9);
+    const r = await rows(to);
+    expect(r.filter((x) => x.status === "queued").length).toBe(CANDIDATE_DAILY_CAP + 2);
+    expect(r.at(-1)?.status).toBe("suppressed");
   });
 });
