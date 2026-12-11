@@ -563,6 +563,7 @@ async function postToThread(orgId: string, call: Call, how: string, dueAt: Date 
     {
       role: "agent",
       agentType: "scheduling_call",
+      applicationId: call.applicationId,
       body:
         said[how] ??
         `The assistant could not reach ${name} about their ${round} time after ${SCHEDULING_MAX_ATTEMPTS} calls; the times are e-mailed to them with a link. Please phone them today — the hiring SLA leaves no room for a missed day.`,

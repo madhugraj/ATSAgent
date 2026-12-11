@@ -178,6 +178,8 @@ export type DeskMessageView = {
   body: string;
   card: DeskCardView | null;
   at: string;
+  /** The candidate (application) this message is about; null = the whole requisition. */
+  applicationId: string | null;
 };
 
 export type DeskConversationView = {
@@ -195,6 +197,8 @@ export type DeskConversationView = {
     expertBriefAt: string | null;
   } | null;
   messages: DeskMessageView[];
+  /** Names and stages of the candidates the messages are about, for the chat's candidate chips. */
+  messageCandidates: Record<string, { name: string; stage: string }>;
   /** Current status of every agent request shown in the thread. */
   tasks: Record<string, string>;
   /** Whether the viewer may decide each request, and who it waits for otherwise. */
@@ -347,7 +351,30 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
       body: m.role === "user" ? m.body : tidyForPeople(m.body, timeZone),
       card: (m.card as DeskMessageView["card"]) ?? null,
       at: m.createdAt.toISOString(),
+      applicationId: m.applicationId ?? null,
     })),
+    messageCandidates: await (async () => {
+      const ids = [
+        ...new Set(msgs.map((m) => m.applicationId).filter((x): x is string => Boolean(x))),
+      ];
+      if (!ids.length) return {};
+      const { applications, candidates } = await import("@db/schema");
+      const { STAGE_LABEL } = await import("./lifecycle");
+      const rows = await db
+        .select({ id: applications.id, name: candidates.fullName, stage: applications.stage })
+        .from(applications)
+        .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+        .where(and(eq(applications.orgId, context.orgId), inArray(applications.id, ids)));
+      return Object.fromEntries(
+        rows.map((r) => [
+          r.id,
+          {
+            name: r.name ?? "Candidate",
+            stage: STAGE_LABEL[r.stage as keyof typeof STAGE_LABEL] ?? r.stage,
+          },
+        ]),
+      );
+    })(),
     tasks: statuses,
     taskSubjects: await (async () => {
       if (!taskIds.length) return {};
@@ -455,7 +482,11 @@ export const startDeskConversation = createServerFn({ method: "POST" })
 
 export const sendDeskMessage = createServerFn({ method: "POST" })
   .middleware([requireOrg])
-  .validator((d: unknown) => z.object({ id: z.string().uuid(), message: Text }).parse(d))
+  .validator((d: unknown) =>
+    z
+      .object({ id: z.string().uuid(), message: Text, about: z.string().uuid().optional() })
+      .parse(d),
+  )
   .handler(async ({ data, context }) => {
     // A workflow run's intake answers come here too (also in workflows-only organisations).
     const conv = await accessible(context, data.id, { intake: true });
@@ -463,7 +494,8 @@ export const sendDeskMessage = createServerFn({ method: "POST" })
     await needsAiKey(context.orgId);
     await registered();
     const { handleUserMessage } = await import("../server/desk/desk.server");
-    await handleUserMessage(conv, context.userId, data.message);
+    // `about` is checked against the thread's requisition inside the desk.
+    await handleUserMessage(conv, context.userId, data.message, undefined, data.about);
     return { ok: true as const };
   });
 

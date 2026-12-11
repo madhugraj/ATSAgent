@@ -905,6 +905,7 @@ async function tellDeskUnreached(orgId: string, call: Call) {
     {
       role: "agent",
       agentType: "confirmation_call",
+      applicationId: call.applicationId,
       body: `${r.name} has not confirmed their L${r.level} interview on ${spokenWhen(r.at.toISOString(), tz)}, and the assistant could not reach them after ${ANSWER_CALL_MAX_ATTEMPTS} calls. Please phone them today — a no-show costs the round.`,
     },
   );

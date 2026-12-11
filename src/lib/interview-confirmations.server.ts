@@ -1088,7 +1088,12 @@ export async function tellDesk(
     if (!a) return;
     const desk = await import("../server/desk/desk.server");
     const conv = await desk.conversationForRequisition(orgId, a.requisitionId);
-    if (conv) await desk.postMessage(conv, { role: "desk", body: body(a.name ?? "the candidate") });
+    if (conv)
+      await desk.postMessage(conv, {
+        role: "desk",
+        body: body(a.name ?? "the candidate"),
+        applicationId,
+      });
   } catch {
     /* the thread is a courtesy; the audit trail has the record */
   }

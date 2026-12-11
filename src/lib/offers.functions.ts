@@ -504,6 +504,7 @@ export const sendBackOfferCore = createServerOnlyFn(async function sendBackOffer
     if (conv)
       await desk.postMessage(conv, {
         role: "desk",
+        applicationId: o.applicationId,
         body: `${actor.memberEmail} sent ${a!.name}'s offer back to draft ${
           o.status === "approved"
             ? "after its approval (it was not released)"

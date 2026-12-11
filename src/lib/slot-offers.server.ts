@@ -728,6 +728,7 @@ async function bookOfferSlot(
       offer.orgId,
       o.requisitionId,
       `${o.candidateName} chose ${await whenText(offer.orgId, at)}${channel.by === "phone" ? " on the AI scheduling call" : ""} for their L${offer.level} interview with ${offer.interviewerName ?? offer.interviewerEmail}. It is booked${meetingLink ? " with a meeting link" : ""}, and both of them have their invites.`,
+      offer.applicationId,
     );
     return { booked: true, at: at.toISOString(), hasMeetingLink: Boolean(meetingLink) };
   } catch (e) {
@@ -802,6 +803,7 @@ async function declineOffer(
     o.offer.orgId,
     o.requisitionId,
     `${o.candidateName} said${by === "phone" ? " on the AI scheduling call that" : ""} none of the offered times for their L${o.offer.level} interview work${clean ? `: "${clean}"` : "."} The Interview coordinator offers other times; or book a time with them directly on the Interviews page.`,
+    o.offer.applicationId,
   );
   await raiseUnanswered(
     o.offer.orgId,
@@ -842,6 +844,7 @@ export async function expireOffers(orgId?: string): Promise<number> {
         r.orgId,
         a.requisitionId,
         `${a.name} did not choose a time for their L${r.level} interview before the link expired. The Interview coordinator offers new times; or call them and book it on the Interviews page.`,
+        r.applicationId,
       );
     await raiseUnanswered(r.orgId, r.applicationId, r.level, "expired", null);
   }
@@ -853,11 +856,16 @@ async function whenText(orgId: string, at: Date) {
   return formatInOrgTZ(at, (await getOrgEmailSettings(orgId)).timezone);
 }
 
-async function tellThread(orgId: string, requisitionId: string, body: string) {
+async function tellThread(
+  orgId: string,
+  requisitionId: string,
+  body: string,
+  applicationId: string | null = null,
+) {
   try {
     const desk = await import("../server/desk/desk.server");
     const conv = await desk.conversationForRequisition(orgId, requisitionId);
-    if (conv) await desk.postMessage(conv, { role: "desk", body });
+    if (conv) await desk.postMessage(conv, { role: "desk", body, applicationId });
   } catch {
     /* the thread is a courtesy; the audit trail has the record */
   }

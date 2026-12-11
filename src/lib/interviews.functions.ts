@@ -810,6 +810,7 @@ export async function recordMissedRound(
     if (conv)
       await desk.postMessage(conv, {
         role: "desk",
+        applicationId: r.applicationId,
         body: `${r.candidateName}'s L${r.level} interview did not happen: ${label}${note ? ` ("${note}")` : ""}.${outcome === "candidate_no_show" ? "" : " The candidate was told, with an apology."}${missed.length ? ` Panel no-show: ${missed.map((m) => m.name).join(", ")} did not join and gave no notice — each was warned and the HR head was told. The Interview coordinator proposes a stand-in for each before offering new times.` : " Nothing about the candidate changed; the Interview coordinator offers new times when it is on."}`,
       });
   } catch {
@@ -973,6 +974,7 @@ export const interviewerUnavailableCore = createServerOnlyFn(
       if (conv)
         await desk.postMessage(conv, {
           role: "desk",
+          applicationId: r.applicationId,
           body: `${name} cannot make ${r.candidateName}'s L${r.level} interview on ${when}${data.note ? ` ("${data.note}")` : ""}. The booking stands for now; the Interview coordinator proposes a stand-in for you to approve.`,
         });
     } catch {

@@ -122,12 +122,17 @@ async function loadRow(orgId: string, id: string): Promise<Row> {
   return r;
 }
 
-async function tellThread(orgId: string, requisitionId: string | null, body: string) {
+async function tellThread(
+  orgId: string,
+  requisitionId: string | null,
+  body: string,
+  applicationId: string | null = null,
+) {
   if (!requisitionId) return;
   try {
     const desk = await import("../server/desk/desk.server");
     const conv = await desk.conversationForRequisition(orgId, requisitionId);
-    if (conv) await desk.postMessage(conv, { role: "desk", body });
+    if (conv) await desk.postMessage(conv, { role: "desk", body, applicationId });
   } catch {
     /* the record and audit stand without the thread */
   }
@@ -265,6 +270,7 @@ export async function prepareNegotiation(
     ctx.orgId,
     app.requisitionId,
     `${app.name}'s pay expectation is above what has been approved, so the Offer agent prepared a pay discussion: a call brief for TA on the candidate's page, and a message that the HR head approves (and can edit) before it is sent. No offer is drafted until a figure is agreed.`,
+    app.id,
   );
   return { negotiationId: row!.id, status: "open", existing: false };
 }
@@ -338,6 +344,7 @@ export async function sendNegotiationMessage(
     orgId,
     app.requisitionId,
     `The approved pay message went to ${app.name}; they can accept, suggest another figure or ask for a call by ${tl.dayText(t.dueAt, settings.timezone)}.`,
+    app.id,
   );
   return { sent: true, due: tl.dayText(t.dueAt, settings.timezone) };
 }
@@ -459,6 +466,7 @@ export async function answerNegotiation(
       : a.decision === "propose"
         ? `${app.name} suggested another figure. TA or the HR head decides — the details are on the candidate's page.`
         : `${app.name} asked for a call about the offer. TA: the call brief is on the candidate's page; record the outcome there.`,
+    app.id,
   );
   if (status === "agreed") await raise(r.orgId, "negotiation.agreed", r.applicationId, null);
   // A counter or a call request: the Offer agent may ask for the AI pay call.
@@ -547,6 +555,7 @@ export async function recordNegotiationOutcome(
     o.agreed
       ? `${actor.memberEmail} agreed the figure with ${app.name} on a call. The Offer agent drafts the offer at it for HR head and CBO approval.`
       : `${actor.memberEmail} could not agree a figure with ${app.name}: "${o.note}". The HR head decides whether to raise the ceiling or stop.`,
+    app.id,
   );
   if (o.agreed) await raise(actor.orgId, "negotiation.agreed", r.applicationId, actor.userId);
   return { ok: true, status };
@@ -600,6 +609,7 @@ export async function runNegotiationSweep(orgId?: string, now = new Date()): Pro
       r.orgId,
       app.requisitionId,
       `${app.name} did not answer the pay message, so its link has closed. Call them (the brief is on the candidate's page), or the HR head decides whether to raise the ceiling or stop.`,
+      app.id,
     );
     await raise(r.orgId, "negotiation.needs_call", r.applicationId, null, {
       negotiationId: r.id,

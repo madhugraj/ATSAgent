@@ -666,6 +666,15 @@ describe("rules", () => {
     }
   });
 
+  test("a run that failed on a rejected thought signature is serious", async () => {
+    await run("panel_l3", { status: "failed", lastError: "Invalid thought signature." });
+    await run("panel_l3", { status: "failed", lastError: "something else" });
+    await evaluate();
+    const issue = (await open()).find((i) => i.rule === "skills.thought_signature");
+    expect(issue).toMatchObject({ agentType: "panel_l3", severity: "serious" });
+    expect(issue!.detail).toMatchObject({ runs: 1 });
+  });
+
   test("audit gap: a completed write tool call without its audit entry is critical", async () => {
     const [def] = await db
       .insert(agentDefinitions)

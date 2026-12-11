@@ -190,7 +190,8 @@ async function chaseOne(orgId: string, r: Round, email: string, now: number): Pr
     try {
       const desk = await import("../server/desk/desk.server");
       const conv = await desk.conversationForRequisition(orgId, ctx.requisitionId);
-      if (conv) await desk.postMessage(conv, { role: "desk", body });
+      if (conv)
+        await desk.postMessage(conv, { role: "desk", body, applicationId: r.applicationId });
     } catch {
       /* the Interviews page shows it either way */
     }

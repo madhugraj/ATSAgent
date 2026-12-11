@@ -650,6 +650,7 @@ async function postToThread(
     {
       role: "agent",
       agentType: "negotiation_call",
+      applicationId: call.applicationId,
       body:
         said[how] ??
         `The assistant could not reach ${name} about pay; the pay discussion stays with the team.`,
