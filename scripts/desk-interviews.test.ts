@@ -7,7 +7,7 @@
 process.env["SECRET_ENCRYPTION_KEY"] ??= Buffer.alloc(32, 7).toString("base64");
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const s = await import("../drizzle/schema");
@@ -121,7 +121,9 @@ describe("interviews from the hiring desk", () => {
       panel: ["Ravi"],
       reason: "Priya asked for Ravi to join",
     });
-    expect(await last()).toMatch(/^Moved Sweatha Test's L2 to .* with Priya Raman, Ravi Kumar\./);
+    expect(await last()).toMatch(
+      /^Updated Sweatha Test's L2: .*, 45 minutes, with Priya Raman, Ravi Kumar/,
+    );
     const r = await round();
     expect(r.status).toBe("rescheduled");
     expect(r.panel.map((p) => p.email)).toEqual([other]);
@@ -165,12 +167,134 @@ describe("interviews from the hiring desk", () => {
       when,
       reason: "the 4 Dec round did not happen",
     });
-    expect(await last()).toMatch(/^Booked Sweatha Test's L2 for .* with Priya Raman, Ravi Kumar\./);
+    expect(await last()).toMatch(
+      /^Booked Sweatha Test's L2: .*, 45 minutes, with Priya Raman, Ravi Kumar/,
+    );
     const live = await db
       .select({ id: s.interviews.id, status: s.interviews.status })
       .from(s.interviews)
       .where(and(eq(s.interviews.applicationId, appId), eq(s.interviews.level, 2)));
     expect(live.filter((r) => r.status === "scheduled")).toHaveLength(1);
+  });
+
+  const liveRound = async () =>
+    (
+      await db
+        .select()
+        .from(s.interviews)
+        .where(
+          and(
+            eq(s.interviews.applicationId, appId),
+            eq(s.interviews.level, 2),
+            inArray(s.interviews.status, ["scheduled", "rescheduled"]),
+          ),
+        )
+    )[0]!;
+  const day = (n: number, hh: string) => {
+    const d = new Date(Date.now() + n * 86_400_000);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} ${hh}`;
+  };
+
+  test("check: says whether the panel is free and books nothing", async () => {
+    const before = await liveRound();
+    await desk.manageInterviewFromDesk(conv as never, userId, {
+      action: "check",
+      name: "Sweatha",
+      when: day(6, "16:00"),
+      interviewer: "Priya",
+      durationMins: 30,
+    });
+    expect(await last()).toMatch(/free .* for 30 minutes.*Nothing is booked yet/);
+    const after = await liveRound();
+    expect(after.id).toBe(before.id);
+    expect(after.scheduledAt).toEqual(before.scheduledAt);
+  });
+
+  test("the same round again is not re-booked: nothing to change", async () => {
+    const r = await liveRound();
+    const invites = async () =>
+      (
+        await db
+          .select({ id: s.emailOutbox.id })
+          .from(s.emailOutbox)
+          .where(eq(s.emailOutbox.applicationId, appId))
+      ).length;
+    const n = await invites();
+    const d = r.scheduledAt!;
+    // The booked time in the organisation's zone.
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      })
+        .formatToParts(d)
+        .map((x) => [x.type, x.value]),
+    );
+    const when = `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+    await desk.manageInterviewFromDesk(conv as never, userId, {
+      action: "move",
+      name: "Sweatha",
+      when,
+    });
+    expect(await last()).toMatch(/^Nothing to change: /);
+    expect(await invites()).toBe(n);
+  });
+
+  test("length only: '30 minutes' changes the round's length", async () => {
+    await desk.manageInterviewFromDesk(conv as never, userId, {
+      action: "move",
+      name: "Sweatha",
+      durationMins: 30,
+    });
+    expect(await last()).toMatch(/30 minutes/);
+    expect((await liveRound()).durationMins).toBe(30);
+  });
+
+  test("booking closes every other open offer for the round: a late panel answer cannot reach the candidate", async () => {
+    const [o] = await db
+      .insert(s.interviewSlotOffers)
+      .values({
+        orgId,
+        applicationId: appId,
+        level: 2,
+        interviewerEmail: lead,
+        slots: [new Date(Date.now() + 9 * 86_400_000).toISOString()],
+        token: `tok-${stamp}`,
+        status: "offered",
+        expiresAt: new Date(Date.now() + 86_400_000),
+      } as never)
+      .returning({ id: s.interviewSlotOffers.id });
+    await db.insert(s.emailOutbox).values({
+      orgId,
+      kind: "interview_slots",
+      templateName: "interview_slots",
+      toEmail: `sweatha-${stamp}@cand.test`,
+      applicationId: appId,
+      idempotencyKey: `interview-slots:${o!.id}`,
+      status: "held",
+      templateData: {},
+    } as never);
+    await desk.manageInterviewFromDesk(conv as never, userId, {
+      action: "move",
+      name: "Sweatha",
+      when: day(7, "15:00"),
+    });
+    expect(await last()).toMatch(/times offered earlier for this round were withdrawn/);
+    const [after] = await db
+      .select({ status: s.interviewSlotOffers.status })
+      .from(s.interviewSlotOffers)
+      .where(eq(s.interviewSlotOffers.id, o!.id));
+    expect(after!.status).toBe("cancelled");
+    const [mail] = await db
+      .select({ status: s.emailOutbox.status })
+      .from(s.emailOutbox)
+      .where(eq(s.emailOutbox.idempotencyKey, `interview-slots:${o!.id}`));
+    expect(mail!.status).toBe("suppressed");
   });
 
   test("only TA, the HR head or the CBO", async () => {

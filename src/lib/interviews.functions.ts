@@ -1037,6 +1037,10 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
   data: ScheduleData,
 ): Promise<Awaited<ReturnType<typeof scheduleInterviewCoreImpl>>> {
   const r = await scheduleInterviewCoreImpl(ctx, data);
+  // One source of truth per round: booked or moved, every other open offer for
+  // this round closes (the candidate's own pick has already claimed its offer).
+  const { closeOffersForRound } = await import("./slot-offers.server");
+  await closeOffersForRound(ctx.orgId, data.applicationId, data.level);
   const { touchRound } = await import("./round-negotiation.server");
   await touchRound(ctx.orgId, { applicationId: data.applicationId, level: data.level });
   return r;
