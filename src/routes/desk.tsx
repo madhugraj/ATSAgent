@@ -78,7 +78,7 @@ import { InterviewPlanCard } from "@/components/InterviewPlanCard";
 import { getInterviewPlan } from "@/lib/interview-plan.functions";
 import { RolePanelsEditor } from "@/components/RolePanelsEditor";
 import { getPanelChoices } from "@/lib/panels.functions";
-import { AGENT_LABEL } from "@/lib/agents.catalog";
+import { AGENT_LABEL, stepDisplayName } from "@/lib/agents.catalog";
 import {
   AboutChip,
   CandidateFilter,
@@ -439,7 +439,7 @@ function useWorkflowApp(workflowId: string | undefined) {
 
 const stepName = (graph: WfGraph | null, id: string) => {
   const n = graph?.nodes.find((x) => x.id === id);
-  return n ? n.data.label || n.data.agentType || n.kind : id;
+  return stepDisplayName(n);
 };
 
 function runOutcome(r: AppRun): string {

@@ -36,6 +36,7 @@ import {
 } from "@db/schema";
 import { db } from "../db";
 import { log } from "../log";
+import { stepDisplayName } from "../../lib/agents.catalog";
 import { AGENT_EVENT_TYPES } from "./events";
 import { CEILING_MESSAGE, LEG_LIMIT_MESSAGE } from "./run-messages";
 
@@ -1383,7 +1384,7 @@ export async function workflowRunReport(
   const graph = await versionGraph(wr.workflowId, wr.version);
   const stepName = (id: string) => {
     const n = graph?.nodes.find((x) => x.id === id);
-    return n ? n.data.label?.trim() || n.data.agentType || n.kind : id;
+    return n ? stepDisplayName(n) : "This step";
   };
   const runIds = ctx.runs ?? [];
   const runs = runIds.length
@@ -1601,7 +1602,8 @@ export async function waitingOnFor(
   const out = new Map<string, WaitingOn>();
   const waiting = rows.filter((r) => r.status === "waiting");
   const runIds = [...new Set(waiting.map((r) => r.waitingRunId).filter(Boolean) as string[])];
-  const { AGENT_LABEL, agentDisplayName } = await import("../../lib/agents.catalog");
+  const { AGENT_LABEL, agentDisplayName, stepDisplayName } =
+    await import("../../lib/agents.catalog");
   const runs = runIds.length
     ? await db
         .select({ id: agentRuns.id, agentType: agentRuns.agentType, status: agentRuns.status })

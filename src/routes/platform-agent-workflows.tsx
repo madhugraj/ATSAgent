@@ -63,7 +63,7 @@ import { usePlatform } from "@/hooks/usePlatform";
 import { WorkflowRunRequests } from "@/components/agents/AgentTaskCard";
 import { RunFlow } from "@/components/agents/RunFlow";
 import { StoppedStepActions } from "@/components/agents/StoppedStepActions";
-import { AGENT_LABEL, agentDisplayName } from "@/lib/agents.catalog";
+import { AGENT_LABEL, agentDisplayName, stepDisplayName } from "@/lib/agents.catalog";
 import {
   approveWorkflow,
   assistWorkflow,
@@ -1572,7 +1572,7 @@ function Runs({
   const startable = view.owned.filter((o) => workflow.grants.includes(o.id));
   const label = (id: string) => {
     const n = nodes.find((x) => x.id === id);
-    return n ? n.data.label || n.data.agentType || n.type : id;
+    return n ? stepDisplayName(n) : "This step";
   };
   const download = async (runId: string, kind: "pdf" | "xlsx") => {
     try {
@@ -1682,7 +1682,7 @@ function Runs({
                 graph={r.graph ?? workflow.graph}
                 label={(id) => {
                   const n = (r.graph ?? workflow.graph).nodes.find((x) => x.id === id);
-                  return n ? n.data.label || n.data.agentType || n.kind : label(id);
+                  return n ? stepDisplayName(n) : label(id);
                 }}
               />
               {r.waitingOn?.kind === "stopped" && view.owned.some((o) => o.id === r.orgId) ? (

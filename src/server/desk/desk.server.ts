@@ -5189,11 +5189,14 @@ export function tidyForPeople(text: string, timeZone: string): string {
  * agent stopped…") read with the label: "The L1 panel agent stopped…".
  */
 export function withAgentNames(text: string): string {
-  return text.replace(/\b(?:[Tt]he )?([a-z]+(?:_[a-z0-9]+)+) agent\b/g, (whole, type: string) => {
-    const label = AGENT_LABEL[type];
-    if (!label) return whole;
-    return /^the /i.test(whole) ? `${whole[0]}he ${label}` : label;
-  });
+  return text.replace(
+    /\b([Tt]he )?([a-z]+(?:_[a-z0-9]+)+)( agent\b)?/g,
+    (whole, the: string | undefined, type: string) => {
+      const label = AGENT_LABEL[type];
+      if (!label) return whole;
+      return the ? `${the}${label}` : label;
+    },
+  );
 }
 
 export const deskTimeZone = (orgId: string) => orgTimeZone(orgId);

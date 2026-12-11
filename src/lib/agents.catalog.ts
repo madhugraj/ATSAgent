@@ -286,6 +286,18 @@ export const AGENT_LABEL: Record<string, string> = Object.fromEntries(
  * an agent missing from the catalog (an Agent studio agent without its saved
  * name) reads as `fallback` or "the agent".
  */
+/** A workflow step's name for people: its own label, else its agent's — never a type or node id. */
+export function stepDisplayName(
+  n:
+    | { data: { label?: string | null | undefined; agentType?: string | null | undefined } }
+    | null
+    | undefined,
+): string {
+  const own = n?.data.label?.trim();
+  if (own) return own;
+  return n?.data.agentType ? agentDisplayName(n.data.agentType) : "This step";
+}
+
 export function agentDisplayName(
   type: string | null | undefined,
   fallback?: string | null,

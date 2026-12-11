@@ -7,7 +7,7 @@
 process.env["SECRET_ENCRYPTION_KEY"] ??= Buffer.alloc(32, 7).toString("base64");
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { and, eq, inArray } from "drizzle-orm";
+import { asc, and, eq, inArray } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const s = await import("../drizzle/schema");
@@ -28,6 +28,8 @@ const last = async () =>
       .select({ body: s.hiringMessages.body })
       .from(s.hiringMessages)
       .where(eq(s.hiringMessages.conversationId, conv.id))
+      // Without an order Postgres may return rows in any order.
+      .orderBy(asc(s.hiringMessages.createdAt), asc(s.hiringMessages.id))
   ).at(-1)?.body;
 const round = async () =>
   (await db.select().from(s.interviews).where(eq(s.interviews.id, roundId)))[0]!;
