@@ -24,6 +24,90 @@ const MAX_ATTEMPTS = 5;
 const ACK_HOURLY_CAP = 50;
 const CLAIM_LEASE_MINUTES = 5;
 
+/**
+ * Guardrail on automated mail to one candidate, counted across every kind:
+ * at most this many in 24 hours and in 7 days. Anything over is stored as
+ * `suppressed` (never sent) and the hiring desk is told. Application
+ * acknowledgements and released offers (a person's release) are exempt.
+ */
+export const CANDIDATE_DAILY_CAP = 3;
+export const CANDIDATE_WEEKLY_CAP = 6;
+const CAP_EXEMPT: ReadonlySet<EmailOutboxKind> = new Set(["ack", "offer_released"]);
+/** Mail to the candidate (staff mail has no per-kind toggle). */
+export function isCandidateMail(kind: EmailOutboxKind): boolean {
+  return KIND_TOGGLE[kind] !== null;
+}
+/** Kinds where a newer email replaces one still waiting to go. */
+const REPLACES_QUEUED: ReadonlySet<EmailOutboxKind> = new Set(["stage_update"]);
+
+/** Why this email would break the cap, or null when it may go. */
+export function capReason(sentLastDay: number, sentLastWeek: number): string | null {
+  if (sentLastDay >= CANDIDATE_DAILY_CAP)
+    return `cap: ${sentLastDay} emails to this candidate in the last 24 hours (limit ${CANDIDATE_DAILY_CAP})`;
+  if (sentLastWeek >= CANDIDATE_WEEKLY_CAP)
+    return `cap: ${sentLastWeek} emails to this candidate in the last 7 days (limit ${CANDIDATE_WEEKLY_CAP})`;
+  return null;
+}
+
+async function candidateMailCounts(
+  orgId: string,
+  to: string,
+): Promise<{ day: number; week: number }> {
+  const candidateKinds = (Object.keys(KIND_TOGGLE) as EmailOutboxKind[]).filter(
+    (k) => isCandidateMail(k) && !CAP_EXEMPT.has(k),
+  );
+  const [row] = await db
+    .select({
+      day: sql<number>`count(*) filter (where ${emailOutbox.createdAt} > now() - interval '1 day')::int`,
+      week: sql<number>`count(*)::int`,
+    })
+    .from(emailOutbox)
+    .where(
+      and(
+        eq(emailOutbox.orgId, orgId),
+        eq(emailOutbox.toEmail, to),
+        inArray(emailOutbox.kind, candidateKinds),
+        inArray(emailOutbox.status, ["queued", "sent"]),
+        gte(emailOutbox.createdAt, new Date(Date.now() - 7 * 864e5)),
+      ),
+    );
+  return { day: row?.day ?? 0, week: row?.week ?? 0 };
+}
+
+/** Tell the role's hiring desk that an email was held back (best effort). */
+async function noteCapped(
+  orgId: string,
+  applicationId: string | null | undefined,
+  kind: EmailOutboxKind,
+  reason: string,
+): Promise<void> {
+  if (!applicationId) return;
+  try {
+    const { applications, candidates } = await import("@db/schema");
+    const [app] = await db
+      .select({ req: applications.requisitionId, name: candidates.fullName })
+      .from(applications)
+      .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+      .where(and(eq(applications.orgId, orgId), eq(applications.id, applicationId)))
+      .limit(1);
+    if (!app?.req) return;
+    const { conversationForRequisition, postMessage } = await import("../server/desk/desk.server");
+    const conv = await conversationForRequisition(orgId, app.req);
+    if (!conv) return;
+    const what = kind.replace(/_/g, " ");
+    const limit = reason.includes("24 hours")
+      ? `${CANDIDATE_DAILY_CAP} a day`
+      : `${CANDIDATE_WEEKLY_CAP} a week`;
+    await postMessage(conv, {
+      role: "desk",
+      applicationId,
+      body: `Held back a ${what} email to ${app.name ?? "the candidate"}: they have reached the limit of ${limit}. Contact them directly if it cannot wait.`,
+    });
+  } catch {
+    // The cap holds whether or not the desk could be told.
+  }
+}
+
 /** Per-kind org toggle; null = governed only by the master switch (internal mail). */
 const KIND_TOGGLE: Record<
   EmailOutboxKind,
@@ -126,16 +210,19 @@ async function resolveReplyTo(
   return careersReplyAddress(orgId, settings);
 }
 
-/** Marks queued stage updates superseded by a newer one for the same applications. */
-async function supersedeQueuedStageUpdates(applicationIds: string[]): Promise<void> {
+/** Marks queued emails of this kind superseded by a newer one for the same applications. */
+async function supersedeQueued(
+  applicationIds: string[],
+  kind: EmailOutboxKind = "stage_update",
+): Promise<void> {
   if (!applicationIds.length) return;
   await db
     .update(emailOutbox)
-    .set({ status: "suppressed", lastError: "superseded by a newer stage update" })
+    .set({ status: "suppressed", lastError: `superseded by a newer ${kind.replace(/_/g, " ")}` })
     .where(
       and(
         inArray(emailOutbox.applicationId, applicationIds),
-        eq(emailOutbox.kind, "stage_update"),
+        eq(emailOutbox.kind, kind),
         eq(emailOutbox.status, "queued"),
       ),
     );
@@ -157,6 +244,33 @@ export interface EnqueueEmailInput {
 
 /** Queue held emails whose key starts with this prefix; returns how many. */
 export async function releaseHeldEmails(orgId: string, keyPrefix: string): Promise<number> {
+  const waiting = await db
+    .select({
+      id: emailOutbox.id,
+      to: emailOutbox.toEmail,
+      kind: emailOutbox.kind,
+      applicationId: emailOutbox.applicationId,
+    })
+    .from(emailOutbox)
+    .where(
+      and(
+        eq(emailOutbox.orgId, orgId),
+        eq(emailOutbox.status, "held"),
+        sql`${emailOutbox.idempotencyKey} like ${`${keyPrefix.replace(/[%_\\]/g, "\\$&")}%`}`,
+      ),
+    );
+  // The per-candidate cap applies at release.
+  for (const w of waiting) {
+    if (!isCandidateMail(w.kind) || CAP_EXEMPT.has(w.kind)) continue;
+    const n = await candidateMailCounts(orgId, w.to);
+    const reason = capReason(n.day, n.week);
+    if (!reason) continue;
+    await db
+      .update(emailOutbox)
+      .set({ status: "suppressed", lastError: reason })
+      .where(and(eq(emailOutbox.orgId, orgId), eq(emailOutbox.id, w.id)));
+    await noteCapped(orgId, w.applicationId, w.kind, reason);
+  }
   const rows = await db
     .update(emailOutbox)
     .set({ status: "queued", availableAt: new Date() })
@@ -211,11 +325,19 @@ export async function enqueueEmail(input: EnqueueEmailInput): Promise<void> {
     if ((ackRow?.count ?? 0) >= ACK_HOURLY_CAP) status = "suppressed";
   }
 
-  if (input.kind === "stage_update" && input.applicationId) {
-    await supersedeQueuedStageUpdates([input.applicationId]);
+  if (REPLACES_QUEUED.has(input.kind) && input.applicationId) {
+    await supersedeQueued([input.applicationId], input.kind);
   }
 
-  await db
+  let capped: string | null = null;
+  // Held mail (waiting on the panel) is capped when it is released, not now.
+  if (status === "queued" && isCandidateMail(input.kind) && !CAP_EXEMPT.has(input.kind)) {
+    const n = await candidateMailCounts(input.orgId, to);
+    capped = capReason(n.day, n.week);
+    if (capped) status = "suppressed";
+  }
+
+  const inserted = await db
     .insert(emailOutbox)
     .values({
       orgId: input.orgId,
@@ -229,8 +351,12 @@ export async function enqueueEmail(input: EnqueueEmailInput): Promise<void> {
       idempotencyKey: input.idempotencyKey,
       availableAt: input.availableAt ?? new Date(),
       status,
+      lastError: capped,
     })
-    .onConflictDoNothing({ target: emailOutbox.idempotencyKey });
+    .onConflictDoNothing({ target: emailOutbox.idempotencyKey })
+    .returning({ id: emailOutbox.id });
+  if (capped && inserted.length)
+    await noteCapped(input.orgId, input.applicationId, input.kind, capped);
 
   void processEmailOutbox().catch(() => {});
 }
@@ -254,9 +380,17 @@ export async function enqueueStageUpdates(
   if (!settings.enabled || !settings.stageEnabled) return;
   const replyTo = await resolveReplyTo(ctx.orgId, settings);
 
-  await supersedeQueuedStageUpdates(valid.map((r) => r.applicationId));
+  await supersedeQueued(valid.map((r) => r.applicationId));
 
-  await db
+  // The per-candidate cap applies to bulk moves too, one recipient at a time.
+  const capped = new Map<string, string>();
+  for (const to of new Set(valid.map((r) => r.toEmail.trim().toLowerCase()))) {
+    const n = await candidateMailCounts(ctx.orgId, to);
+    const reason = capReason(n.day, n.week);
+    if (reason) capped.set(to, reason);
+  }
+
+  const inserted = await db
     .insert(emailOutbox)
     .values(
       valid.map((r) => ({
@@ -269,9 +403,17 @@ export async function enqueueStageUpdates(
         templateData: r.templateData,
         attachments: [] as EmailOutboxAttachment[],
         idempotencyKey: r.idempotencyKey,
+        status: (capped.has(r.toEmail.trim().toLowerCase())
+          ? "suppressed"
+          : "queued") as EmailOutboxStatus,
+        lastError: capped.get(r.toEmail.trim().toLowerCase()) ?? null,
       })),
     )
-    .onConflictDoNothing({ target: emailOutbox.idempotencyKey });
+    .onConflictDoNothing({ target: emailOutbox.idempotencyKey })
+    .returning({ applicationId: emailOutbox.applicationId, lastError: emailOutbox.lastError });
+  for (const row of inserted)
+    if (row.lastError)
+      await noteCapped(ctx.orgId, row.applicationId, "stage_update", row.lastError);
 
   void processEmailOutbox({ max: 50 }).catch(() => {});
 }

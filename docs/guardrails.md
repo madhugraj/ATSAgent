@@ -226,6 +226,16 @@ Where the tripwire runs:
 - Training-data capture (`captureFeedback`) needs the organisation's consent,
   never blocks the work, and is linked to the candidate so erasure cascades.
 
+### Candidate email volume (`src/lib/email-outbox.server.ts`)
+
+- Every automated email to a candidate passes one cap in the outbox, so no
+  agent or job can get around it: at most 3 in 24 hours and 6 in 7 days per
+  recipient, counted across every kind. Acknowledgements and released offers
+  are exempt. Mail over the cap is stored `suppressed` (reason in
+  `last_error`), never sent, and the role's hiring desk is told. Invites held
+  for panel confirmation are checked when released. Test:
+  `scripts/candidate-email-cap.test.ts`.
+
 ### L9. Supply chain and CI (`.github/workflows/ci.yml`)
 
 - `bun install --frozen-lockfile`. Bun runs lifecycle install scripts only for
