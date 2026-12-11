@@ -1,3 +1,4 @@
+import { stepDisplayName } from "@/lib/agents.catalog";
 /**
  * Workflow app and API (docs/agent-workflows.md § Workflow app and API).
  *
@@ -148,7 +149,7 @@ async function toViews(rows: (typeof workflowRuns.$inferSelect)[]): Promise<Work
     const name = (id: string | null) => {
       if (!id) return null;
       const n = graph?.nodes.find((x) => x.id === id);
-      return n ? n.data.label || n.data.agentType || n.kind : id;
+      return n ? stepDisplayName(n) : "This step";
     };
     const w = waits.get(r.id);
     out.push({

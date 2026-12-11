@@ -30,6 +30,9 @@ describe("agent display names", () => {
     );
     expect(withAgentNames("the panel_l3 agent is busy")).toBe("the L3 panel agent is busy");
     expect(withAgentNames("The made_up agent stopped")).toBe("The made_up agent stopped");
+    expect(withAgentNames("Trying the panel_l1 again.")).toBe("Trying the L1 panel agent again.");
+    expect(withAgentNames("Now: panel_l3 is working")).toBe("Now: L3 panel agent is working");
+    expect(withAgentNames("score_band stays as it is")).toBe("score_band stays as it is");
   });
 
   test("no screen or desk message falls back to the raw agent type", () => {
@@ -40,7 +43,11 @@ describe("agent display names", () => {
       readFileSync(f, "utf8")
         .split("\n")
         .forEach((line, i) => {
-          if (/AGENT_(LABEL|TITLE|NAME)\[/.test(line) && raw.test(line))
+          if (
+            (/AGENT_(LABEL|TITLE|NAME)\[/.test(line) && raw.test(line)) ||
+            // `label || x.agentType`: the id as a display fallback.
+            /\|\|\s*[\w.?]*\.agentType\s*(\|\||[;)]|$)/.test(line)
+          )
             offenders.push(`${f}:${i + 1}`);
         });
     }

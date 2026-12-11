@@ -1,3 +1,4 @@
+import { stepDisplayName } from "@/lib/agents.catalog";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -208,7 +209,7 @@ function RunCard({
   const graph = run.graph ?? fallbackGraph;
   const label = (id: string) => {
     const n = graph.nodes.find((x) => x.id === id);
-    return n ? n.data.label || n.data.agentType || n.kind : id;
+    return n ? stepDisplayName(n) : "This step";
   };
   return (
     <article
@@ -375,7 +376,7 @@ export function journeySteps(graph: Graph, run: AppRun): { id: string; label: st
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const name = (id: string) => {
     const n = byId.get(id);
-    return n ? n.data.label || n.data.agentType || n.kind : id;
+    return n ? stepDisplayName(n) : "This step";
   };
   const path: string[] = [];
   const seen = new Set<string>();
@@ -411,7 +412,7 @@ function DeskRuns({
   const past = runs.filter((r) => !isLive(r));
   const name = (r: AppRun, id: string) => {
     const n = (r.graph ?? fallbackGraph).nodes.find((x) => x.id === id);
-    return n ? n.data.label || n.data.agentType || n.kind : id;
+    return n ? stepDisplayName(n) : "This step";
   };
   return (
     <div className="space-y-4">
