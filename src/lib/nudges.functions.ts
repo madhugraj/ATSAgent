@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { db } from "../server/db";
 import { applications, candidateAssessments, notificationStates } from "@db/schema";
-import { assertRole, requireIdentity, requireOrg } from "./auth.middleware";
+import { assertRole, requireOrg, requireIdentityInOrg } from "./auth.middleware";
 
 /** Snooze (hide for a while) or dismiss a pop-up; the notification itself stays live. */
 export const setNotificationStateCore = createServerOnlyFn(async function setNotificationStateCore(
@@ -35,7 +35,7 @@ export const setNotificationStateCore = createServerOnlyFn(async function setNot
 });
 
 export const setNotificationState = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((d: unknown) =>
     z
       .object({

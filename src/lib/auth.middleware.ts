@@ -14,7 +14,7 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import { emailVerified } from "../server/claims";
 import { db } from "../server/db";
-import { withOrg } from "../server/org-scope";
+import { withOrg, withSystem } from "../server/org-scope";
 import { orgMembers, platformAdmins, userRoles } from "@db/schema";
 
 /** The verified-identity claim shape the rest of the app reads. */
@@ -69,6 +69,15 @@ export const activeOrgOf = createServerOnlyFn(async function activeOrgOf(
   userId: string,
   opts: { allowPanel?: boolean } = {},
 ): Promise<OrgContext | null> {
+  // Memberships are looked up by user before any organisation is known, so
+  // this read runs as system work (row-level security would hide them).
+  return withSystem(() => resolveActiveOrg(userId, opts));
+});
+
+async function resolveActiveOrg(
+  userId: string,
+  opts: { allowPanel?: boolean },
+): Promise<OrgContext | null> {
   const [membership] = await db
     .select({ orgId: orgMembers.orgId, isOwner: orgMembers.isOwner, email: orgMembers.email })
     .from(orgMembers)
@@ -84,7 +93,7 @@ export const activeOrgOf = createServerOnlyFn(async function activeOrgOf(
     memberEmail: membership.email,
     panelOnly,
   };
-});
+}
 
 /** Throws when the member holds only the interviewer role — for code that resolves membership itself. */
 export const assertNotPanelOnly = createServerOnlyFn(async function assertNotPanelOnly(
@@ -144,6 +153,29 @@ export const requireIdentity = createMiddleware({ type: "function" }).server(asy
   });
 });
 
+/**
+ * Token-gated public pages (candidate, panelist and offer links): the token,
+ * not a session, names the record, so they run as system work and each
+ * handler keeps its own token and expiry checks.
+ */
+export const systemScope = createMiddleware({ type: "function" }).server(({ next }) =>
+  withSystem(() => next()),
+);
+
+/**
+ * Authn, scoped to the caller's own organisation when they have one, without
+ * requiring it (onboarding, invitations, own-membership screens). Handlers
+ * still resolve and check membership themselves; steps that must reach
+ * another organisation's rows (claiming an invitation, creating an
+ * organisation) wrap just that step in `withSystem`.
+ */
+export const requireIdentityInOrg = createMiddleware({ type: "function" })
+  .middleware([requireIdentity])
+  .server(async ({ context, next }) => {
+    const org = await activeOrgOf(context.userId, { allowPanel: true });
+    return org ? withOrg(org.orgId, () => next()) : next();
+  });
+
 /** Authn + tenant resolution. Context gains a verified `orgId`; queries must scope on it. */
 export const requireOrg = createMiddleware({ type: "function" })
   .middleware([requireIdentity])
@@ -173,21 +205,23 @@ export function requireRole(role: AppRole) {
     .server(async ({ context, next }) => {
       const org = await activeOrgOf(context.userId);
       if (!org) throw new Error("You are not part of an organisation yet.");
-      if (!org.isOwner) {
-        const [row] = await db
-          .select({ role: userRoles.role })
-          .from(userRoles)
-          .where(
-            and(
-              eq(userRoles.userId, context.userId),
-              eq(userRoles.orgId, org.orgId),
-              eq(userRoles.role, role),
-            ),
-          )
-          .limit(1);
-        if (!row) throw new Error("You do not have permission to perform this action.");
-      }
-      return withOrg(org.orgId, () => next({ context: { ...context, ...org } }));
+      return withOrg(org.orgId, async () => {
+        if (!org.isOwner) {
+          const [row] = await db
+            .select({ role: userRoles.role })
+            .from(userRoles)
+            .where(
+              and(
+                eq(userRoles.userId, context.userId),
+                eq(userRoles.orgId, org.orgId),
+                eq(userRoles.role, role),
+              ),
+            )
+            .limit(1);
+          if (!row) throw new Error("You do not have permission to perform this action.");
+        }
+        return next({ context: { ...context, ...org } });
+      });
     });
 }
 
@@ -231,5 +265,6 @@ export const requirePlatformAdmin = createMiddleware({ type: "function" })
       .where(eq(platformAdmins.email, email))
       .limit(1);
     if (!row) throw new Error("Super-user access only.");
-    return next({ context: { ...context, email } });
+    // Platform administration works across organisations.
+    return withSystem(() => next({ context: { ...context, email } }));
   });

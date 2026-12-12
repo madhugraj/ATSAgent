@@ -16,7 +16,7 @@ import postgres from "postgres";
 import * as schema from "@db/schema";
 import { candidates, organizations, orgPoolShares, thesaurusConcepts } from "@db/schema";
 import { orgScopedClient } from "../src/server/org-scoped-client";
-import { withOrg } from "../src/server/org-scope";
+import { withOrg, withSystem } from "../src/server/org-scope";
 
 const APP_URL = process.env["RLS_APP_URL"];
 const run = APP_URL ? describe : describe.skip;
@@ -25,7 +25,8 @@ run("row-level security as atsiq_app", () => {
   const ownerSql = postgres(process.env["DATABASE_URL"]!, { max: 2 });
   const owner = drizzle(ownerSql, { schema });
   const appSql = postgres(APP_URL ?? "", { max: 4 });
-  const app = drizzle(orgScopedClient(appSql), { schema });
+  // System scope runs on the owner pool here (superuser bypasses RLS).
+  const app = drizzle(orgScopedClient(appSql, ownerSql), { schema });
   const stamp = Date.now();
   let A = "";
   let B = "";
@@ -150,5 +151,21 @@ run("row-level security as atsiq_app", () => {
       app.select().from(orgPoolShares).where(eq(orgPoolShares.ownerOrg, A)),
     );
     expect(forOther).toHaveLength(0);
+  });
+
+  test("system scope reaches every organisation; a nested org scope narrows again", async () => {
+    const like = dsql`email like ${`%-${stamp}@rls.test`}`;
+    const all = await withSystem(() =>
+      app.select({ org: candidates.orgId }).from(candidates).where(like),
+    );
+    expect(new Set(all.map((r) => r.org))).toEqual(new Set([A, B]));
+    const nested = await withSystem(() =>
+      withOrg(B, () => app.select({ org: candidates.orgId }).from(candidates).where(like)),
+    );
+    expect(nested.map((r) => r.org)).toEqual([B]);
+    const tx = await withSystem(() =>
+      app.transaction((t) => t.select({ org: candidates.orgId }).from(candidates).where(like)),
+    );
+    expect(tx).toHaveLength(3);
   });
 });

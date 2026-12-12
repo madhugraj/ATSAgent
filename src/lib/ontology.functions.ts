@@ -2,7 +2,7 @@ import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { and, desc, eq, ilike, inArray } from "drizzle-orm";
 import { z } from "zod";
 
-import { requireIdentity } from "@/lib/auth.middleware";
+import { requireIdentityInOrg } from "@/lib/auth.middleware";
 import { db } from "../server/db";
 import {
   applications,
@@ -297,7 +297,7 @@ function cachedBuild(orgId: string | null) {
 }
 
 export const readTalentBrain = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((input: unknown) =>
     z
       .object({
@@ -452,7 +452,7 @@ function brainSkill(build: OntologyBuild, n: OntologyNode): BrainSkill {
 }
 
 export const readTalentBrainView = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((input: unknown) =>
     z
       .object({
@@ -524,7 +524,7 @@ export const readTalentBrainView = createServerFn({ method: "POST" })
 
 /** The skills table beyond the top twenty: search by name, family or alias, paged. */
 export const talentBrainSkills = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((input: unknown) =>
     z
       .object({
@@ -558,7 +558,7 @@ export const talentBrainSkills = createServerFn({ method: "POST" })
  * store nodes/edges/evidence, then record a snapshot so growth and shrink are auditable.
  */
 export const rebuildTalentBrain = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((input: unknown) => z.object({}).parse(input ?? {}))
   .handler(async ({ context }): Promise<RebuildResult> => {
     const email = context.claims?.email ?? null;

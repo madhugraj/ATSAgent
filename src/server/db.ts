@@ -43,7 +43,7 @@ globalForDb.__atsiqPgSystem ??= env.DATABASE_URL_SYSTEM
 /** Raw tenant pool. Not org-scoped: only rate limiting (no tenant data) uses it. */
 export const sql = globalForDb.__atsiqPgV2;
 
-export const db = drizzle(orgScopedClient(sql), { schema });
+export const db = drizzle(orgScopedClient(sql, globalForDb.__atsiqPgSystem), { schema });
 
 /** Cross-organisation handle (bypasses RLS). Allow-listed callers only. */
 export const systemDb = drizzle(globalForDb.__atsiqPgSystem, { schema });

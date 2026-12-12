@@ -7,8 +7,9 @@
   query it issues carries an explicit `eq(table.orgId, context.orgId)` predicate.
   Row-level security is being rolled out behind it (docs/security/rls-design.md):
   the middleware runs handlers inside `withOrg` (src/server/org-scope.ts) so
-  `db` statements carry `app.org_id`; cross-organisation work uses `systemDb`
-  only. Policies are generated from the schema — after adding an `org_id`
+  `db` statements carry `app.org_id`; cross-organisation work runs as the system role
+  (`withSystem`, allow-listed in docs/security/rls-design.md §2b — never
+  add a call site without adding it there). Policies are generated from the schema — after adding an `org_id`
   table run `bun run rls:gen` (CI fails on stale policies). Until policies are
   enabled this middleware is the only boundary.
 - Client-supplied `requisitionId`s must pass `assertRequisitionInOrg`

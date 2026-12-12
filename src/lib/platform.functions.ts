@@ -34,7 +34,7 @@ import {
   users,
   type WorkflowProfileKind,
 } from "@db/schema";
-import { requireIdentity, requirePlatformAdmin } from "./auth.middleware";
+import { requirePlatformAdmin, requireIdentityInOrg } from "./auth.middleware";
 import { CAPABILITIES, type Capability, type WorkflowProfileSettings } from "./capabilities";
 import { invalidateCapabilities } from "./capabilities.server";
 import {
@@ -94,7 +94,7 @@ export const platformState = createServerFn({ method: "GET" })
   // A status probe must ANSWER, not throw: gating it behind requirePlatformAdmin
   // turned "not a super user" into a thrown error that every normal user's
   // session retried and re-fetched forever on the org gate.
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .handler(async ({ context }): Promise<PlatformState> => {
     const email = (context.claims?.email as string | undefined)?.toLowerCase() ?? null;
     if (!email) return { isSuperUser: false, claimable: false, email: null };

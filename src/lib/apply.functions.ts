@@ -14,6 +14,7 @@
  * modified from this unauthenticated path — a repeat application simply
  * attaches to the requisition.
  */
+import { systemScope } from "./auth.middleware";
 import { CV_PARSE_TIMEOUT_MS } from "./ai-timeouts";
 import { and, eq } from "drizzle-orm";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
@@ -47,6 +48,7 @@ export type PublicJob = {
 
 /** Job summary an applicant is allowed to see. Nothing commercial is exposed. */
 export const publicJob = createServerFn({ method: "GET" })
+  .middleware([systemScope])
   .validator((data: unknown) => IdInput.parse(data))
   .handler(async ({ data }): Promise<PublicJob | null> => {
     const [r] = await db
@@ -118,6 +120,7 @@ const SubmitInput = z.object({
  * by this unauthenticated endpoint.
  */
 export const submitApplication = createServerFn({ method: "POST" })
+  .middleware([systemScope])
   .validator((data: unknown) => SubmitInput.parse(data))
   .handler(async ({ data }) => submitApplicationImpl(data));
 

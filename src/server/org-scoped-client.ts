@@ -5,7 +5,7 @@
  */
 import type postgres from "postgres";
 
-import { currentOrgId } from "./org-scope";
+import { currentOrgId, inSystemScope } from "./org-scope";
 import { recordUnscoped, rlsShadowOn } from "./rls-shadow";
 
 type Params = Parameters<postgres.Sql["unsafe"]>;
@@ -46,13 +46,15 @@ async function scoped(
 /**
  * The client drizzle sees. Drizzle's postgres-js session only calls
  * `unsafe(...)` (optionally `.values()`) and `begin(...)`; both pick up the
- * org in scope. Everything else passes through.
+ * org in scope. Inside `withSystem` they run on `system` (the role that
+ * bypasses RLS). Everything else passes through.
  */
-export function orgScopedClient(base: postgres.Sql): postgres.Sql {
+export function orgScopedClient(base: postgres.Sql, system: postgres.Sql = base): postgres.Sql {
   return new Proxy(base, {
     get(target, prop, receiver) {
       if (prop === "unsafe") {
         return (...args: Params) => {
+          if (inSystemScope()) return system.unsafe(...args);
           const orgId = currentOrgId();
           if (!orgId) {
             if (rlsShadowOn) recordUnscoped(args[0]);
@@ -67,6 +69,7 @@ export function orgScopedClient(base: postgres.Sql): postgres.Sql {
       }
       if (prop === "begin") {
         return (...args: unknown[]) => {
+          if (inSystemScope()) return (system.begin as (...a: unknown[]) => unknown)(...args);
           const orgId = currentOrgId();
           const cb = args.pop() as (tx: postgres.TransactionSql) => unknown;
           if (!orgId) {
