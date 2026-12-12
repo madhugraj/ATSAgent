@@ -244,6 +244,10 @@ Where the tripwire runs:
   count started fresh on 12 Dec 2026 and restarts with each scheduling cycle
   (a newer `round_negotiations` row for the level, opened when a round is
   cancelled or missed). Test: `scripts/round-email-budget.test.ts`.
+- Mandatory daily report (`src/lib/agent-email-report.server.ts`, run from the
+  agent tick): after 18:00 org time each role's hiring desk gets one table of
+  every candidate email in the last 24 hours, the agent or job that sent it,
+  and what was blocked with the reason. Test: `scripts/agent-email-report.test.ts`.
 
 ### L9. Supply chain and CI (`.github/workflows/ci.yml`)
 
