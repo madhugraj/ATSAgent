@@ -28,8 +28,13 @@ We credit reporters in release notes on request.
   account menu hides the option and the change/reset endpoints refuse it.
 - Authorization contract: every tenant-scoped server function uses `requireOrg`, `requireRole`,
   `requireOrgOwner` or `requirePlatformAdmin`, and every query carries an explicit `orgId`
-  predicate. There is no database row-level-security fallback; server middleware and query scope
-  are the mandatory tenant boundary.
+  predicate. Server middleware and query scope are the mandatory tenant boundary. Row-level
+  security is being added as a fail-closed backstop (`docs/security/rls-design.md`): the tenant
+  middleware runs each handler inside `withOrg` (`src/server/org-scope.ts`), and every statement
+  then runs in a short transaction that sets the transaction-local `app.org_id`. Database roles
+  `atsiq_app` (tenant, subject to RLS), `atsiq_system` (cross-organisation workers, bypasses RLS,
+  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` exist from migration 0134. Policies are not yet
+  enabled, so today the application predicates remain the only enforced boundary.
 - Roles are stored in a separate membership-role table. Platform administration is a separate,
   server-validated allowlist and is never inferred from browser storage.
 - Candidate merges (candidate identity, `src/server/candidates/identity.server.ts`) are
