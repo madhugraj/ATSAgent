@@ -1612,8 +1612,10 @@ describe("an arranged call, from the desk (10 November)", () => {
       .onConflictDoNothing();
     await db.insert(userRoles).values({ userId, orgId, role: "recruiter" }).onConflictDoNothing();
     const { callId, appId } = await seedCall({ status: "approved", attempt: 0 });
-    const tomorrow = new Date(Date.now() + 86_400_000);
-    await db.update(screeningCalls).set({ dueAt: tomorrow }).where(eq(screeningCalls.id, callId));
+    // A week out: the earliest calling-hours slot (at worst Saturday night →
+    // Monday 10:00) is always sooner, whatever time the suite runs.
+    const nextWeek = new Date(Date.now() + 7 * 86_400_000);
+    await db.update(screeningCalls).set({ dueAt: nextWeek }).where(eq(screeningCalls.id, callId));
     const [app] = await db
       .select({ requisitionId: applications.requisitionId })
       .from(applications)
@@ -1647,7 +1649,7 @@ describe("an arranged call, from the desk (10 November)", () => {
     expect(await last()).toMatch(
       /^(Moved the screening call with .* to now|It's outside your calling hours \(.*\), so the earliest is )/,
     );
-    expect((await row()).dueAt!.getTime()).toBeLessThan(tomorrow.getTime());
+    expect((await row()).dueAt!.getTime()).toBeLessThan(nextWeek.getTime());
     const moved = await db
       .select({ detail: auditLog.detail })
       .from(auditLog)
