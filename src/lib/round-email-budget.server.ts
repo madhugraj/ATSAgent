@@ -14,6 +14,7 @@ import { emailOutbox, interviewSlotOffers, interviews, type EmailOutboxKind } fr
 
 export const ROUND_BOOKING_EMAILS = 2; // 1 booking + 1 reschedule
 export const ROUND_REMINDERS = 2; // 24 h and 2 h before
+const PICK_REASON_START = "budget: picked from the link —";
 
 type Kind = "booking" | "reminder";
 const PREFIX: Record<string, Kind> = {
@@ -80,24 +81,45 @@ export async function roundBudgetCheck(input: {
   const me = budgetOf(input.kind, input.idempotencyKey);
   if (!me || !input.applicationId) return null;
   const earlier = await db
-    .select({ kind: emailOutbox.kind, key: emailOutbox.idempotencyKey })
+    .select({
+      kind: emailOutbox.kind,
+      key: emailOutbox.idempotencyKey,
+      status: emailOutbox.status,
+      err: emailOutbox.lastError,
+    })
     .from(emailOutbox)
     .where(
       and(
         eq(emailOutbox.orgId, input.orgId),
         eq(emailOutbox.applicationId, input.applicationId),
         inArray(emailOutbox.kind, ["interview_slots", "interview_invite", "interview_reminder"]),
-        // Held invites count once released (they may still be dropped).
-        inArray(emailOutbox.status, ["queued", "sent"]),
+        // Held invites count once released (they may still be dropped); a
+        // blocked pick confirmation marks the round as booked.
+        inArray(emailOutbox.status, ["queued", "sent", "suppressed"]),
       ),
     );
-  const refs = earlier
-    .filter((e) => e.key !== input.idempotencyKey)
+  const others = earlier.filter((e) => e.key !== input.idempotencyKey);
+  const pickMarks = others
+    .filter((e) => e.status === "suppressed" && e.err?.startsWith(PICK_REASON_START))
     .map((e) => budgetOf(e.kind, e.key))
     .filter((b): b is NonNullable<typeof b> => b !== null);
-  const levels = await levelsFor(input.orgId, [...refs, me]);
+  const refs = others
+    .filter((e) => e.status !== "suppressed")
+    .map((e) => budgetOf(e.kind, e.key))
+    .filter((b): b is NonNullable<typeof b> => b !== null);
+  const levels = await levelsFor(input.orgId, [...refs, ...pickMarks, me]);
   const level = levels.get(me.id);
   if (level === undefined) return null;
-  const used = refs.filter((r) => r.kind === me.kind && levels.get(r.id) === level).length;
+  const round = refs.filter((r) => levels.get(r.id) === level);
+  // Strict 1 + 1: a time picked from the e-mailed link gets no separate
+  // confirmation — the link was the round's booking email.
+  if (
+    me.prefix === "interview-invite" &&
+    round.some((r) => r.prefix === "interview-slots") &&
+    !round.some((r) => r.prefix === "interview-invite") &&
+    !pickMarks.some((r) => levels.get(r.id) === level)
+  )
+    return `${PICK_REASON_START} the L${level} booking already went as the pick-a-time link, so no separate confirmation`;
+  const used = round.filter((r) => r.kind === me.kind).length;
   return roundBudgetReason(me.kind, used, level);
 }

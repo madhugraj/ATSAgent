@@ -127,4 +127,53 @@ describe("per-round email budget", () => {
     await send("interview_reminder", `interview-reminder:${l2}:t2:${to}:day`);
     expect((await status(`interview-reminder:${l2}:t2:${to}:day`))?.s).toBe("suppressed");
   });
+
+  test("a time picked from the link gets no confirmation; the reschedule still goes", async () => {
+    // A fresh day for the per-candidate cap.
+    await db.delete(emailOutbox).where(eq(emailOutbox.orgId, orgId));
+    const [i3] = await db
+      .insert(interviews)
+      .values({
+        orgId,
+        applicationId: appId,
+        level: 3,
+        interviewer: "HM",
+        interviewerEmail: `hm-${stamp}@test.local`,
+        scheduledAt: later,
+      } as never)
+      .returning({ id: interviews.id });
+    const { interviewSlotOffers } = await import("../drizzle/schema");
+    const [of] = await db
+      .insert(interviewSlotOffers)
+      .values({
+        orgId,
+        applicationId: appId,
+        level: 3,
+        interviewerName: "HM",
+        interviewerEmail: `hm-${stamp}@test.local`,
+        slots: [later.toISOString()],
+        token: `t-${stamp}-${Math.random().toString(36).slice(2)}`,
+        status: "offered",
+        expiresAt: later,
+        createdBy: userId,
+      } as never)
+      .returning({ id: interviewSlotOffers.id });
+    await enqueueEmail({
+      orgId,
+      kind: "interview_slots",
+      templateName: "interview_slots",
+      toEmail: to,
+      applicationId: appId,
+      idempotencyKey: `interview-slots:${of!.id}`,
+      availableAt: later,
+    });
+    await send("interview_invite", `interview-invite:${i3!.id}:pick`);
+    const pick = await status(`interview-invite:${i3!.id}:pick`);
+    expect(pick?.s).toBe("suppressed");
+    expect(pick?.e).toContain("picked from the link");
+    await send("interview_invite", `interview-invite:${i3!.id}:moved`);
+    expect((await status(`interview-invite:${i3!.id}:moved`))?.s).toBe("queued");
+    await send("interview_invite", `interview-invite:${i3!.id}:again`);
+    expect((await status(`interview-invite:${i3!.id}:again`))?.s).toBe("suppressed");
+  });
 });
