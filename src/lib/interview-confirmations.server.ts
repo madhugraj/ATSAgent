@@ -396,6 +396,8 @@ export function agreedSuggestions(
 /* ------------------------------------------------------------ public page */
 
 export type PublicConfirmation = {
+  /** A suggested time must be at least this many hours ahead. */
+  suggestLeadHours: number;
   party: "panelist" | "candidate";
   /** offer: times to tick before the candidate is offered them; round: one booked time. */
   kind: "offer" | "round";
@@ -507,6 +509,8 @@ export async function publicConfirmation(token: string): Promise<PublicConfirmat
       r.offerId && r.party === "panelist"
         ? [...(await import("./panel-changes.server")).PANEL_CHANGE.durations]
         : [],
+    /** A suggested time must be at least this far ahead (the candidate's pick lead). */
+    suggestLeadHours: (await import("./slot-offers.server")).SLOT_OFFER.pickLeadHours,
   };
 }
 
@@ -592,8 +596,21 @@ async function answerConfirmationImpl(
   let suggestedAt: Date | null = null;
   if (a.suggestedAt) {
     const t = new Date(a.suggestedAt);
-    if (Number.isNaN(t.getTime()) || t.getTime() < Date.now() + 3600_000)
-      return { ok: false, error: "Suggest a time at least an hour from now." };
+    // Same lead the candidate needs to pick it (SLOT_OFFER.pickLeadHours): a
+    // nearer time would be saved and then quietly never offered.
+    const lead = (await import("./slot-offers.server")).SLOT_OFFER.pickLeadHours;
+    if (Number.isNaN(t.getTime()))
+      return { ok: false, error: "That time could not be read. Pick a date and time." };
+    if (t.getTime() <= Date.now())
+      return {
+        ok: false,
+        error: `That time has already passed. Suggest one at least ${lead} hours from now. Nothing was sent.`,
+      };
+    if (t.getTime() < Date.now() + lead * 3600_000)
+      return {
+        ok: false,
+        error: `That time is under ${lead} hours away, too soon for the candidate to be told. Suggest one at least ${lead} hours from now. Nothing was sent.`,
+      };
     if (t.getTime() > Date.now() + 60 * 864e5)
       return { ok: false, error: "Suggest a time within the next 60 days." };
     suggestedAt = t;
