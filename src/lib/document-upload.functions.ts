@@ -195,6 +195,16 @@ export const getDeclaration = createServerFn({ method: "POST" })
     return {
       consentAt: row.consentAt?.toISOString() ?? null,
       submittedAt: row.submittedAt?.toISOString() ?? null,
+      attestedAt: row.attestedAt?.toISOString() ?? null,
+      sentToHrAt: row.sentToHrAt?.toISOString() ?? null,
+      education: (row.education ?? null) as {
+        qualification?: string;
+        institution?: string;
+        university?: string;
+        year?: string;
+        mode?: string;
+        grade?: string;
+      } | null,
       experience: (row.experience ?? []) as {
         employer: string;
         designation: string;

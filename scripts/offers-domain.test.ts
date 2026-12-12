@@ -448,7 +448,7 @@ describe("advanceOfferCore — the HR → CBO → release approval chain", () =>
         candidateId: candA,
         offerId: chainOffer,
         docType,
-        fileName: `${docType}.pdf`,
+        fileName: `${docType}.${docType === "photo" ? "jpg" : "pdf"}`,
         status: "verified",
       } as never);
     // Documents alone are not enough: the candidate's consent and declared details too.

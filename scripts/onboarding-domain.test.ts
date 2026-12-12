@@ -185,7 +185,7 @@ async function doc(
         applicationId,
         candidateId: candId,
         docType,
-        fileName: `${docType}-${stamp}.txt`,
+        fileName: `${docType}-${stamp}.${docType === "photo" ? "jpg" : "txt"}`,
         extracted: extracted as never,
         extractionStatus: "extracted",
         status,

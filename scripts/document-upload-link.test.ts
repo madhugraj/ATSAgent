@@ -217,6 +217,46 @@ describe("consent and declaration", () => {
     const after = await readinessFor(orgId, consentApp);
     expect(after.missing).not.toContain("declaration");
     expect((await publicUploadView(token)).sentToHrAt).toBe(sent.sentAt);
+    const [signed] = await db
+      .select({ actor: auditLog.actor })
+      .from(auditLog)
+      .where(and(eq(auditLog.orgId, orgId), eq(auditLog.action, "onboarding.submitted")));
+    expect(signed?.actor).toMatch(/^candidate:.+@/);
+
+    // Changing the details after signing undoes the signature: sign and submit again.
+    await publicDeclare({
+      token,
+      education: {
+        level: "bachelor",
+        degree: "B.Tech",
+        field: "Computer Science",
+        institution: "College of Engineering, Guindy",
+        year: "2016",
+      },
+      noExperience: false,
+      experience: [{ employer: "Zoho", designation: "Engineer", from: "2021-04", to: null }],
+      pay: { employer: "Zoho", monthlyGross: 250000, monthlyNet: 200000, annualCtc: 3200000 },
+    });
+    expect((await readinessFor(orgId, consentApp)).missing).toContain("declaration");
+    expect((await publicUploadView(token)).sentToHrAt).toBeNull();
+
+    // A verified photo counts only as a JPG or PNG, the kinds the letter can print.
+    const [cand] = await db
+      .select({ id: applications.candidateId })
+      .from(applications)
+      .where(eq(applications.id, consentApp));
+    const photoRow = (fileName: string) => ({
+      orgId,
+      applicationId: consentApp,
+      candidateId: cand!.id,
+      docType: "photo",
+      fileName,
+      status: "verified",
+    });
+    await db.insert(onboardingDocuments).values(photoRow("me.heic") as never);
+    expect((await readinessFor(orgId, consentApp)).missing).toContain("photo");
+    await db.insert(onboardingDocuments).values(photoRow("me2.png") as never);
+    expect((await readinessFor(orgId, consentApp)).missing).not.toContain("photo");
   });
 });
 
@@ -359,6 +399,10 @@ describe("document upload link", () => {
     await expect(
       publicUpload({ token, docType: "made_up", fileName: "x.pdf", bytes: pdf }),
     ).rejects.toThrow(/Unknown/);
+    // An ID or photo is one file with its own checks, never a ZIP.
+    await expect(
+      publicUpload({ token, docType: "id_proof", fileName: "ids.zip", bytes: pdf }),
+    ).rejects.toThrow(/single file/);
   });
 
   test("a new link closes the old one; revoke and expiry close it too", async () => {

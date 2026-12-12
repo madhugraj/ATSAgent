@@ -396,7 +396,24 @@ function DeclarationPanel({ applicationId }: { applicationId: string }) {
       <p className="text-xs text-muted-foreground">
         {d.consentAt ? `Consent given ${new Date(d.consentAt).toLocaleString()}` : "No consent yet"}
         {d.submittedAt ? ` · details saved ${new Date(d.submittedAt).toLocaleString()}` : ""}
+        {d.attestedAt
+          ? ` · declaration signed ${new Date(d.attestedAt).toLocaleString()}`
+          : " · declaration not signed"}
       </p>
+      {d.education ? (
+        <p className="text-xs">
+          {[
+            d.education.qualification,
+            d.education.institution,
+            d.education.university,
+            d.education.year,
+            d.education.mode,
+            d.education.grade,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : null}
       {d.experience.map((j, i) => (
         <p key={i} className="text-xs">
           {j.designation}, {j.employer} · {j.from} to {j.to ?? "now"}

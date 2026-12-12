@@ -468,7 +468,7 @@ describe("pre-onboarding agent", () => {
         applicationId: appId,
         candidateId,
         docType,
-        fileName: `${docType}.pdf`,
+        fileName: `${docType}.${docType === "photo" ? "jpg" : "pdf"}`,
         source: "upload",
         extractionStatus: "ok",
         status,

@@ -683,9 +683,16 @@ export type Readiness = {
  * certificates, experience letters and payslips are required too, but due
  * after acceptance — they prove what was declared.
  */
+/** A photo file the offer letter can print. */
+export const isLetterPhoto = (fileName: string) => /\.(jpe?g|png)$/i.test(fileName);
+
 export async function readinessFor(orgId: string, applicationId: string): Promise<Readiness> {
   const rows = await db
-    .select({ docType: onboardingDocuments.docType, status: onboardingDocuments.status })
+    .select({
+      docType: onboardingDocuments.docType,
+      status: onboardingDocuments.status,
+      fileName: onboardingDocuments.fileName,
+    })
     .from(onboardingDocuments)
     .where(
       and(
@@ -709,7 +716,14 @@ export async function readinessFor(orgId: string, applicationId: string): Promis
       ),
     )
     .limit(1);
-  const verifiedTypes = new Set(rows.filter((r) => r.status === "verified").map((r) => r.docType));
+  // A photo counts only as a JPG or PNG — the only kinds the offer letter can print.
+  const verifiedTypes = new Set(
+    rows
+      .filter(
+        (r) => r.status === "verified" && (r.docType !== "photo" || isLetterPhoto(r.fileName)),
+      )
+      .map((r) => r.docType),
+  );
   const missing = [
     ...(decl?.consentAt ? [] : ["consent"]),
     ...(decl?.submittedAt && decl.education ? [] : ["details"]),
@@ -1177,6 +1191,7 @@ export async function letterIdentity(
   const rows = await db
     .select({
       docType: onboardingDocuments.docType,
+      fileName: onboardingDocuments.fileName,
       filePath: onboardingDocuments.filePath,
       contentType: onboardingDocuments.contentType,
       declared: onboardingDocuments.declared,
@@ -1192,7 +1207,7 @@ export async function letterIdentity(
       ),
     )
     .orderBy(desc(onboardingDocuments.reviewedAt));
-  const photoRow = rows.find((r) => r.docType === "photo");
+  const photoRow = rows.find((r) => r.docType === "photo" && isLetterPhoto(r.fileName));
   let photo: { base64: string; contentType: string } | null = null;
   if (photoRow) {
     const file = await readOnboardingFile(orgId, photoRow.filePath);

@@ -479,7 +479,18 @@ export async function publicDeclare(input: {
   const now = new Date();
   await db
     .update(onboardingDeclarations)
-    .set({ experience, pay, education, checks, submittedAt: now, updatedAt: now })
+    .set({
+      experience,
+      pay,
+      education,
+      checks,
+      submittedAt: now,
+      updatedAt: now,
+      // Changed details are not what was signed: the candidate signs and submits again.
+      attestedAt: null,
+      attestationVersion: null,
+      sentToHrAt: null,
+    })
     .where(eq(onboardingDeclarations.id, decl.id));
   const { emitAgentEvent } = await import("../server/agents/events");
   await emitAgentEvent({
@@ -514,6 +525,8 @@ export async function publicUpload(input: {
   if (input.docType === "photo" && input.bytes.byteLength > 5_000_000)
     throw new Error("The photo is too large (5 MB maximum).");
   const isArchive = /\.zip$/i.test(input.fileName);
+  if (isArchive && (input.docType === "id_proof" || input.docType === "photo"))
+    throw new Error("Upload this one as a single file, not a ZIP.");
   const limit = isArchive ? MAX_ARCHIVE_BYTES : MAX_FILE_BYTES;
   if (!input.bytes.byteLength) throw new Error("That file is empty.");
   if (input.bytes.byteLength > limit)
@@ -561,8 +574,11 @@ export async function publicUpload(input: {
   let duplicate = false;
   let checks: DocCheck[] = [];
   for (const m of members) {
+    // A ZIP's members are filed by name, but never as an ID or photo: those need
+    // the typed details and file format their own slots check.
+    const guessed = members.length === 1 ? input.docType : guessDocType(m.fileName);
     const docType =
-      members.length === 1 ? input.docType : guessDocType(m.fileName) || input.docType;
+      guessed && guessed !== "id_proof" && guessed !== "photo" ? guessed : input.docType;
     const r = await storeOnboardingDocument({
       orgId: link.orgId,
       applicationId: link.applicationId,
@@ -635,6 +651,11 @@ export async function publicSubmit(token: string, attest: boolean): Promise<{ se
     );
   }
   const link = await openLink(token);
+  const [cand] = await db
+    .select({ email: candidates.email })
+    .from(candidates)
+    .where(and(eq(candidates.id, link.candidateId), eq(candidates.orgId, link.orgId)))
+    .limit(1);
   const now = new Date();
   await db
     .update(onboardingDeclarations)
@@ -651,7 +672,7 @@ export async function publicSubmit(token: string, attest: boolean): Promise<{ se
       ),
     );
   await writeAudit({
-    actor: "candidate",
+    actor: cand?.email ? `candidate:${cand.email}` : "candidate",
     orgId: link.orgId,
     action: "onboarding.submitted",
     entityType: "application",
