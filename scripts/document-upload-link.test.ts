@@ -31,6 +31,7 @@ const {
   publicUpload,
   publicConsent,
   publicDeclare,
+  publicSubmit,
   hashToken,
 } = await import("../src/lib/document-upload.server");
 const { readinessFor } = await import("../src/lib/onboarding.server");
@@ -147,6 +148,27 @@ describe("consent and declaration", () => {
         pay: { employer: "Zoho", monthlyGross: 100, monthlyNet: 200, annualCtc: 2000 },
       }),
     ).rejects.toThrow(/Take-home/);
+
+    // Submit needs every before-release document first.
+    await expect(publicSubmit(token)).rejects.toThrow(/Still needed/);
+    for (const [docType, declared, name] of [
+      ["id_proof", { idType: "pan", name: "Meena Kumar", idNumber: "ABCDE1234F" }, "pan.pdf"],
+      [
+        "education_certificate",
+        { level: "master", degree: "MBA", field: "Marketing", institution: "IIM", year: "2015" },
+        "mba.pdf",
+      ],
+    ] as const)
+      await publicUpload({
+        token,
+        docType,
+        fileName: name,
+        bytes: new TextEncoder().encode(`%PDF-1.4\n${name}\n%%EOF`),
+        declared,
+      });
+    const sent = await publicSubmit(token);
+    expect(sent.sentAt).toBeTruthy();
+    expect((await publicUploadView(token)).sentToHrAt).toBe(sent.sentAt);
   });
 });
 
@@ -247,7 +269,46 @@ describe("document upload link", () => {
     ).rejects.toThrow(/PAN/);
     await expect(
       publicUpload({ token, docType: "education_certificate", fileName: "deg.pdf", bytes: pdf }),
-    ).rejects.toThrow(/qualification/);
+    ).rejects.toThrow(/level of education/);
+    await expect(
+      publicUpload({
+        token,
+        docType: "education_certificate",
+        fileName: "deg.pdf",
+        bytes: pdf,
+        declared: {
+          level: "bachelor",
+          degree: "B.Tech",
+          institution: "CEG",
+          year: "2016",
+          startYear: "2018",
+        },
+      }),
+    ).rejects.toThrow(/start year/);
+    const edu = await publicUpload({
+      token,
+      docType: "education_certificate",
+      fileName: "degree.pdf",
+      bytes: new TextEncoder().encode("%PDF-1.4\nB.Tech degree\n%%EOF"),
+      declared: {
+        level: "bachelor",
+        degree: "B.Tech",
+        field: "Computer Science",
+        institution: "College of Engineering, Guindy",
+        university: "Anna University",
+        startYear: "2012",
+        year: "2016",
+        mode: "Full-time",
+      },
+    });
+    expect(edu.filed).toBe(1);
+    const [eduRow] = await db
+      .select()
+      .from(onboardingDocuments)
+      .where(eq(onboardingDocuments.fileName, "degree.pdf"));
+    expect((eduRow!.declared as { qualification: string }).qualification).toBe(
+      "B.Tech Computer Science",
+    );
 
     const ok = await publicUpload({
       token,

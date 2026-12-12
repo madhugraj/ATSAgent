@@ -720,6 +720,14 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
     );
   }
 
+  if (applicationId && e.type === "onboarding.submitted") {
+    await dispatch(
+      "onboarding",
+      `The candidate for application ${applicationId} (${req.code} "${req.title}") submitted their documents and details to HR. Cross-check everything and ask HR to validate, leading with what differs.`,
+      { type: "application", id: applicationId },
+    );
+  }
+
   if (applicationId && e.type === "onboarding.details_submitted") {
     const [live] = await db
       .select({ id: offers.id })

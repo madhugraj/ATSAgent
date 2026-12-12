@@ -206,6 +206,14 @@ export type Declared = {
   qualification?: string | undefined;
   institution?: string | undefined;
   year?: string | undefined;
+  /** Workday-style education fields; `qualification` is built from degree and field. */
+  level?: string | undefined;
+  degree?: string | undefined;
+  field?: string | undefined;
+  university?: string | undefined;
+  startYear?: string | undefined;
+  mode?: string | undefined;
+  grade?: string | undefined;
 };
 
 /** The parts of the extraction agent's reading these checks use. */
@@ -780,3 +788,93 @@ export function checkAgainstDeclaration(input: {
 export const CONSENT_VERSION = "2026-12-12";
 export const consentText = (org: string) =>
   `I agree that ${org} may collect the documents and details I give here, read them with automated tools, and verify them — including with my past employers and the issuing authorities — to decide on and prepare my offer and joining. I confirm what I enter and upload is true and complete.`;
+
+/* ------------------------------------------------------- education choices */
+
+export type EducationLevel = { key: string; label: string; degrees: string[] };
+
+/** Workday-style choices for the highest qualification (India-first, works elsewhere). */
+export const EDUCATION_LEVELS: EducationLevel[] = [
+  {
+    key: "secondary",
+    label: "10th / Secondary",
+    degrees: ["SSLC", "CBSE Class 10", "ICSE", "State Board Class 10", "Other"],
+  },
+  {
+    key: "higher_secondary",
+    label: "12th / Higher secondary",
+    degrees: ["HSC", "CBSE Class 12", "ISC", "State Board Class 12", "Other"],
+  },
+  {
+    key: "diploma",
+    label: "Diploma",
+    degrees: ["Diploma in Engineering", "Polytechnic Diploma", "Advanced Diploma", "Other"],
+  },
+  {
+    key: "bachelor",
+    label: "Bachelor's degree",
+    degrees: [
+      "B.Tech",
+      "B.E.",
+      "B.Sc",
+      "B.Com",
+      "B.A.",
+      "BBA",
+      "BCA",
+      "B.Arch",
+      "B.Des",
+      "B.Pharm",
+      "MBBS",
+      "LLB",
+      "Other",
+    ],
+  },
+  {
+    key: "master",
+    label: "Master's degree",
+    degrees: [
+      "M.Tech",
+      "M.E.",
+      "M.Sc",
+      "M.Com",
+      "M.A.",
+      "MBA",
+      "PGDM",
+      "MCA",
+      "M.Des",
+      "M.Pharm",
+      "LLM",
+      "MS",
+      "Other",
+    ],
+  },
+  { key: "doctorate", label: "Doctorate", degrees: ["PhD", "DBA", "MD", "Other"] },
+];
+
+export const FIELDS_OF_STUDY = [
+  "Computer Science",
+  "Information Technology",
+  "Electronics and Communication",
+  "Electrical",
+  "Mechanical",
+  "Civil",
+  "Chemical",
+  "Mathematics",
+  "Physics",
+  "Statistics",
+  "Data Science",
+  "Commerce",
+  "Accounting and Finance",
+  "Economics",
+  "Business Administration",
+  "Marketing",
+  "Human Resources",
+  "Law",
+  "Medicine",
+  "Pharmacy",
+  "Design",
+  "Arts and Humanities",
+  "Other",
+];
+
+export const STUDY_MODES = ["Full-time", "Part-time", "Distance / online"];

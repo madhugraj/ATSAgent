@@ -1688,7 +1688,7 @@ erDiagram
 | `notification_states` | — | 7 | — |
 | `offer_negotiations` | — | 24 | — |
 | `offers` | Offers & onboarding | 24 | — |
-| `onboarding_declarations` | — | 12 | (orgId+applicationId) |
+| `onboarding_declarations` | — | 13 | (orgId+applicationId) |
 | `onboarding_documents` | Offers & onboarding | 25 | — |
 | `ontology_snapshots` | Intelligence | 11 | — |
 | `org_agent_grants` | — | 7 | — |

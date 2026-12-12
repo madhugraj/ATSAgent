@@ -303,6 +303,14 @@ export async function publicUploadView(token: string) {
     })),
     uploadsLeft: Math.max(0, MAX_LINK_UPLOADS - link.uploads),
     slots,
+    sentToHrAt: decl?.sentToHrAt?.toISOString() ?? null,
+    // Ready to send: consent, details and every before-release document received.
+    canSubmit:
+      !!decl?.consentAt &&
+      !!decl?.submittedAt &&
+      slots.every(
+        (s) => !s.required || s.later || s.state === "received" || s.state === "accepted",
+      ),
     consent: {
       given: !!decl?.consentAt,
       text: consentText(ctx.orgName),
@@ -577,14 +585,88 @@ async function checkDeclared(
     return { idType: type.key, name, idNumber: d!.idNumber!.trim().slice(0, 40) };
   }
   if (docType === "education_certificate") {
-    const qualification = clean(d?.qualification, 120);
+    const { EDUCATION_LEVELS, FIELDS_OF_STUDY, STUDY_MODES } = await import("./document-checks");
+    const level = EDUCATION_LEVELS.find((l) => l.key === d?.level);
+    if (!level) throw new Error("Choose your highest level of education.");
+    const degree = clean(d?.degree, 80);
+    if (!degree) throw new Error("Choose your degree.");
+    if (!level.degrees.includes(degree) && level.degrees.includes("Other") === false)
+      throw new Error("Choose a degree from the list.");
+    const field = clean(d?.field, 80);
     const institution = clean(d?.institution, 160);
+    const university = clean(d?.university, 160);
     const year = clean(d?.year, 4);
-    if (!qualification || !institution || !year || !/^(19|20)\d{2}$/.test(year))
-      throw new Error(
-        "Enter your highest qualification, the institution and the year you completed it.",
-      );
-    return { qualification, institution, year };
+    const startYear = clean(d?.startYear, 4);
+    const mode = clean(d?.mode, 30);
+    const grade = clean(d?.grade, 20);
+    if (!institution) throw new Error("Enter the institution you studied at.");
+    if (!year || !/^(19|20)\d{2}$/.test(year)) throw new Error("Choose the year you completed it.");
+    if (startYear && (!/^(19|20)\d{2}$/.test(startYear) || startYear > year))
+      throw new Error("The start year must be before the completion year.");
+    if (field && !FIELDS_OF_STUDY.includes(field) && field.length < 2)
+      throw new Error("Choose your field of study.");
+    if (mode && !STUDY_MODES.includes(mode)) throw new Error("Choose how you studied.");
+    return {
+      level: level.key,
+      degree,
+      field,
+      institution,
+      university,
+      year,
+      startYear,
+      mode,
+      grade,
+      // What the certificate check compares: "B.Tech Computer Science".
+      qualification: [degree, field].filter(Boolean).join(" "),
+    };
   }
   return null;
+}
+
+/**
+ * Public: the candidate sends what they have to HR. Needs consent, the
+ * declaration and every before-release document; later files can still follow.
+ */
+export async function publicSubmit(token: string): Promise<{ sentAt: string }> {
+  const view = await publicUploadView(token);
+  if (!view.canSubmit) {
+    const missing = view.slots
+      .filter((s) => s.required && !s.later && s.state !== "received" && s.state !== "accepted")
+      .map((s) => s.label);
+    throw new Error(
+      !view.consent.given
+        ? "Please give your consent first."
+        : !view.details
+          ? "Please save your experience and pay details first."
+          : `Still needed before you submit: ${missing.join(", ")}.`,
+    );
+  }
+  const link = await openLink(token);
+  const now = new Date();
+  await db
+    .update(onboardingDeclarations)
+    .set({ sentToHrAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(onboardingDeclarations.orgId, link.orgId),
+        eq(onboardingDeclarations.applicationId, link.applicationId),
+      ),
+    );
+  await writeAudit({
+    actor: "candidate",
+    orgId: link.orgId,
+    action: "onboarding.submitted",
+    entityType: "application",
+    entityId: link.applicationId,
+  });
+  const { emitAgentEvent } = await import("../server/agents/events");
+  await emitAgentEvent({
+    orgId: link.orgId,
+    type: "onboarding.submitted",
+    subjectType: "application",
+    subjectId: link.applicationId,
+    actorUserId: null,
+    payload: {},
+  });
+  return { sentAt: now.toISOString() };
 }

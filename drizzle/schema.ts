@@ -3076,6 +3076,8 @@ export const onboardingDeclarations = pgTable(
     pay: jsonb("pay"),
     checks: jsonb("checks"),
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    /** The candidate pressed "Submit to HR" (0137). */
+    sentToHrAt: timestamp("sent_to_hr_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

@@ -22,6 +22,8 @@ export const AGENT_EVENT_TYPES = [
   "onboarding.document_rejected",
   /** The candidate declared their experience and pay on the upload page. */
   "onboarding.details_submitted",
+  /** The candidate pressed "Submit to HR" on the upload page. */
+  "onboarding.submitted",
   "interview.missed",
   "interview.panellist_unavailable",
   "interview.slots_unanswered",

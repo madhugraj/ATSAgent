@@ -33,6 +33,13 @@ export const uploadWithLink = createServerFn({ method: "POST" })
           qualification: z.string().max(120).optional(),
           institution: z.string().max(160).optional(),
           year: z.string().max(4).optional(),
+          level: z.string().max(40).optional(),
+          degree: z.string().max(80).optional(),
+          field: z.string().max(80).optional(),
+          university: z.string().max(160).optional(),
+          startYear: z.string().max(4).optional(),
+          mode: z.string().max(30).optional(),
+          grade: z.string().max(20).optional(),
         })
         .nullish(),
       fileName: z.string().min(1).max(300),
@@ -91,6 +98,13 @@ export const declareWithLink = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { publicDeclare } = await import("./document-upload.server");
     return publicDeclare(data);
+  });
+
+export const submitWithLink = createServerFn({ method: "POST" })
+  .validator((d: unknown) => Token.parse(d))
+  .handler(async ({ data }) => {
+    const { publicSubmit } = await import("./document-upload.server");
+    return publicSubmit(data.token);
   });
 
 /* ------------------------------------------------------------ TA / HR */
