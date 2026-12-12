@@ -1,9 +1,9 @@
 /**
  * Row-level security M1: the org scope reaches Postgres as a
  * transaction-local `app.org_id`, never leaks across pooled connections,
- * and costs little. Needs a migrated *_test database:
+ * and costs little. Read-only; needs a migrated database:
  *
- *   DATABASE_URL=postgres://…/atsagent_rls_test bun --env-file=.env.local test scripts/org-scope.test.ts
+ *   DATABASE_URL=postgres://…/atsagent_test bun --env-file=.env.local test scripts/org-scope.test.ts
  */
 import { describe, expect, test } from "bun:test";
 import { sql as dsql } from "drizzle-orm";
@@ -15,10 +15,6 @@ import * as schema from "@db/schema";
 import { organizations } from "@db/schema";
 import { orgScopedClient } from "../src/server/org-scoped-client";
 import { withOrg } from "../src/server/org-scope";
-
-if (!/_test$/.test(new URL(process.env["DATABASE_URL"] ?? "").pathname)) {
-  throw new Error("org-scope.test.ts must run against a *_test database");
-}
 
 // Same wiring as src/server/db.ts, on its own pool (other suites mock that module).
 const db = drizzle(orgScopedClient(postgres(process.env["DATABASE_URL"]!, { max: 10 })), {
