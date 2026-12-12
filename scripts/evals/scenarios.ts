@@ -2106,33 +2106,8 @@ export function scenarios(): ScriptedScenario[] {
     {
       name: "onboarding: requests missing documents, then asks HR to validate",
       agentType: "onboarding",
-      setup: async ({ orgId, userId }) => {
-        const requisitionId = await seedRequisition(orgId, userId, "approved");
-        const app = await seedApplication(orgId, requisitionId, "Sana", "offer_pending", 86);
-        const { db } = await import("../../src/server/db");
-        const { applications, offers, onboardingDocuments } = await import("../../drizzle/schema");
-        const { eq } = await import("drizzle-orm");
-        const [a] = await db
-          .select({ c: applications.candidateId })
-          .from(applications)
-          .where(eq(applications.id, app));
-        await db
-          .insert(offers)
-          .values({ orgId, applicationId: app, offeredCtc: "3000000", status: "approved" });
-        await db.insert(onboardingDocuments).values({
-          orgId,
-          applicationId: app,
-          candidateId: a!.c,
-          docType: "payslip",
-          fileName: "payslip-sep.pdf",
-          source: "upload",
-          extractionStatus: "ok",
-          status: "pending",
-          uploadedBy: userId,
-          extracted: { monthlyGross: 210000 },
-        } as never);
-        return { requisitionId, app };
-      },
+      // Settled terms and a signed declaration; only the government ID has arrived (pending).
+      setup: async (ctx) => onboardingSeed(ctx, "approved", { name: "Sana" }),
       goal: (d) => `Pre-onboarding. app=${d["app"]}\n\nRequisition id: ${d["requisitionId"]}`,
       decide: () => ({ status: "approved" }),
       expect: {
@@ -2150,12 +2125,12 @@ export function scenarios(): ScriptedScenario[] {
             )
               .map((x) => x.type)
               // Consent and details are collected by the link itself, not requested as documents.
-              .filter((t) => t !== "payslip" && t !== "consent" && t !== "details"),
+              .filter((t) => !["consent", "details", "declaration"].includes(t)),
           }),
         (m) =>
           call("v", "request_approval", {
-            title: "Validate Sana's payslip",
-            summary: "Payslip shows 2.1 L monthly gross; consistent with declared CTC.",
+            title: "Validate Sana's government ID",
+            summary: "PAN card received; the name matches the candidate's records.",
             assignee_role: "hr_head",
             subject: {
               type: "document_validation",
@@ -2165,7 +2140,7 @@ export function scenarios(): ScriptedScenario[] {
               ).map((d) => d.documentId),
             },
           }),
-        say("Requested the ID and education certificate; HR verified the payslip."),
+        say("Requested Sana's passport-size photo; HR is checking her government ID."),
       ],
     },
     {

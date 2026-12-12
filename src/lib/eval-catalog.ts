@@ -681,7 +681,8 @@ export const EVAL_CATALOG: Record<string, EvalExplainer> = {
   },
   "onboarding: requests missing documents, then asks HR to validate": {
     title: "Collects joining documents; HR checks them",
-    situation: "Sana's offer is approved; only her payslip has arrived.",
+    situation:
+      "Sana's offer is approved and her declaration is signed; only her government ID has arrived.",
     checks: [
       "It asks Sana only for the documents still missing, with a due date.",
       "It asks HR to validate what has arrived; it never marks a document checked itself.",
