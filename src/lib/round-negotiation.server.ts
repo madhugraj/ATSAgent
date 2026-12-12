@@ -535,3 +535,118 @@ export async function backfillNegotiations(orgId?: string): Promise<number> {
   }
   return n;
 }
+
+const STATUS_SAID: Record<string, string> = {
+  seeking: "is not booked; no times are out yet",
+  proposed: "is not booked; times are with the panel",
+  panel_agreed: "is not booked; the panel agreed a time and it is with the candidate",
+  candidate_agreed: "is not booked yet; the candidate picked a time the panel has not yet approved",
+  closed: "is booked",
+  handed_off: "is not booked; the coordinator stopped and it is with the people who decide",
+  held: "has been held",
+  abandoned: "is no longer being arranged",
+};
+
+/**
+ * Pure: the round's live record as one desk reply — status, every proposed
+ * time, each panellist's answer, how the candidate was reached, when the open
+ * offer lapses and what happens next, every time in the org's own zone.
+ */
+export function describeNegotiation(
+  n: Pick<
+    typeof roundNegotiations.$inferSelect,
+    | "level"
+    | "status"
+    | "proposed"
+    | "panel"
+    | "candidate"
+    | "scheduledAt"
+    | "nextStep"
+    | "nextStepDue"
+  >,
+  x: {
+    name: string;
+    tz: string;
+    now: number;
+    offerExpiresAt: Date | null;
+    when: (at: string | Date) => string;
+  },
+): string {
+  const lines = [`${x.name}'s L${n.level} ${STATUS_SAID[n.status] ?? n.status}.`];
+  // Only a round that stands has a booked time; a missed or held one is history.
+  if (n.scheduledAt && n.status === "closed") lines.push(`Booked: ${x.when(n.scheduledAt)}.`);
+  if (n.proposed.length)
+    lines.push(`Times: ${n.proposed.map((p) => `${x.when(p.at)} (${p.by})`).join("; ")}.`);
+  if (n.panel.length)
+    lines.push(
+      `Panel: ${n.panel
+        .map(
+          (p) =>
+            `${p.email} ${p.state}${p.answeredAt ? ` on ${x.when(p.answeredAt)}` : ""}${
+              p.suggestedAt ? `, suggests ${x.when(p.suggestedAt)}` : ""
+            }`,
+        )
+        .join("; ")}.`,
+    );
+  const c = n.candidate ?? {};
+  if (c.state || c.contactedAt) {
+    const call = c.lastCall
+      ? `; last call: ${c.lastCall.replace(/ \(due [^)]*\)/, "").replace("_", " ")}`
+      : "";
+    lines.push(
+      `Candidate: ${c.state ?? "not told"}${c.contactedAt ? ` since ${x.when(c.contactedAt)}` : ""}${c.via ? ` (via ${c.via})` : ""}${call}.`,
+    );
+  }
+  if (x.offerExpiresAt)
+    lines.push(
+      x.offerExpiresAt.getTime() <= x.now
+        ? `The open offer lapsed at ${x.when(x.offerExpiresAt)}; the coordinator offers new times.`
+        : `The offer is open until ${x.when(x.offerExpiresAt)}.`,
+    );
+  if (n.nextStep && n.status !== "closed" && n.status !== "held")
+    lines.push(
+      `Next: ${n.nextStep}${n.nextStepDue ? ` (due ${x.when(n.nextStepDue)}${n.nextStepDue.getTime() < x.now ? ", overdue" : ""})` : ""}.`,
+    );
+  return lines.join("\n");
+}
+
+/** The round's live record as a desk reply, or null when none is on record. */
+export async function roundStory(
+  orgId: string,
+  applicationId: string,
+  level: number | null,
+  name: string,
+  tz: string,
+): Promise<{ text: string; level: number } | null> {
+  const [n] = await db
+    .select()
+    .from(roundNegotiations)
+    .where(
+      and(
+        eq(roundNegotiations.orgId, orgId),
+        eq(roundNegotiations.applicationId, applicationId),
+        ...(level ? [eq(roundNegotiations.level, level)] : []),
+      ),
+    )
+    .orderBy(desc(roundNegotiations.updatedAt))
+    .limit(1);
+  if (!n) return null;
+  let offerExpiresAt: Date | null = null;
+  if (n.offerId) {
+    const [o] = await db
+      .select({ status: interviewSlotOffers.status, expiresAt: interviewSlotOffers.expiresAt })
+      .from(interviewSlotOffers)
+      .where(and(eq(interviewSlotOffers.id, n.offerId), eq(interviewSlotOffers.orgId, orgId)))
+      .limit(1);
+    if (o?.status === "offered") offerExpiresAt = o.expiresAt;
+  }
+  const { localWhen } = await import("./local-time");
+  const text = describeNegotiation(n, {
+    name,
+    tz,
+    now: Date.now(),
+    offerExpiresAt,
+    when: (at) => localWhen(at, tz),
+  });
+  return { text, level: n.level };
+}

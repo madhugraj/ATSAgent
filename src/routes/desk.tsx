@@ -852,17 +852,24 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
           ) : null}
         </header>
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
-          {r.need ? <Bubble role="user" body={r.need} /> : null}
+          {r.need ? <Bubble role="user" body={r.need} at={r.createdAt} /> : null}
           {updates.map((u, i) => (
             <Bubble
               key={i}
               role="agent"
               {...(kind(u.node) === "end" ? {} : { who: stepName(graph, u.node) })}
               body={u.text}
+              at={u.at}
             />
           ))}
           {trail.map((t, i) => (
-            <Bubble key={`t${i}`} role="agent" who={r.requisition!.code} body={trailText(t)} />
+            <Bubble
+              key={`t${i}`}
+              role="agent"
+              who={r.requisition!.code}
+              body={trailText(t)}
+              at={t.at}
+            />
           ))}
           {reqId ? (
             <WorkflowCandidates requisitionId={reqId} ended={r.status !== "waiting"} />
@@ -2402,15 +2409,28 @@ function AttachedJd({ body, fileName }: { body: string; fileName: string | null 
   );
 }
 
+/** A message's time in the viewer's zone: "16:45" today, else "Fri 11 Dec, 16:45". */
+function msgWhen(at: string): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return `Today, ${time}`;
+  const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  return `${day}, ${time}`;
+}
+
 function Bubble({
   role,
   body,
   who,
   report,
+  at,
 }: {
   role: DeskMessageView["role"];
   body: string;
   who?: string;
+  /** When it was said (ISO); shown under the bubble. */
+  at?: string | null | undefined;
   /** An agent's report: one line until opened. */
   report?: boolean;
 }) {
@@ -2439,6 +2459,15 @@ function Bubble({
           >
             {expanded ? "Show less" : "Show more"}
           </button>
+        ) : null}
+        {at ? (
+          <time
+            dateTime={at}
+            title={new Date(at).toLocaleString()}
+            className={`mt-1 block text-[0.6875rem] tabular-nums opacity-60 ${mine ? "text-right" : ""}`}
+          >
+            {msgWhen(at)}
+          </time>
         ) : null}
       </div>
       {mine ? (
@@ -2493,6 +2522,7 @@ function Message({
           body={m.body}
           {...(who ? { who } : {})}
           report={m.role === "agent" && !m.card}
+          at={m.at}
         />
       ) : null}
       {isTask && who ? (
