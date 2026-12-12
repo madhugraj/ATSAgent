@@ -33,7 +33,7 @@ We credit reporters in release notes on request.
   middleware runs each handler inside `withOrg` (`src/server/org-scope.ts`), and every statement
   then runs in a short transaction that sets the transaction-local `app.org_id`. Database roles
   `atsiq_app` (tenant, subject to RLS), `atsiq_system` (cross-organisation workers, bypasses RLS,
-  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` exist from migration 0134. Policies are not yet
+  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` exist from migration 0138. Policies are not yet
   enabled, so today the application predicates remain the only enforced boundary.
 - Roles are stored in a separate membership-role table. Platform administration is a separate,
   server-validated allowlist and is never inferred from browser storage.

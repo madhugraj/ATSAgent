@@ -49,7 +49,7 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 ## Row-level security (2026-12-12, docs/security/rls-design.md)
 
 - [x] M0 design: role split, per-statement org context, `systemDb` allow-list
-- [x] M1: `withOrg` org scope wired into tenant middleware; each `db` statement pipelines `BEGIN; set_config('app.org_id'); …; COMMIT` on a reserved connection (one round trip, no measurable overhead locally); `systemDb` / `DATABASE_URL_SYSTEM`; roles `atsiq_app` / `atsiq_system` / `atsiq_readonly` (migration 0134)
+- [x] M1: `withOrg` org scope wired into tenant middleware; each `db` statement pipelines `BEGIN; set_config('app.org_id'); …; COMMIT` on a reserved connection (one round trip, no measurable overhead locally); `systemDb` / `DATABASE_URL_SYSTEM`; roles `atsiq_app` / `atsiq_system` / `atsiq_readonly` (migration 0138)
 - [ ] M2: policies in shadow mode on test, move cross-organisation callers to `systemDb`
 - [ ] M3: enable + force RLS on every `org_id` table; prod connects as `atsiq_app`
 - [ ] M4: coverage CI check, `systemDb` import lint

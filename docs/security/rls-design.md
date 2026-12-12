@@ -72,6 +72,8 @@ tenant's id into the next request.
   `systemDb` bound to `atsiq_system`, imported only from an allow-listed set
   of files enforced by a lint/CI check.
 
+Known public token lookups (resolve via `systemDb` before any org is known): `document_upload_links.token_hash` on `/documents/<token>` (#253), plus the existing candidate-link, feed and webhook tokens — the M2 shadow run enumerates the rest.
+
 Public token endpoints: resolve the token with `systemDb` (token tables only),
 then continue inside `withOrg(resolvedOrgId, …)`.
 
