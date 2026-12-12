@@ -1152,6 +1152,19 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
   } catch (err) {
     log.warn("interview.followup_sweep_failed", { error: err as Error });
   }
+  // Mandatory guardrail: once a day each role's desk gets the candidate-email
+  // report (what every agent sent, and what the budgets blocked).
+  try {
+    const { postEmailReports } = await import("@/lib/agent-email-report.server");
+    if (opts.orgId) await postEmailReports(opts.orgId);
+    else {
+      const { hiringConversations: hc } = await import("@db/schema");
+      const orgs = await db.selectDistinct({ id: hc.orgId }).from(hc);
+      for (const o of orgs) await postEmailReports(o.id);
+    }
+  } catch (err) {
+    log.warn("email.report_failed", { error: err as Error });
+  }
   // Round negotiations (docs/round-negotiation-plan.md): keep each round's live
   // record current; the first tick after deploy backfills open rounds.
   try {
