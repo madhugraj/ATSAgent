@@ -54,6 +54,8 @@ describe("names", () => {
     expect(compareNames("Ravi", "Ravi Kumar")).toBe("mismatch");
     expect(compareNames("Anita Shah", "Ravi Kumar")).toBe("mismatch");
     expect(compareNames("", "Ravi Kumar")).toBe("unknown");
+    expect(compareNames("MADHUMATHI RAJESH", "Madhu Mathi Rajesh")).toBe("match");
+    expect(compareNames("Rajesh Madhu Mathi", "Madhu Mathi Rajesh")).toBe("match");
   });
 });
 

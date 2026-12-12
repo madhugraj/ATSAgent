@@ -58,12 +58,12 @@ import { Route as CandidatesIdRouteImport } from './routes/candidates.$id'
 import { Route as CandidatesImportRouteImport } from './routes/candidates.import'
 import { Route as CandidatesMergeReviewRouteImport } from './routes/candidates.merge-review'
 import { Route as ConfirmTokenRouteImport } from './routes/confirm.$token'
+import { Route as DocumentsTokenRouteImport } from './routes/documents.$token'
 import { Route as InterviewsIndexRouteImport } from './routes/interviews.index'
 import { Route as InterviewsMineRouteImport } from './routes/interviews.mine'
 import { Route as NegotiateTokenRouteImport } from './routes/negotiate.$token'
 import { Route as OfferTokenRouteImport } from './routes/offer.$token'
 import { Route as PanelMobileTokenRouteImport } from './routes/panel-mobile.$token'
-import { Route as DocumentsTokenRouteImport } from './routes/documents.$token'
 import { Route as PayTokenRouteImport } from './routes/pay.$token'
 import { Route as RequisitionsIndexRouteImport } from './routes/requisitions.index'
 import { Route as RequisitionsIdRouteImport } from './routes/requisitions.$id'
@@ -344,6 +344,11 @@ const ConfirmTokenRoute = ConfirmTokenRouteImport.update({
   path: '/confirm/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DocumentsTokenRoute = DocumentsTokenRouteImport.update({
+  id: '/documents/$token',
+  path: '/documents/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InterviewsIndexRoute = InterviewsIndexRouteImport.update({
   id: '/interviews/',
   path: '/interviews/',
@@ -367,11 +372,6 @@ const OfferTokenRoute = OfferTokenRouteImport.update({
 const PanelMobileTokenRoute = PanelMobileTokenRouteImport.update({
   id: '/panel-mobile/$token',
   path: '/panel-mobile/$token',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DocumentsTokenRoute = DocumentsTokenRouteImport.update({
-  id: '/documents/$token',
-  path: '/documents/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PayTokenRoute = PayTokenRouteImport.update({
@@ -601,11 +601,11 @@ export interface FileRoutesByFullPath {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
   '/panel-mobile/$token': typeof PanelMobileTokenRoute
-  '/documents/$token': typeof DocumentsTokenRoute
   '/pay/$token': typeof PayTokenRoute
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
@@ -692,11 +692,11 @@ export interface FileRoutesByTo {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
   '/panel-mobile/$token': typeof PanelMobileTokenRoute
-  '/documents/$token': typeof DocumentsTokenRoute
   '/pay/$token': typeof PayTokenRoute
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
@@ -784,11 +784,11 @@ export interface FileRoutesById {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
   '/panel-mobile/$token': typeof PanelMobileTokenRoute
-  '/documents/$token': typeof DocumentsTokenRoute
   '/pay/$token': typeof PayTokenRoute
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
@@ -877,11 +877,11 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
     | '/panel-mobile/$token'
-    | '/documents/$token'
     | '/pay/$token'
     | '/requisitions/$id'
     | '/schedule/$token'
@@ -968,11 +968,11 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
     | '/panel-mobile/$token'
-    | '/documents/$token'
     | '/pay/$token'
     | '/requisitions/$id'
     | '/schedule/$token'
@@ -1059,11 +1059,11 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
     | '/panel-mobile/$token'
-    | '/documents/$token'
     | '/pay/$token'
     | '/requisitions/$id'
     | '/schedule/$token'
@@ -1151,11 +1151,11 @@ export interface RootRouteChildren {
   CandidatesImportRoute: typeof CandidatesImportRoute
   CandidatesMergeReviewRoute: typeof CandidatesMergeReviewRoute
   ConfirmTokenRoute: typeof ConfirmTokenRoute
+  DocumentsTokenRoute: typeof DocumentsTokenRoute
   InterviewsMineRoute: typeof InterviewsMineRoute
   NegotiateTokenRoute: typeof NegotiateTokenRoute
   OfferTokenRoute: typeof OfferTokenRoute
   PanelMobileTokenRoute: typeof PanelMobileTokenRoute
-  DocumentsTokenRoute: typeof DocumentsTokenRoute
   PayTokenRoute: typeof PayTokenRoute
   RequisitionsIdRoute: typeof RequisitionsIdRoute
   ScheduleTokenRoute: typeof ScheduleTokenRoute
@@ -1540,6 +1540,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConfirmTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/documents/$token': {
+      id: '/documents/$token'
+      path: '/documents/$token'
+      fullPath: '/documents/$token'
+      preLoaderRoute: typeof DocumentsTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/interviews/': {
       id: '/interviews/'
       path: '/interviews'
@@ -1573,13 +1580,6 @@ declare module '@tanstack/react-router' {
       path: '/panel-mobile/$token'
       fullPath: '/panel-mobile/$token'
       preLoaderRoute: typeof PanelMobileTokenRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/documents/$token': {
-      id: '/documents/$token'
-      path: '/documents/$token'
-      fullPath: '/documents/$token'
-      preLoaderRoute: typeof DocumentsTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pay/$token': {
@@ -1871,11 +1871,11 @@ const rootRouteChildren: RootRouteChildren = {
   CandidatesImportRoute: CandidatesImportRoute,
   CandidatesMergeReviewRoute: CandidatesMergeReviewRoute,
   ConfirmTokenRoute: ConfirmTokenRoute,
+  DocumentsTokenRoute: DocumentsTokenRoute,
   InterviewsMineRoute: InterviewsMineRoute,
   NegotiateTokenRoute: NegotiateTokenRoute,
   OfferTokenRoute: OfferTokenRoute,
   PanelMobileTokenRoute: PanelMobileTokenRoute,
-  DocumentsTokenRoute: DocumentsTokenRoute,
   PayTokenRoute: PayTokenRoute,
   RequisitionsIdRoute: RequisitionsIdRoute,
   ScheduleTokenRoute: ScheduleTokenRoute,

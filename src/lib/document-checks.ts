@@ -168,6 +168,10 @@ export function compareNames(
   const x = nameTokens(a);
   const y = nameTokens(b);
   if (!x.length || !y.length) return "unknown";
+  // Names are written joined or split ("Madhumathi" / "Madhu Mathi"): the same
+  // letters in the same order, or the same words in another order, are one name.
+  if (x.join("") === y.join("") || [...x].sort().join("") === [...y].sort().join(""))
+    return "match";
   const covers = (from: string[], into: string[]) => {
     const pool = [...into];
     for (const t of from) {
