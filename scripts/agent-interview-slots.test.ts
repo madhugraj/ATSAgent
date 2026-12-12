@@ -407,6 +407,34 @@ describe("the candidate chooses the time", () => {
     expect(after!.status).toBe("suppressed");
   });
 
+  test("an agent never puts a second set of times out while one is open; a person may replace it", async () => {
+    // 12 Dec: two triggers started two coordinator runs; the panel got two
+    // "times to agree" emails 33 seconds apart.
+    const first = await offerSlotsAt([weekdayAt(6), weekdayAt(7, 14)]);
+    await expect(
+      offers.offerSlotsCore(
+        orgId,
+        { userId, runId: "00000000-0000-0000-0000-000000000001" },
+        {
+          applicationId: app,
+          level: 1,
+          interviewerEmail: interviewer,
+          slots: [weekdayAt(8).toISOString(), weekdayAt(9, 14).toISOString()],
+          durationMins: 60,
+          mode: "online",
+        },
+      ),
+    ).rejects.toThrow(/already out for this L1 round.*wait for the panel/);
+    const [still] = await db
+      .select({ status: interviewSlotOffers.status })
+      .from(interviewSlotOffers)
+      .where(eq(interviewSlotOffers.id, first.offerId));
+    expect(still!.status).toBe("offered");
+    // A person replacing it is still allowed.
+    const second = await offerSlotsAt([weekdayAt(8), weekdayAt(9, 14)]);
+    expect(second.offerId).not.toBe(first.offerId);
+  });
+
   test("only the round they are in: no round-2 times while they are in round 1", async () => {
     expect(offers.roundNotYet("l1", 1)).toBeNull();
     expect(offers.roundNotYet("shortlisted", 1)).toBeNull();

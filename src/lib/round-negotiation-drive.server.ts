@@ -47,10 +47,10 @@ export function nudgeDue(
   }
   const last = r.nudgedAt?.getTime() ?? 0;
   if (r.nudges === 1) {
-    const pastTarget = r.targetBy ? r.targetBy.getTime() <= now : false;
-    return now - last >= ESCALATE_AFTER_HOURS * HOUR || pastTarget
-      ? { rung: 2, act: "tell_owner" }
-      : null;
+    // Rung 1 always gets its full window to work: escalating in the same tick
+    // (because the round is past its target) emailed people while the
+    // coordinator was already offering times.
+    return now - last >= ESCALATE_AFTER_HOURS * HOUR ? { rung: 2, act: "tell_owner" } : null;
   }
   return now - last >= REPEAT_HOURS * HOUR ? { rung: 3, act: "tell_owner" } : null;
 }
