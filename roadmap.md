@@ -50,7 +50,8 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 - [x] M0 design: role split, per-statement org context, `systemDb` allow-list
 - [x] M1: `withOrg` org scope wired into tenant middleware; each `db` statement pipelines `BEGIN; set_config('app.org_id'); …; COMMIT` on a reserved connection (one round trip, no measurable overhead locally); `systemDb` / `DATABASE_URL_SYSTEM`; roles `atsiq_app` / `atsiq_system` / `atsiq_readonly` (migration 0138)
-- [ ] M2: policies in shadow mode on test, move cross-organisation callers to `systemDb`
+- [x] M2a: policies generated from the drizzle schema (`bun run rls:gen`, 143 tables + `org_pool_shares`; platform vocabulary readable by all) into `drizzle/rls/{enforce,shadow,off}.sql`; CI checks they are current and proves isolation as `atsiq_app` (`scripts/rls-enforce.test.ts`); `RLS_SHADOW=<file>` records unscoped tenant statements; `withOrg` starts lazy queries inside the scope
+- [ ] M2b: move entry points outside tenant middleware (auth routes, OAuth callbacks, public token routes, agent runtime, voice worker, SLO and other ticks) to `withOrg` / `systemDb`
 - [ ] M3: enable + force RLS on every `org_id` table; prod connects as `atsiq_app`
 - [ ] M4: coverage CI check, `systemDb` import lint
 

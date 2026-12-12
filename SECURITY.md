@@ -33,8 +33,10 @@ We credit reporters in release notes on request.
   middleware runs each handler inside `withOrg` (`src/server/org-scope.ts`), and every statement
   then runs in a short transaction that sets the transaction-local `app.org_id`. Database roles
   `atsiq_app` (tenant, subject to RLS), `atsiq_system` (cross-organisation workers, bypasses RLS,
-  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` exist from migration 0138. Policies are not yet
-  enabled, so today the application predicates remain the only enforced boundary.
+  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` exist from migration 0138. Policies are generated
+  from the schema (`scripts/gen-rls-policies.ts` → `drizzle/rls/enforce.sql`) and CI proves they
+  isolate tenants for `atsiq_app`, but they are not yet applied to any running database, so today
+  the application predicates remain the only enforced boundary.
 - Roles are stored in a separate membership-role table. Platform administration is a separate,
   server-validated allowlist and is never inferred from browser storage.
 - Candidate merges (candidate identity, `src/server/candidates/identity.server.ts`) are

@@ -8,7 +8,9 @@
   Row-level security is being rolled out behind it (docs/security/rls-design.md):
   the middleware runs handlers inside `withOrg` (src/server/org-scope.ts) so
   `db` statements carry `app.org_id`; cross-organisation work uses `systemDb`
-  only. Until policies are enabled this middleware is the only boundary.
+  only. Policies are generated from the schema — after adding an `org_id`
+  table run `bun run rls:gen` (CI fails on stale policies). Until policies are
+  enabled this middleware is the only boundary.
 - Client-supplied `requisitionId`s must pass `assertRequisitionInOrg`
   (src/server/guards.ts) before any insert that references them.
 - Server-side fetches of user-supplied URLs go through `safeFetch` /

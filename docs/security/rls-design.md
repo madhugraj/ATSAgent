@@ -109,13 +109,14 @@ DB; fails the build otherwise.
 
 ### 4. Rollout (milestones, each its own PR)
 
-|        | Scope                                                                                                                                                                    | Fail-closed? |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------ |
-| **M0** | This document                                                                                                                                                            | —            |
-| M1     | Roles + `systemDb` + ALS `withOrg` wiring + proxy; `app.org_id` set but no policies yet. Perf measured.                                                                  | no           |
-| M2     | Policies in **shadow mode** on test/local: `atsiq_app` with RLS on, full test suite + e2e; fix every query that loses rows (these are the missing-context bugs).         | test only    |
-| M3     | Migration enabling + forcing RLS on all 140 tables; prod switches `DATABASE_URL` to `atsiq_app`. Rollback = flip secret back to owner (policies ignored by `BYPASSRLS`). | **yes**      |
-| M4     | Coverage CI check, lint for `systemDb` imports, docs (SECURITY.md, AGENTS.md invariant, DEPLOYMENT-GCP.md, README, roadmap).                                             | —            |
+|            | Scope                                                                                                                                                                    | Fail-closed? |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------ |
+| **M0**     | This document                                                                                                                                                            | —            |
+| M1         | Roles + `systemDb` + ALS `withOrg` wiring + proxy; `app.org_id` set but no policies yet. Perf measured.                                                                  | no           |
+| M2a (done) | Policy generator (`bun run rls:gen`), CI isolation test as `atsiq_app`, `RLS_SHADOW` unscoped-statement detector.                                                        | no           |
+| M2b        | Move entry points outside tenant middleware (auth, OAuth callbacks, public tokens, agent runtime, voice worker, ticks) to `withOrg` / `systemDb`; shadow run on test.    | test only    |
+| M3         | Migration enabling + forcing RLS on all 143 tables; prod switches `DATABASE_URL` to `atsiq_app`. Rollback = flip secret back to owner (policies ignored by `BYPASSRLS`). | **yes**      |
+| M4         | Coverage CI check, lint for `systemDb` imports, docs (SECURITY.md, AGENTS.md invariant, DEPLOYMENT-GCP.md, README, roadmap).                                             | —            |
 
 Migration numbering continues from `0133`; every migration idempotent
 (`DROP POLICY IF EXISTS` / `CREATE POLICY`) per AGENTS.md. `docs/er-diagram.md`

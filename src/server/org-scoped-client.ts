@@ -6,6 +6,7 @@
 import type postgres from "postgres";
 
 import { currentOrgId } from "./org-scope";
+import { recordUnscoped, rlsShadowOn } from "./rls-shadow";
 
 type Params = Parameters<postgres.Sql["unsafe"]>;
 
@@ -31,8 +32,9 @@ async function scoped(
     ]);
     const failed = settled.find((s) => s.status === "rejected");
     if (failed) {
-      // A failure before COMMIT ran leaves an open transaction; clear it.
-      await conn`rollback`.catch(() => undefined);
+      // A failed statement turns the pipelined COMMIT into a rollback; only a
+      // COMMIT that itself failed can leave the transaction open.
+      if (settled[3]!.status === "rejected") await conn`rollback`.catch(() => undefined);
       throw failed.reason;
     }
     return (settled[2] as PromiseFulfilledResult<unknown>).value;
@@ -52,7 +54,10 @@ export function orgScopedClient(base: postgres.Sql): postgres.Sql {
       if (prop === "unsafe") {
         return (...args: Params) => {
           const orgId = currentOrgId();
-          if (!orgId) return target.unsafe(...args);
+          if (!orgId) {
+            if (rlsShadowOn) recordUnscoped(args[0]);
+            return target.unsafe(...args);
+          }
           return {
             then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
               scoped(target, orgId, args, false).then(ok, err),
@@ -64,7 +69,10 @@ export function orgScopedClient(base: postgres.Sql): postgres.Sql {
         return (...args: unknown[]) => {
           const orgId = currentOrgId();
           const cb = args.pop() as (tx: postgres.TransactionSql) => unknown;
-          if (!orgId) return (target.begin as (...a: unknown[]) => unknown)(...args, cb);
+          if (!orgId) {
+            const run = rlsShadowOn ? (tx: postgres.TransactionSql) => cb(recordingTx(tx)) : cb;
+            return (target.begin as (...a: unknown[]) => unknown)(...args, run);
+          }
           return (target.begin as (...a: unknown[]) => unknown)(
             ...args,
             async (tx: postgres.TransactionSql) => {
@@ -72,6 +80,21 @@ export function orgScopedClient(base: postgres.Sql): postgres.Sql {
               return cb(tx);
             },
           );
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
+/** Shadow mode: record statements of an unscoped transaction too. */
+function recordingTx(tx: postgres.TransactionSql): postgres.TransactionSql {
+  return new Proxy(tx, {
+    get(target, prop, receiver) {
+      if (prop === "unsafe") {
+        return (...args: Params) => {
+          recordUnscoped(args[0]);
+          return target.unsafe(...args);
         };
       }
       return Reflect.get(target, prop, receiver);
