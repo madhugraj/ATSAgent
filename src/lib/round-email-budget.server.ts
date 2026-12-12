@@ -7,13 +7,21 @@
  * Anything over is stored suppressed, never sent, and reported on the desk.
  * Server-only.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
 
 import { db } from "../server/db";
-import { emailOutbox, interviewSlotOffers, interviews, type EmailOutboxKind } from "@db/schema";
+import {
+  emailOutbox,
+  interviewSlotOffers,
+  interviews,
+  roundNegotiations,
+  type EmailOutboxKind,
+} from "@db/schema";
 
 export const ROUND_BOOKING_EMAILS = 2; // 1 booking + 1 reschedule
 export const ROUND_REMINDERS = 2; // 24 h and 2 h before
+/** The budget started fresh when it shipped: earlier mail does not count. */
+export const BUDGET_EPOCH = new Date("2026-12-12T10:00:00Z");
 const PICK_REASON_START = "budget: picked from the link —";
 
 type Kind = "booking" | "reminder";
@@ -86,6 +94,7 @@ export async function roundBudgetCheck(input: {
       key: emailOutbox.idempotencyKey,
       status: emailOutbox.status,
       err: emailOutbox.lastError,
+      at: emailOutbox.createdAt,
     })
     .from(emailOutbox)
     .where(
@@ -96,9 +105,29 @@ export async function roundBudgetCheck(input: {
         // Held invites count once released (they may still be dropped); a
         // blocked pick confirmation marks the round as booked.
         inArray(emailOutbox.status, ["queued", "sent", "suppressed"]),
+        gte(emailOutbox.createdAt, BUDGET_EPOCH),
       ),
     );
-  const others = earlier.filter((e) => e.key !== input.idempotencyKey);
+  const all = earlier.filter((e) => e.key !== input.idempotencyKey);
+  // The budget restarts with each scheduling cycle: a round cancelled or
+  // missed opens a new negotiation for that level.
+  const mine = await levelsFor(input.orgId, [me]);
+  const myLevel = mine.get(me.id);
+  if (myLevel === undefined) return null;
+  const [cycle] = await db
+    .select({ openedAt: roundNegotiations.openedAt })
+    .from(roundNegotiations)
+    .where(
+      and(
+        eq(roundNegotiations.orgId, input.orgId),
+        eq(roundNegotiations.applicationId, input.applicationId),
+        eq(roundNegotiations.level, myLevel),
+      ),
+    )
+    .orderBy(desc(roundNegotiations.openedAt))
+    .limit(1);
+  const since = cycle?.openedAt && cycle.openedAt > BUDGET_EPOCH ? cycle.openedAt : BUDGET_EPOCH;
+  const others = all.filter((e) => e.at >= since);
   const pickMarks = others
     .filter((e) => e.status === "suppressed" && e.err?.startsWith(PICK_REASON_START))
     .map((e) => budgetOf(e.kind, e.key))

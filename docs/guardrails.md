@@ -240,8 +240,10 @@ Where the tripwire runs:
   email and one reschedule email, candidate reminders only 24 h and 2 h before
   (two per round), and one agent scheduling call
   (`checkSchedulingCall`; only a person may arrange another). Blocked mail is
-  stored suppressed with a `budget:` reason and reported on the desk. Test:
-  `scripts/round-email-budget.test.ts`.
+  stored suppressed with a `budget:` reason and reported on the desk. The
+  count started fresh on 12 Dec 2026 and restarts with each scheduling cycle
+  (a newer `round_negotiations` row for the level, opened when a round is
+  cancelled or missed). Test: `scripts/round-email-budget.test.ts`.
 
 ### L9. Supply chain and CI (`.github/workflows/ci.yml`)
 
