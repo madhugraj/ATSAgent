@@ -111,3 +111,10 @@ describe("org scope", () => {
     expect(scoped).toBeLessThan(plain + 5);
   });
 });
+
+test("a lazy query returned from withOrg still runs inside the scope", async () => {
+  const rows = await withOrg(A, () =>
+    db.execute<{ v: string }>(dsql`select current_setting('app.org_id', true) as v`),
+  );
+  expect(rows[0]?.v).toBe(A);
+});
