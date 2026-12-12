@@ -743,6 +743,57 @@ describe("interview confirmations", () => {
     expect(n?.scheduledAt?.getTime()).toBe(Date.parse(soon));
   });
 
+  test("a past or too-near suggested time is refused with a reason and nothing is saved", async () => {
+    await freeLevel(app, 1);
+    await db.execute(sql`update applications set stage = 'l1' where id = ${app}`);
+    await db.execute(sql`delete from round_negotiations where application_id = ${app}`);
+    const r = await offers.offerSlotsCore(
+      orgId,
+      { userId, runId: null },
+      {
+        applicationId: app,
+        level: 1,
+        interviewerEmail: lead,
+        slots: [inDays(40, 9).toISOString(), inDays(41, 9).toISOString()],
+        durationMins: 60,
+        mode: "online",
+      },
+    );
+    const tok = await tokensOf(r.offerId);
+    const pageLead = (await conf.publicConfirmation(tok[lead]!))?.suggestLeadHours;
+    expect(pageLead).toBe(2);
+    const stateOf = async () =>
+      (
+        (await db.execute(
+          sql`select state, suggested_at from interview_confirmations
+               where offer_id = ${r.offerId} and party = 'panelist'`,
+        )) as unknown as { state: string; suggested_at: Date | null }[]
+      )[0];
+
+    // 10 Dec case: 19:00 suggested at 22:47 — already past.
+    const past = new Date(Date.now() - 3 * 3600_000).toISOString();
+    const a = await conf.answerConfirmation(tok[lead]!, {
+      accept: false,
+      okSlots: [],
+      suggestedAt: past,
+    });
+    expect(a).toMatchObject({ ok: false });
+    expect(a.ok ? "" : a.error).toMatch(/already passed.*Nothing was sent/);
+    expect(await stateOf()).toMatchObject({ state: "pending", suggested_at: null });
+
+    // An hour and a half away: under the 2-hour lead the candidate needs.
+    const near = new Date(Date.now() + 90 * 60_000).toISOString();
+    const b = await conf.answerConfirmation(tok[lead]!, {
+      accept: false,
+      okSlots: [],
+      suggestedAt: near,
+    });
+    expect(b.ok ? "" : b.error).toMatch(/under 2 hours away.*Nothing was sent/);
+    expect(await stateOf()).toMatchObject({ state: "pending", suggested_at: null });
+    expect((await offerOf(r.offerId)).status).toBe("offered");
+    await db.execute(sql`update applications set stage = 'shortlisted' where id = ${app}`);
+  });
+
   test("silence is never a yes (pure)", () => {
     const t = ["2026-12-03T05:00:00.000Z"];
     expect(conf.panelAgreed([{ party: "panelist", state: "lapsed" }])).toBe(false);
