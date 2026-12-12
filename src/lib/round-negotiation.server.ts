@@ -81,8 +81,9 @@ export function deriveNegotiation(x: {
     panel: [] as Derived["panel"],
     candidate: {} as Derived["candidate"],
     offerId: x.offer?.id ?? null,
-    interviewId: x.round?.id ?? null,
-    scheduledAt: x.round?.scheduledAt ?? null,
+    // A cancelled round is history, not this round's time.
+    interviewId: x.round && x.round.status !== "cancelled" ? x.round.id : null,
+    scheduledAt: x.round && x.round.status !== "cancelled" ? x.round.scheduledAt : null,
   };
   const since = new Date(
     Math.max(
