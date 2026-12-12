@@ -93,18 +93,32 @@ export const declareWithLink = createServerFn({ method: "POST" })
         })
         .nullable()
         .default(null),
+      education: z
+        .object({
+          level: z.string().max(40).optional(),
+          degree: z.string().max(80).optional(),
+          field: z.string().max(80).optional(),
+          institution: z.string().max(160).optional(),
+          university: z.string().max(160).optional(),
+          startYear: z.string().max(4).optional(),
+          year: z.string().max(4).optional(),
+          mode: z.string().max(30).optional(),
+          grade: z.string().max(20).optional(),
+        })
+        .nullable()
+        .default(null),
     }).parse(d),
   )
   .handler(async ({ data }) => {
     const { publicDeclare } = await import("./document-upload.server");
-    return publicDeclare(data);
+    return publicDeclare({ ...data, education: data.education as Declared | null });
   });
 
 export const submitWithLink = createServerFn({ method: "POST" })
-  .validator((d: unknown) => Token.parse(d))
+  .validator((d: unknown) => Token.extend({ attest: z.literal(true) }).parse(d))
   .handler(async ({ data }) => {
     const { publicSubmit } = await import("./document-upload.server");
-    return publicSubmit(data.token);
+    return publicSubmit(data.token, data.attest);
   });
 
 /* ------------------------------------------------------------ TA / HR */

@@ -59,6 +59,13 @@ export const DOC_TYPES: DocTypeDef[] = [
     expects: ["holder name", "ID number", "date of birth", "issuing authority"],
   },
   {
+    key: "photo",
+    label: "Passport-size photograph",
+    required: true,
+    hint: "A recent colour photo of your face on a plain background, as a JPG or PNG. It goes on your offer letter.",
+    expects: ["a single person's face", "plain background"],
+  },
+  {
     key: "experience_letter",
     label: "Experience / relieving letter",
     required: true,
@@ -78,7 +85,8 @@ export const DOC_TYPES: DocTypeDef[] = [
     key: "education_certificate",
     label: "Education certificate",
     required: true,
-    hint: "Highest qualification — degree certificate or final marksheet.",
+    afterAcceptance: true,
+    hint: "Highest qualification — degree certificate or final marksheet. Due after the offer is accepted.",
     expects: ["institution", "qualification", "year of completion"],
   },
   {
@@ -132,7 +140,8 @@ export const AFTER_ACCEPTANCE_DOC_TYPES = DOC_TYPES.filter(
 /** Release-gate items that are not documents. */
 const GATE_LABELS: Record<string, string> = {
   consent: "Candidate's consent",
-  details: "Candidate's experience and pay details",
+  details: "Candidate's education, experience and pay details",
+  declaration: "Candidate's signed declaration",
 };
 
 export function docTypeLabel(key: string): string {
@@ -560,7 +569,11 @@ export async function storeOnboardingDocument(input: {
     .where(and(eq(candidates.id, input.candidateId), eq(candidates.orgId, input.orgId)))
     .limit(1);
   const [decl] = await db
-    .select({ experience: onboardingDeclarations.experience, pay: onboardingDeclarations.pay })
+    .select({
+      experience: onboardingDeclarations.experience,
+      pay: onboardingDeclarations.pay,
+      education: onboardingDeclarations.education,
+    })
     .from(onboardingDeclarations)
     .where(
       and(
@@ -573,7 +586,12 @@ export async function storeOnboardingDocument(input: {
   const checks = [
     ...checkDocument({
       docType: input.docType,
-      declared: input.declared ?? null,
+      // A certificate arriving after acceptance is checked against the declared education.
+      declared:
+        input.declared ??
+        (input.docType === "education_certificate"
+          ? ((decl?.education ?? null) as import("./document-checks").Declared | null)
+          : null),
       reading: (read.extracted ?? null) as never,
       candidateName: who?.name ?? null,
       candidateEducation: who?.education ?? null,
@@ -659,9 +677,11 @@ export type Readiness = {
 };
 
 /**
- * Release needs the candidate's consent and declared experience and pay, and a
- * verified photo ID and education certificate. Experience letters and payslips
- * are required too, but due after acceptance — they prove what was declared.
+ * Release (and the letter, which carries the photo and ID) needs the
+ * candidate's consent, their declared education, experience and pay, their
+ * signed declaration, and a verified government ID and photograph. Education
+ * certificates, experience letters and payslips are required too, but due
+ * after acceptance — they prove what was declared.
  */
 export async function readinessFor(orgId: string, applicationId: string): Promise<Readiness> {
   const rows = await db
@@ -677,6 +697,9 @@ export async function readinessFor(orgId: string, applicationId: string): Promis
     .select({
       consentAt: onboardingDeclarations.consentAt,
       submittedAt: onboardingDeclarations.submittedAt,
+      education: onboardingDeclarations.education,
+      attestedAt: onboardingDeclarations.attestedAt,
+      sentToHrAt: onboardingDeclarations.sentToHrAt,
     })
     .from(onboardingDeclarations)
     .where(
@@ -689,7 +712,8 @@ export async function readinessFor(orgId: string, applicationId: string): Promis
   const verifiedTypes = new Set(rows.filter((r) => r.status === "verified").map((r) => r.docType));
   const missing = [
     ...(decl?.consentAt ? [] : ["consent"]),
-    ...(decl?.submittedAt ? [] : ["details"]),
+    ...(decl?.submittedAt && decl.education ? [] : ["details"]),
+    ...(decl?.attestedAt && decl.sentToHrAt ? [] : ["declaration"]),
     ...BEFORE_RELEASE_DOC_TYPES.filter((t) => !verifiedTypes.has(t)),
   ];
   return {
@@ -1138,4 +1162,63 @@ export async function compensationReading(
       dated.length >= 3 &&
       evidenceDocs.every((p) => p.status === "verified"),
   };
+}
+
+/**
+ * The photograph and government ID the released letter prints: the latest
+ * HR-verified photo, and the verified ID as "PAN card ••••••234F". Only the last
+ * four characters of an ID number ever appear (Aadhaar must be masked; every ID
+ * is treated the same so full numbers never travel in an emailed PDF).
+ */
+export async function letterIdentity(
+  orgId: string,
+  applicationId: string,
+): Promise<{ photo: { base64: string; contentType: string } | null; idLine: string | null }> {
+  const rows = await db
+    .select({
+      docType: onboardingDocuments.docType,
+      filePath: onboardingDocuments.filePath,
+      contentType: onboardingDocuments.contentType,
+      declared: onboardingDocuments.declared,
+      extracted: onboardingDocuments.extracted,
+    })
+    .from(onboardingDocuments)
+    .where(
+      and(
+        eq(onboardingDocuments.orgId, orgId),
+        eq(onboardingDocuments.applicationId, applicationId),
+        eq(onboardingDocuments.status, "verified"),
+        sql`${onboardingDocuments.docType} in ('photo', 'id_proof')`,
+      ),
+    )
+    .orderBy(desc(onboardingDocuments.reviewedAt));
+  const photoRow = rows.find((r) => r.docType === "photo");
+  let photo: { base64: string; contentType: string } | null = null;
+  if (photoRow) {
+    const file = await readOnboardingFile(orgId, photoRow.filePath);
+    const type = file?.contentType ?? photoRow.contentType ?? "";
+    if (file && /image\/(jpe?g|png)/.test(type))
+      photo = {
+        base64: Buffer.from(file.bytes).toString("base64"),
+        contentType: type.includes("png") ? "image/png" : "image/jpeg",
+      };
+  }
+  const idRow = rows.find((r) => r.docType === "id_proof");
+  let idLine: string | null = null;
+  if (idRow) {
+    const { findIdType, maskId } = await import("./document-checks");
+    const d = (idRow.declared ?? {}) as { idType?: string; idMasked?: string };
+    const read = (idRow.extracted ?? {}) as { id_number?: string | null };
+    const [org] = await db
+      .select({ country: organizations.hqCountry })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    const label = d.idType
+      ? (findIdType(org?.country, d.idType)?.label ?? "Government ID")
+      : "Government ID";
+    const masked = d.idMasked ?? (read.id_number ? maskId(read.id_number) : null);
+    if (masked) idLine = `${label}: ${masked}`;
+  }
+  return { photo, idLine };
 }

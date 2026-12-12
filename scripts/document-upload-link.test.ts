@@ -108,7 +108,7 @@ describe("consent and declaration", () => {
       publicUpload({ token, docType: "payslip", fileName: "slip.pdf", bytes: pdf }),
     ).rejects.toThrow(/consent/);
     await expect(
-      publicDeclare({ token, experience: [], noExperience: true, pay: null }),
+      publicDeclare({ token, experience: [], noExperience: true, pay: null, education: null }),
     ).rejects.toThrow(/consent/);
 
     await publicConsent(token);
@@ -121,8 +121,37 @@ describe("consent and declaration", () => {
 
     // Release is blocked on details until they are declared.
     expect((await readinessFor(orgId, consentApp)).missing).toContain("details");
+    // Education is part of the declaration.
+    await expect(
+      publicDeclare({ token, experience: [], noExperience: true, pay: null, education: null }),
+    ).rejects.toThrow(/level of education/);
+    await expect(
+      publicDeclare({
+        token,
+        experience: [],
+        noExperience: true,
+        pay: null,
+        education: {
+          level: "bachelor",
+          degree: "B.Tech",
+          institution: "CEG",
+          year: "2016",
+          startYear: "2018",
+        },
+      }),
+    ).rejects.toThrow(/start year/);
     const r = await publicDeclare({
       token,
+      education: {
+        level: "bachelor",
+        degree: "B.Tech",
+        field: "Computer Science",
+        institution: "College of Engineering, Guindy",
+        university: "Anna University",
+        startYear: "2012",
+        year: "2016",
+        mode: "Full-time",
+      },
       noExperience: false,
       experience: [{ employer: "Zoho", designation: "Engineer", from: "2021-04", to: null }],
       pay: { employer: "Zoho", monthlyGross: 150000, monthlyNet: 120000, annualCtc: 2000000 },
@@ -135,39 +164,58 @@ describe("consent and declaration", () => {
     expect(ready.missing).not.toContain("payslip");
     expect(ready.dueAfterAcceptance).toContain("payslip");
     expect(ready.missing).toContain("id_proof");
+    expect(ready.missing).toContain("photo");
+    expect(ready.missing).toContain("declaration");
+    // The education certificate proves the declaration after acceptance.
+    expect(ready.dueAfterAcceptance).toContain("education_certificate");
 
     const view = await publicUploadView(token);
     expect(view.details?.pay?.monthlyGross).toBe(150000);
+    expect(view.details?.education?.qualification).toBe("B.Tech Computer Science");
     expect(view.slots.find((s) => s.key === "payslip")?.later).toBe(true);
 
     await expect(
       publicDeclare({
         token,
+        education: {
+          level: "bachelor",
+          degree: "B.Tech",
+          field: "Computer Science",
+          institution: "College of Engineering, Guindy",
+          university: "Anna University",
+          startYear: "2012",
+          year: "2016",
+          mode: "Full-time",
+        },
         noExperience: false,
         experience: [{ employer: "Zoho", designation: "Engineer", from: "2021-04", to: null }],
         pay: { employer: "Zoho", monthlyGross: 100, monthlyNet: 200, annualCtc: 2000 },
       }),
     ).rejects.toThrow(/Take-home/);
 
-    // Submit needs every before-release document first.
-    await expect(publicSubmit(token)).rejects.toThrow(/Still needed/);
-    for (const [docType, declared, name] of [
-      ["id_proof", { idType: "pan", name: "Meena Kumar", idNumber: "ABCDE1234F" }, "pan.pdf"],
-      [
-        "education_certificate",
-        { level: "master", degree: "MBA", field: "Marketing", institution: "IIM", year: "2015" },
-        "mba.pdf",
-      ],
-    ] as const)
-      await publicUpload({
-        token,
-        docType,
-        fileName: name,
-        bytes: new TextEncoder().encode(`%PDF-1.4\n${name}\n%%EOF`),
-        declared,
-      });
-    const sent = await publicSubmit(token);
+    // Submit needs the ID and photo first, and the signed declaration.
+    await expect(publicSubmit(token, true)).rejects.toThrow(/Still needed/);
+    await publicUpload({
+      token,
+      docType: "id_proof",
+      fileName: "pan.pdf",
+      bytes: new TextEncoder().encode("%PDF-1.4\npan\n%%EOF"),
+      declared: { idType: "pan", name: "Meena Kumar", idNumber: "ABCDE1234F" },
+    });
+    await expect(
+      publicUpload({ token, docType: "photo", fileName: "me.pdf", bytes: pdf }),
+    ).rejects.toThrow(/JPG or PNG/);
+    await publicUpload({
+      token,
+      docType: "photo",
+      fileName: "me.jpg",
+      bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]),
+    });
+    await expect(publicSubmit(token, false)).rejects.toThrow(/declaration/);
+    const sent = await publicSubmit(token, true);
     expect(sent.sentAt).toBeTruthy();
+    const after = await readinessFor(orgId, consentApp);
+    expect(after.missing).not.toContain("declaration");
     expect((await publicUploadView(token)).sentToHrAt).toBe(sent.sentAt);
   });
 });
@@ -267,48 +315,14 @@ describe("document upload link", () => {
         declared: { idType: "pan", name: "Ravi Kumar", idNumber: "12345" },
       }),
     ).rejects.toThrow(/PAN/);
-    await expect(
-      publicUpload({ token, docType: "education_certificate", fileName: "deg.pdf", bytes: pdf }),
-    ).rejects.toThrow(/level of education/);
-    await expect(
-      publicUpload({
-        token,
-        docType: "education_certificate",
-        fileName: "deg.pdf",
-        bytes: pdf,
-        declared: {
-          level: "bachelor",
-          degree: "B.Tech",
-          institution: "CEG",
-          year: "2016",
-          startYear: "2018",
-        },
-      }),
-    ).rejects.toThrow(/start year/);
+    // A certificate needs no typed details: it is checked against the declared education.
     const edu = await publicUpload({
       token,
       docType: "education_certificate",
       fileName: "degree.pdf",
       bytes: new TextEncoder().encode("%PDF-1.4\nB.Tech degree\n%%EOF"),
-      declared: {
-        level: "bachelor",
-        degree: "B.Tech",
-        field: "Computer Science",
-        institution: "College of Engineering, Guindy",
-        university: "Anna University",
-        startYear: "2012",
-        year: "2016",
-        mode: "Full-time",
-      },
     });
     expect(edu.filed).toBe(1);
-    const [eduRow] = await db
-      .select()
-      .from(onboardingDocuments)
-      .where(eq(onboardingDocuments.fileName, "degree.pdf"));
-    expect((eduRow!.declared as { qualification: string }).qualification).toBe(
-      "B.Tech Computer Science",
-    );
 
     const ok = await publicUpload({
       token,

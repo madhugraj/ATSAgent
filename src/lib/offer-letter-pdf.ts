@@ -27,7 +27,14 @@ function hexRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-export function buildOfferLetterPdf(payload: OfferLetterPayload, logo?: LetterLogo | null) {
+/** The candidate's verified photograph and government ID, printed on the released letter. */
+export type LetterIdentity = { photo: LetterLogo | null; idLine: string | null };
+
+export function buildOfferLetterPdf(
+  payload: OfferLetterPayload,
+  logo?: LetterLogo | null,
+  identity?: LetterIdentity | null,
+) {
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const width = doc.internal.pageSize.getWidth();
   const height = doc.internal.pageSize.getHeight();
@@ -108,9 +115,28 @@ export function buildOfferLetterPdf(payload: OfferLetterPayload, logo?: LetterLo
     payload.candidate.location ?? "",
     payload.candidate.email ?? "",
     payload.candidate.phone ?? "",
+    identity?.idLine ?? "",
   ].filter(Boolean);
-  doc.text(doc.splitTextToSize(who.map(pdfText).join("\n"), textWidth), margin, y + 14);
-  y += 14 + who.length * 13 + 14;
+  // Passport-size photo (35 x 45 mm) at the right of the candidate block.
+  const PHOTO_W = 70;
+  const PHOTO_H = 90;
+  let photoBottom = y;
+  if (identity?.photo) {
+    try {
+      const fmt = identity.photo.contentType === "image/png" ? "PNG" : "JPEG";
+      const src = `data:${identity.photo.contentType};base64,${identity.photo.base64}`;
+      doc.addImage(src, fmt, width - margin - PHOTO_W, y + 4, PHOTO_W, PHOTO_H);
+      doc.setDrawColor(...MUTED);
+      doc.setLineWidth(0.5);
+      doc.rect(width - margin - PHOTO_W, y + 4, PHOTO_W, PHOTO_H);
+      photoBottom = y + 4 + PHOTO_H;
+    } catch {
+      /* unreadable image — the letter goes out without it */
+    }
+  }
+  const whoWidth = identity?.photo ? textWidth - PHOTO_W - 16 : textWidth;
+  doc.text(doc.splitTextToSize(who.map(pdfText).join("\n"), whoWidth), margin, y + 14);
+  y = Math.max(y + 14 + who.length * 13 + 14, photoBottom + 14);
 
   /* subject + salutation */
   ensure(90);

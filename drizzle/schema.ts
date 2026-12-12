@@ -3076,6 +3076,11 @@ export const onboardingDeclarations = pgTable(
     pay: jsonb("pay"),
     checks: jsonb("checks"),
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    /** Highest education as typed (level, degree, field, institution, years). */
+    education: jsonb("education"),
+    /** Signed declaration that everything given is true (0137). */
+    attestedAt: timestamp("attested_at", { withTimezone: true }),
+    attestationVersion: text("attestation_version"),
     /** The candidate pressed "Submit to HR" (0137). */
     sentToHrAt: timestamp("sent_to_hr_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

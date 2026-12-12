@@ -550,6 +550,15 @@ education certificate; experience letters and payslips are requested only after
 acceptance (enforced in the agent tool, not just its instructions) and checked
 against the declaration.
 
+**Signed declaration, photo and the letter** (migration 0137). Education is
+declared rather than proven before release; the certificate joins letters and
+payslips after acceptance. Submit requires the candidate to tick a declaration
+that everything given is true and that the offer may be withdrawn if later
+proof does not support it (time and version stored, audited). Release needs a
+verified passport-size photo (JPG/PNG only, 5 MB) and government ID; the
+released letter prints that photo and the ID masked to its last four characters
+— full ID numbers never appear in an emailed PDF.
+
 **E-mail from tests and test data.** Under `bun test` (NODE_ENV=test) `sendTemplateEmail` never contacts the relay — what would have been sent is kept in memory (`testOutbox`) — and reserved test domains (`.test`, `.local`, `.example`, `.invalid`, `example.com/.org/.net`) are never mailed at all. Test runs had used the real relay and exhausted the daily quota with bounces, which also harms the sending domain's reputation.
 
 ## CV versions and claims (Candidate Identification A2)

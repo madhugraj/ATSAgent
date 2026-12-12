@@ -39,21 +39,21 @@ const ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.doc,.docx,.zip";
 type Page = Awaited<ReturnType<typeof getUploadPage>>;
 type SlotData = Page["slots"][number];
 type Declared = {
-  idType?: string;
-  name?: string;
-  idNumber?: string;
-  qualification?: string;
-  institution?: string;
-  year?: string;
-  level?: string;
-  degree?: string;
-  degreeOther?: string;
-  field?: string;
-  fieldOther?: string;
-  university?: string;
-  startYear?: string;
-  mode?: string;
-  grade?: string;
+  idType?: string | undefined;
+  name?: string | undefined;
+  idNumber?: string | undefined;
+  qualification?: string | undefined;
+  institution?: string | undefined;
+  year?: string | undefined;
+  level?: string | undefined;
+  degree?: string | undefined;
+  degreeOther?: string | undefined;
+  field?: string | undefined;
+  fieldOther?: string | undefined;
+  university?: string | undefined;
+  startYear?: string | undefined;
+  mode?: string | undefined;
+  grade?: string | undefined;
 };
 
 const YEARS = Array.from({ length: 60 }, (_, i) => String(new Date().getFullYear() - i));
@@ -175,7 +175,7 @@ function DocumentsPage() {
           </ul>
           <SubmitBar
             token={token}
-            canSubmit={data.canSubmit}
+            attestation={data.attestation}
             sentAt={data.sentToHrAt}
             onDone={() => q.refetch()}
           />
@@ -206,7 +206,8 @@ function Slot({
   onUpload: (files: File[], declared: Declared | null) => Promise<boolean>;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const needsForm = slot.key === "id_proof" || slot.key === "education_certificate";
+  const needsForm = slot.key === "id_proof";
+  const isPhoto = slot.key === "photo";
   const open = slot.state === "missing" || slot.state === "again" || slot.state === "fix";
   const [form, setForm] = useState<Declared>({});
   const [files, setFiles] = useState<File[]>([]);
@@ -222,29 +223,8 @@ function Slot({
   async function submit() {
     if (slot.key === "id_proof" && (!form.idType || !form.name?.trim() || !form.idNumber?.trim()))
       return setError("Choose the ID, then type your name and the number as printed on it.");
-    if (slot.key === "education_certificate") {
-      if (!form.level) return setError("Choose your highest level of education.");
-      if (!form.degree || (form.degree === "Other" && !form.degreeOther?.trim()))
-        return setError("Choose your degree.");
-      if (!form.field || (form.field === "Other" && !form.fieldOther?.trim()))
-        return setError("Choose your field of study.");
-      if (!form.institution?.trim()) return setError("Enter the institution you studied at.");
-      if (!form.year) return setError("Choose the year you completed it.");
-      if (form.startYear && form.startYear > form.year)
-        return setError("The start year must be before the completion year.");
-    }
     if (!files.length) return setError("Choose the file to upload.");
-    const { degreeOther, fieldOther, ...rest } = form;
-    const ok = await onUpload(
-      files,
-      slot.key === "education_certificate"
-        ? {
-            ...rest,
-            degree: (rest.degree === "Other" ? degreeOther?.trim() : rest.degree) ?? "",
-            field: (rest.field === "Other" ? fieldOther?.trim() : rest.field) ?? "",
-          }
-        : form,
-    );
+    const ok = await onUpload(files, form);
     if (ok) {
       setFiles([]);
       setForm({});
@@ -351,162 +331,11 @@ function Slot({
               </div>
             </div>
           ) : null}
-          {slot.key === "education_certificate" ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <Label htmlFor="edu-level">Level</Label>
-                <select
-                  id="edu-level"
-                  className={SELECT}
-                  value={form.level ?? ""}
-                  onChange={(e) => {
-                    setForm((f) => ({ ...f, level: e.target.value, degree: "" }));
-                    setError(null);
-                  }}
-                >
-                  <option value="">Choose</option>
-                  {EDUCATION_LEVELS.map((l) => (
-                    <option key={l.key} value={l.key}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <Label htmlFor="edu-degree">Degree</Label>
-                <select
-                  id="edu-degree"
-                  className={SELECT}
-                  disabled={!form.level}
-                  value={form.degree ?? ""}
-                  onChange={set("degree")}
-                >
-                  <option value="">Choose</option>
-                  {(EDUCATION_LEVELS.find((l) => l.key === form.level)?.degrees ?? []).map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-                {form.degree === "Other" ? (
-                  <Input
-                    className="mt-1"
-                    placeholder="Degree name"
-                    value={form.degreeOther ?? ""}
-                    onChange={set("degreeOther")}
-                  />
-                ) : null}
-              </div>
-              <div className="sm:col-span-2">
-                <Label htmlFor="edu-field">Field of study</Label>
-                <select
-                  id="edu-field"
-                  className={SELECT}
-                  value={form.field ?? ""}
-                  onChange={set("field")}
-                >
-                  <option value="">Choose</option>
-                  {FIELDS_OF_STUDY.map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
-                </select>
-                {form.field === "Other" ? (
-                  <Input
-                    className="mt-1"
-                    placeholder="Field of study"
-                    value={form.fieldOther ?? ""}
-                    onChange={set("fieldOther")}
-                  />
-                ) : null}
-              </div>
-              <div>
-                <Label htmlFor="edu-i">Institution</Label>
-                <Input
-                  id="edu-i"
-                  className="mt-1"
-                  placeholder="College of Engineering, Guindy"
-                  value={form.institution ?? ""}
-                  onChange={set("institution")}
-                />
-              </div>
-              <div>
-                <Label htmlFor="edu-u">University or board</Label>
-                <Input
-                  id="edu-u"
-                  className="mt-1"
-                  placeholder="Anna University"
-                  value={form.university ?? ""}
-                  onChange={set("university")}
-                />
-              </div>
-              <div>
-                <Label htmlFor="edu-start">Start year</Label>
-                <select
-                  id="edu-start"
-                  className={SELECT}
-                  value={form.startYear ?? ""}
-                  onChange={set("startYear")}
-                >
-                  <option value="">Choose</option>
-                  {YEARS.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <Label htmlFor="edu-y">Completion year</Label>
-                <select
-                  id="edu-y"
-                  className={SELECT}
-                  value={form.year ?? ""}
-                  onChange={set("year")}
-                >
-                  <option value="">Choose</option>
-                  {YEARS.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <Label htmlFor="edu-mode">Mode</Label>
-                <select
-                  id="edu-mode"
-                  className={SELECT}
-                  value={form.mode ?? ""}
-                  onChange={set("mode")}
-                >
-                  <option value="">Choose</option>
-                  {STUDY_MODES.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <Label htmlFor="edu-grade">Grade (optional)</Label>
-                <Input
-                  id="edu-grade"
-                  className="mt-1"
-                  placeholder="8.2 CGPA or 76%"
-                  value={form.grade ?? ""}
-                  onChange={set("grade")}
-                />
-              </div>
-            </div>
-          ) : null}
-
           <input
             ref={input}
             type="file"
-            multiple={!needsForm}
-            accept={ACCEPT}
+            multiple={!needsForm && !isPhoto}
+            accept={isPhoto ? ".jpg,.jpeg,.png" : ACCEPT}
             className="hidden"
             onChange={(e) => {
               const picked = Array.from(e.target.files ?? []);
@@ -626,6 +455,21 @@ function DetailsCard({
     monthlyNet: details?.pay ? String(details.pay.monthlyNet) : "",
     annualCtc: details?.pay ? String(details.pay.annualCtc) : "",
   });
+  const known = details?.education;
+  const knownLevel = EDUCATION_LEVELS.find((l) => l.key === known?.level);
+  const knownField = known?.field && FIELDS_OF_STUDY.includes(known.field);
+  const knownDegree = known?.degree && knownLevel?.degrees.includes(known.degree);
+  const [edu, setEdu] = useState<Declared>(
+    known
+      ? {
+          ...known,
+          degree: knownDegree ? known.degree : known.degree ? "Other" : "",
+          degreeOther: knownDegree ? "" : (known.degree ?? ""),
+          field: knownField ? known.field : known.field ? "Other" : "",
+          fieldOther: knownField ? "" : (known.field ?? ""),
+        }
+      : {},
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const setJob = (i: number, patch: Partial<Job>) => {
@@ -638,11 +482,21 @@ function DetailsCard({
     return (
       <div className="panel mt-6 space-y-2 p-4 text-sm">
         <div className="flex items-center justify-between">
-          <p className="font-medium">Your experience and pay</p>
+          <p className="font-medium">Your education, experience and pay</p>
           <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
             Edit
           </Button>
         </div>
+        {details.education ? (
+          <p className="text-muted-foreground">
+            {[details.education.degree, details.education.field].filter(Boolean).join(" ")},{" "}
+            {details.education.institution}
+            {details.education.university ? ` (${details.education.university})` : ""} ·{" "}
+            {details.education.startYear ? `${details.education.startYear}–` : ""}
+            {details.education.year}
+            {details.education.grade ? ` · ${details.education.grade}` : ""}
+          </p>
+        ) : null}
         {details.noExperience ? (
           <p className="text-muted-foreground">No work experience.</p>
         ) : (
@@ -677,12 +531,15 @@ function DetailsCard({
     );
 
   async function save() {
+    const eduProblem = educationProblem(edu);
+    if (eduProblem) return setError(eduProblem);
     setBusy(true);
     try {
       await declare({
         data: {
           token,
           noExperience: none,
+          education: educationPayload(edu),
           experience: none ? [] : jobs,
           pay: none
             ? null
@@ -705,6 +562,8 @@ function DetailsCard({
 
   return (
     <div className="panel mt-6 space-y-4 p-4 text-sm">
+      <p className="font-medium">Your highest education</p>
+      <EducationFields form={edu} setForm={setEdu} />
       <p className="font-medium">Your experience and pay</p>
       <label className="flex items-center gap-2 text-muted-foreground">
         <Checkbox checked={none} onCheckedChange={(v) => setNone(v === true)} />I have no work
@@ -833,16 +692,17 @@ function DetailsCard({
 
 function SubmitBar({
   token,
-  canSubmit,
+  attestation,
   sentAt,
   onDone,
 }: {
   token: string;
-  canSubmit: boolean;
+  attestation: string;
   sentAt: string | null;
   onDone: () => void;
 }) {
   const submit = useServerFn(submitWithLink);
+  const [attest, setAttest] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -860,16 +720,28 @@ function SubmitBar({
           . We will email you if anything else is needed.
         </p>
       ) : null}
+      <label className="flex items-start gap-2">
+        <Checkbox
+          checked={attest}
+          onCheckedChange={(v) => {
+            setAttest(v === true);
+            setError(null);
+          }}
+          className="mt-0.5"
+        />
+        <span className="text-muted-foreground">{attestation}</span>
+      </label>
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
       <div className="flex justify-end">
         <Button
           disabled={busy}
           variant={sentAt ? "outline" : "default"}
           onClick={async () => {
+            if (!attest) return setError("Tick the declaration to submit.");
             setBusy(true);
             setError(null);
             try {
-              await submit({ data: { token } });
+              await submit({ data: { token, attest: true } });
               onDone();
             } catch (e) {
               setError(e instanceof Error ? e.message : "Could not submit.");
@@ -884,4 +756,178 @@ function SubmitBar({
       </div>
     </div>
   );
+}
+
+function EducationFields({
+  form,
+  setForm,
+}: {
+  form: Declared;
+  setForm: React.Dispatch<React.SetStateAction<Declared>>;
+}) {
+  const setError = (_: null) => undefined;
+  const set = (k: keyof Declared) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div>
+        <Label htmlFor="edu-level">Level</Label>
+        <select
+          id="edu-level"
+          className={SELECT}
+          value={form.level ?? ""}
+          onChange={(e) => {
+            setForm((f) => ({ ...f, level: e.target.value, degree: "" }));
+            setError(null);
+          }}
+        >
+          <option value="">Choose</option>
+          {EDUCATION_LEVELS.map((l) => (
+            <option key={l.key} value={l.key}>
+              {l.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <Label htmlFor="edu-degree">Degree</Label>
+        <select
+          id="edu-degree"
+          className={SELECT}
+          disabled={!form.level}
+          value={form.degree ?? ""}
+          onChange={set("degree")}
+        >
+          <option value="">Choose</option>
+          {(EDUCATION_LEVELS.find((l) => l.key === form.level)?.degrees ?? []).map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+        {form.degree === "Other" ? (
+          <Input
+            className="mt-1"
+            placeholder="Degree name"
+            value={form.degreeOther ?? ""}
+            onChange={set("degreeOther")}
+          />
+        ) : null}
+      </div>
+      <div className="sm:col-span-2">
+        <Label htmlFor="edu-field">Field of study</Label>
+        <select id="edu-field" className={SELECT} value={form.field ?? ""} onChange={set("field")}>
+          <option value="">Choose</option>
+          {FIELDS_OF_STUDY.map((f) => (
+            <option key={f} value={f}>
+              {f}
+            </option>
+          ))}
+        </select>
+        {form.field === "Other" ? (
+          <Input
+            className="mt-1"
+            placeholder="Field of study"
+            value={form.fieldOther ?? ""}
+            onChange={set("fieldOther")}
+          />
+        ) : null}
+      </div>
+      <div>
+        <Label htmlFor="edu-i">Institution</Label>
+        <Input
+          id="edu-i"
+          className="mt-1"
+          placeholder="College of Engineering, Guindy"
+          value={form.institution ?? ""}
+          onChange={set("institution")}
+        />
+      </div>
+      <div>
+        <Label htmlFor="edu-u">University or board</Label>
+        <Input
+          id="edu-u"
+          className="mt-1"
+          placeholder="Anna University"
+          value={form.university ?? ""}
+          onChange={set("university")}
+        />
+      </div>
+      <div>
+        <Label htmlFor="edu-start">Start year</Label>
+        <select
+          id="edu-start"
+          className={SELECT}
+          value={form.startYear ?? ""}
+          onChange={set("startYear")}
+        >
+          <option value="">Choose</option>
+          {YEARS.map((y) => (
+            <option key={y} value={y}>
+              {y}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <Label htmlFor="edu-y">Completion year</Label>
+        <select id="edu-y" className={SELECT} value={form.year ?? ""} onChange={set("year")}>
+          <option value="">Choose</option>
+          {YEARS.map((y) => (
+            <option key={y} value={y}>
+              {y}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <Label htmlFor="edu-mode">Mode</Label>
+        <select id="edu-mode" className={SELECT} value={form.mode ?? ""} onChange={set("mode")}>
+          <option value="">Choose</option>
+          {STUDY_MODES.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <Label htmlFor="edu-grade">Grade (optional)</Label>
+        <Input
+          id="edu-grade"
+          className="mt-1"
+          placeholder="8.2 CGPA or 76%"
+          value={form.grade ?? ""}
+          onChange={set("grade")}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** What the education form sends: "Other" replaced by what was typed. */
+function educationPayload(f: Declared) {
+  return {
+    level: f.level ?? "",
+    degree: (f.degree === "Other" ? f.degreeOther?.trim() : f.degree) ?? "",
+    field: (f.field === "Other" ? f.fieldOther?.trim() : f.field) ?? "",
+    institution: f.institution ?? "",
+    university: f.university ?? "",
+    startYear: f.startYear ?? "",
+    year: f.year ?? "",
+    mode: f.mode ?? "",
+    grade: f.grade ?? "",
+  };
+}
+
+function educationProblem(f: Declared): string | null {
+  if (!f.level) return "Choose your highest level of education.";
+  if (!f.degree || (f.degree === "Other" && !f.degreeOther?.trim())) return "Choose your degree.";
+  if (!f.field || (f.field === "Other" && !f.fieldOther?.trim()))
+    return "Choose your field of study.";
+  if (!f.institution?.trim()) return "Enter the institution you studied at.";
+  if (!f.year) return "Choose the year you completed it.";
+  if (f.startYear && f.startYear > f.year)
+    return "The start year must be before the completion year.";
+  return null;
 }

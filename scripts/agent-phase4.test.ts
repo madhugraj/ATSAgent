@@ -505,7 +505,7 @@ describe("pre-onboarding agent", () => {
       call({
         id: "b",
         name: "request_documents",
-        args: { applicationId: appId, documentTypes: ["id_proof", "education_certificate"] },
+        args: { applicationId: appId, documentTypes: ["id_proof", "photo"] },
       }),
       say("done"),
     );
@@ -615,7 +615,7 @@ describe("pre-onboarding agent", () => {
     await runAgentTick({ orgId });
     expect((await lastToolError(runId))[0]).toContain("Pre-onboarding is incomplete");
 
-    for (const t of ["id_proof", "experience_letter", "payslip", "education_certificate"])
+    for (const t of ["id_proof", "photo", "experience_letter", "payslip", "education_certificate"])
       await doc(appId, candidateId, t, "verified");
     await db.insert(onboardingDeclarations).values({
       orgId,
@@ -624,7 +624,10 @@ describe("pre-onboarding agent", () => {
       consentAt: new Date(),
       consentVersion: "test",
       experience: [],
+      education: { level: "bachelor", degree: "B.Tech", institution: "CEG", year: "2016" },
       submittedAt: new Date(),
+      attestedAt: new Date(),
+      sentToHrAt: new Date(),
     });
     const second = await startRun({
       orgId,

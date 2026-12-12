@@ -22,8 +22,11 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { db } from "../server/db";
 import { env } from "../server/env";
 import { writeAudit } from "../server/audit";
+import { lowerAgree } from "./document-checks";
 import {
+  ATTESTATION_VERSION,
   CONSENT_VERSION,
+  attestationText,
   checkExperience,
   checkPay,
   consentText,
@@ -304,10 +307,12 @@ export async function publicUploadView(token: string) {
     uploadsLeft: Math.max(0, MAX_LINK_UPLOADS - link.uploads),
     slots,
     sentToHrAt: decl?.sentToHrAt?.toISOString() ?? null,
+    attestation: attestationText(ctx.orgName),
     // Ready to send: consent, details and every before-release document received.
     canSubmit:
       !!decl?.consentAt &&
       !!decl?.submittedAt &&
+      !!decl?.education &&
       slots.every(
         (s) => !s.required || s.later || s.state === "received" || s.state === "accepted",
       ),
@@ -321,6 +326,7 @@ export async function publicUploadView(token: string) {
           experience: (decl.experience ?? []) as ExperienceRow[],
           noExperience: Array.isArray(decl.experience) && decl.experience.length === 0,
           pay: (decl.pay ?? null) as PayDeclared | null,
+          education: (decl.education ?? null) as Declared | null,
           // The candidate sees where their entries differ from the CV and pay form.
           checks: ((decl.checks ?? []) as DocCheck[]).map(({ label, status, detail }) => ({
             label,
@@ -389,6 +395,7 @@ export async function publicDeclare(input: {
   experience: ExperienceRow[];
   noExperience: boolean;
   pay: PayDeclared | null;
+  education: Declared | null;
 }): Promise<{ checks: DocCheck[] }> {
   const link = await openLink(input.token);
   const decl = await declarationFor(link);
@@ -418,8 +425,9 @@ export async function publicDeclare(input: {
     if (problem) throw new Error(problem);
   }
 
+  const education = await validateEducation(input.education);
   const [cand] = await db
-    .select({ history: candidates.employmentHistory })
+    .select({ history: candidates.employmentHistory, cvEducation: candidates.education })
     .from(candidates)
     .where(and(eq(candidates.id, link.candidateId), eq(candidates.orgId, link.orgId)))
     .limit(1);
@@ -438,7 +446,23 @@ export async function publicDeclare(input: {
     .orderBy(desc(compensationDetails.createdAt))
     .limit(1);
   const num = (v: string | null | undefined) => (v == null ? null : Number(v));
+  const onCv =
+    cand?.cvEducation && education.qualification
+      ? lowerAgree(education.qualification, cand.cvEducation)
+      : null;
   const checks: DocCheck[] = [
+    ...(onCv === null
+      ? []
+      : [
+          {
+            key: "edu_cv",
+            label: "Education on the CV",
+            status: onCv ? ("pass" as const) : ("warn" as const),
+            detail: onCv
+              ? `The CV lists ${education.qualification}.`
+              : `The CV does not clearly list ${education.qualification}.`,
+          },
+        ]),
     ...(experience.length
       ? checkExperience(experience, (cand?.history ?? null) as CvJob[] | null)
       : []),
@@ -455,7 +479,7 @@ export async function publicDeclare(input: {
   const now = new Date();
   await db
     .update(onboardingDeclarations)
-    .set({ experience, pay, checks, submittedAt: now, updatedAt: now })
+    .set({ experience, pay, education, checks, submittedAt: now, updatedAt: now })
     .where(eq(onboardingDeclarations.id, decl.id));
   const { emitAgentEvent } = await import("../server/agents/events");
   await emitAgentEvent({
@@ -485,6 +509,10 @@ export async function publicUpload(input: {
     );
   if (!ALLOWED_EXT.test(input.fileName))
     throw new Error("Please upload a PDF, a photo (JPG, PNG, HEIC), a Word file or a ZIP.");
+  if (input.docType === "photo" && !/\.(jpe?g|png)$/i.test(input.fileName))
+    throw new Error("Upload your photo as a JPG or PNG.");
+  if (input.docType === "photo" && input.bytes.byteLength > 5_000_000)
+    throw new Error("The photo is too large (5 MB maximum).");
   const isArchive = /\.zip$/i.test(input.fileName);
   const limit = isArchive ? MAX_ARCHIVE_BYTES : MAX_FILE_BYTES;
   if (!input.bytes.byteLength) throw new Error("That file is empty.");
@@ -584,42 +612,6 @@ async function checkDeclared(
     if (problem) throw new Error(problem);
     return { idType: type.key, name, idNumber: d!.idNumber!.trim().slice(0, 40) };
   }
-  if (docType === "education_certificate") {
-    const { EDUCATION_LEVELS, FIELDS_OF_STUDY, STUDY_MODES } = await import("./document-checks");
-    const level = EDUCATION_LEVELS.find((l) => l.key === d?.level);
-    if (!level) throw new Error("Choose your highest level of education.");
-    const degree = clean(d?.degree, 80);
-    if (!degree) throw new Error("Choose your degree.");
-    if (!level.degrees.includes(degree) && level.degrees.includes("Other") === false)
-      throw new Error("Choose a degree from the list.");
-    const field = clean(d?.field, 80);
-    const institution = clean(d?.institution, 160);
-    const university = clean(d?.university, 160);
-    const year = clean(d?.year, 4);
-    const startYear = clean(d?.startYear, 4);
-    const mode = clean(d?.mode, 30);
-    const grade = clean(d?.grade, 20);
-    if (!institution) throw new Error("Enter the institution you studied at.");
-    if (!year || !/^(19|20)\d{2}$/.test(year)) throw new Error("Choose the year you completed it.");
-    if (startYear && (!/^(19|20)\d{2}$/.test(startYear) || startYear > year))
-      throw new Error("The start year must be before the completion year.");
-    if (field && !FIELDS_OF_STUDY.includes(field) && field.length < 2)
-      throw new Error("Choose your field of study.");
-    if (mode && !STUDY_MODES.includes(mode)) throw new Error("Choose how you studied.");
-    return {
-      level: level.key,
-      degree,
-      field,
-      institution,
-      university,
-      year,
-      startYear,
-      mode,
-      grade,
-      // What the certificate check compares: "B.Tech Computer Science".
-      qualification: [degree, field].filter(Boolean).join(" "),
-    };
-  }
   return null;
 }
 
@@ -627,7 +619,8 @@ async function checkDeclared(
  * Public: the candidate sends what they have to HR. Needs consent, the
  * declaration and every before-release document; later files can still follow.
  */
-export async function publicSubmit(token: string): Promise<{ sentAt: string }> {
+export async function publicSubmit(token: string, attest: boolean): Promise<{ sentAt: string }> {
+  if (!attest) throw new Error("Tick the declaration to submit.");
   const view = await publicUploadView(token);
   if (!view.canSubmit) {
     const missing = view.slots
@@ -637,7 +630,7 @@ export async function publicSubmit(token: string): Promise<{ sentAt: string }> {
       !view.consent.given
         ? "Please give your consent first."
         : !view.details
-          ? "Please save your experience and pay details first."
+          ? "Please save your education, experience and pay details first."
           : `Still needed before you submit: ${missing.join(", ")}.`,
     );
   }
@@ -645,7 +638,12 @@ export async function publicSubmit(token: string): Promise<{ sentAt: string }> {
   const now = new Date();
   await db
     .update(onboardingDeclarations)
-    .set({ sentToHrAt: now, updatedAt: now })
+    .set({
+      sentToHrAt: now,
+      attestedAt: now,
+      attestationVersion: ATTESTATION_VERSION,
+      updatedAt: now,
+    })
     .where(
       and(
         eq(onboardingDeclarations.orgId, link.orgId),
@@ -658,6 +656,7 @@ export async function publicSubmit(token: string): Promise<{ sentAt: string }> {
     action: "onboarding.submitted",
     entityType: "application",
     entityId: link.applicationId,
+    detail: { attestation: ATTESTATION_VERSION },
   });
   const { emitAgentEvent } = await import("../server/agents/events");
   await emitAgentEvent({
@@ -669,4 +668,43 @@ export async function publicSubmit(token: string): Promise<{ sentAt: string }> {
     payload: {},
   });
   return { sentAt: now.toISOString() };
+}
+
+/** The highest education as declared on the page (Workday-style choices). */
+export async function validateEducation(d: Declared | null): Promise<Declared> {
+  const clean = (v: string | undefined, max: number) => v?.trim().slice(0, max) || undefined;
+  const { EDUCATION_LEVELS, FIELDS_OF_STUDY, STUDY_MODES } = await import("./document-checks");
+  const level = EDUCATION_LEVELS.find((l) => l.key === d?.level);
+  if (!level) throw new Error("Choose your highest level of education.");
+  const degree = clean(d?.degree, 80);
+  if (!degree) throw new Error("Choose your degree.");
+  if (!level.degrees.includes(degree) && level.degrees.includes("Other") === false)
+    throw new Error("Choose a degree from the list.");
+  const field = clean(d?.field, 80);
+  const institution = clean(d?.institution, 160);
+  const university = clean(d?.university, 160);
+  const year = clean(d?.year, 4);
+  const startYear = clean(d?.startYear, 4);
+  const mode = clean(d?.mode, 30);
+  const grade = clean(d?.grade, 20);
+  if (!institution) throw new Error("Enter the institution you studied at.");
+  if (!year || !/^(19|20)\d{2}$/.test(year)) throw new Error("Choose the year you completed it.");
+  if (startYear && (!/^(19|20)\d{2}$/.test(startYear) || startYear > year))
+    throw new Error("The start year must be before the completion year.");
+  if (field && !FIELDS_OF_STUDY.includes(field) && field.length < 2)
+    throw new Error("Choose your field of study.");
+  if (mode && !STUDY_MODES.includes(mode)) throw new Error("Choose how you studied.");
+  return {
+    level: level.key,
+    degree,
+    field,
+    institution,
+    university,
+    year,
+    startYear,
+    mode,
+    grade,
+    // What the certificate check compares: "B.Tech Computer Science".
+    qualification: [degree, field].filter(Boolean).join(" "),
+  };
 }

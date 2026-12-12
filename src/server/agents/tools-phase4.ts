@@ -784,7 +784,7 @@ async function declared(orgId: string, applicationId: string): Promise<boolean> 
           documents: [
             ...((await declared(ctx.orgId, app.id))
               ? []
-              : ["Your consent, work experience and current pay (typed on the page)"]),
+              : ["Your consent, education, work experience and current pay (typed on the page)"]),
             ...i.documentTypes.map(docTypeLabel),
           ].join("\n"),
           replyTo: (await careersReplyAddress(ctx.orgId)) ?? undefined,

@@ -13,6 +13,12 @@ export const DOC_TYPES: DocTypeOption[] = [
     hint: "Aadhaar, passport, driving licence or PAN — name and date of birth must match the offer.",
   },
   {
+    key: "photo",
+    label: "Passport-size photograph",
+    required: true,
+    hint: "A recent colour photo of your face on a plain background, as a JPG or PNG. It goes on your offer letter.",
+  },
+  {
     key: "experience_letter",
     label: "Experience / relieving letter",
     required: true,
@@ -28,7 +34,7 @@ export const DOC_TYPES: DocTypeOption[] = [
     key: "education_certificate",
     label: "Education certificate",
     required: true,
-    hint: "Highest qualification — degree certificate or final marksheet.",
+    hint: "Highest qualification — degree certificate or final marksheet. Due after the offer is accepted.",
   },
   {
     key: "salary_revision",
@@ -59,7 +65,8 @@ export const DOC_TYPES: DocTypeOption[] = [
 
 const GATE_LABELS: Record<string, string> = {
   consent: "Candidate's consent",
-  details: "Candidate's experience and pay details",
+  details: "Candidate's education, experience and pay details",
+  declaration: "Candidate's signed declaration",
 };
 
 export function docTypeLabel(key: string): string {

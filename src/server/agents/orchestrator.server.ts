@@ -715,7 +715,7 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
   if (applicationId && e.type === "offer.status_changed" && payload.to === "accepted") {
     await dispatch(
       "onboarding",
-      `The candidate for application ${applicationId} (${req.code} "${req.title}") accepted the offer. Request the proof that is due after acceptance (experience letters and payslips) and cross-check it against what the candidate declared when it arrives.`,
+      `The candidate for application ${applicationId} (${req.code} "${req.title}") accepted the offer. Request the proof that is due after acceptance (education certificate, experience letters and payslips) and cross-check it against what the candidate declared when it arrives.`,
       { type: "application", id: applicationId },
     );
   }

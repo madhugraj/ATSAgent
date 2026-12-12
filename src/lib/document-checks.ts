@@ -380,6 +380,18 @@ export function checkDocument(input: {
     }
   }
 
+  if (docType === "photo") {
+    const isPhoto = mentions(r.document_kind, ["photo", "portrait", "face", "headshot"]);
+    out.push({
+      key: "kind",
+      label: "Is a photograph of you",
+      status: isPhoto ? "pass" : "fail",
+      detail: isPhoto
+        ? "A photograph."
+        : `This looks like ${r.document_kind ? `a ${r.document_kind}` : "something else"}, not a photograph of your face.`,
+    });
+  }
+
   if (docType === "payslip") {
     const isSlip = mentions(r.document_kind, [
       "payslip",
@@ -878,3 +890,13 @@ export const FIELDS_OF_STUDY = [
 ];
 
 export const STUDY_MODES = ["Full-time", "Part-time", "Distance / online"];
+
+/** Loose agreement of two free-text values (exported for the declaration check). */
+export function lowerAgree(a: string, b: string): boolean {
+  return textAgrees(a, b) === true;
+}
+
+/** The candidate's signed declaration at Submit; bump the version when it changes. */
+export const ATTESTATION_VERSION = "2026-12-12";
+export const attestationText = (org: string) =>
+  `I declare that the education, experience, pay and identity details I have given are true and complete. I understand that ${org} will verify them, and that if the documents I provide after accepting the offer do not support them, the offer may be withdrawn or my employment ended.`;
