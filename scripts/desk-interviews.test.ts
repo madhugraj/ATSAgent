@@ -157,7 +157,37 @@ describe("interviews from the hiring desk", () => {
     expect(await last()).toMatch(/did not go ahead\. The Interview coordinator offers new times/);
     expect((await round()).status).not.toMatch(/^(scheduled|rescheduled)$/);
     await desk.manageInterviewFromDesk(conv as never, userId, { action: "when", name: "Sweatha" });
-    expect(await last()).toMatch(/has no booked interview\. To book one, tell me the time/);
+    // Not booked is not the whole story: the round's live record is told.
+    const said = await last();
+    expect(said).toMatch(/^Sweatha Test's L2 is not booked; no times are out yet\./);
+    expect(said).not.toMatch(/Booked:/);
+    expect(said).toMatch(/Next: coordinator offers times \(due .+ IST/);
+    expect(said).toMatch(/"book Sweatha Test's L2 on <day> <time> with <panelist>"/);
+  });
+
+  test("not booked but times are out: the reply names the times, the panel's answer and when the offer lapses", async () => {
+    const at = new Date(Date.now() + 5 * 86_400_000);
+    await db.insert(s.interviewSlotOffers).values({
+      orgId,
+      applicationId: appId,
+      level: 2,
+      interviewerEmail: lead,
+      slots: [at.toISOString()],
+      token: `tok-open-${stamp}`,
+      status: "offered",
+      expiresAt: new Date(Date.now() + 86_400_000),
+    } as never);
+    const { refreshNegotiation } = await import("../src/lib/round-negotiation.server");
+    await refreshNegotiation(orgId, appId, 2);
+    await desk.manageInterviewFromDesk(conv as never, userId, { action: "when", name: "Sweatha" });
+    const said = await last();
+    expect(said).toMatch(/^Sweatha Test's L2 is not booked/);
+    expect(said).toMatch(/Times: .+ IST/);
+    expect(said).toMatch(/The offer is open until .+ IST\./);
+    await db
+      .update(s.interviewSlotOffers)
+      .set({ status: "cancelled" } as never)
+      .where(eq(s.interviewSlotOffers.token, `tok-open-${stamp}`));
   });
 
   test("book: with nothing booked, a time books the round afresh with that level's people", async () => {

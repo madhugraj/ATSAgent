@@ -6206,6 +6206,15 @@ export async function manageInterviewFromDesk(
     }
   }
   if (!round) {
+    // Not booked is not the whole story: say where the round's time stands.
+    const { roundStory } = await import("@/lib/round-negotiation.server");
+    const story = await roundStory(conv.orgId, app.id, cmd.level ?? null, app.name, tz);
+    if (story) {
+      await say(
+        `${story.text}\nTo book a time yourself: "book ${app.name}'s L${story.level} on <day> <time> with <panelist>".`,
+      );
+      return;
+    }
     await say(
       `${app.name} has no booked${cmd.level ? ` L${cmd.level}` : ""} interview. To book one, tell me the time and who takes it (e.g. "book Sweatha's L2 on Friday 3 pm with Priya"), or let the Interview coordinator arrange it.`,
     );
