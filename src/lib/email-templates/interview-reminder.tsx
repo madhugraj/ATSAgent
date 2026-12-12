@@ -53,7 +53,7 @@ const button = {
   display: "inline-block",
 };
 
-const when = (step?: string) => (step === "soon" ? "starts in about an hour" : "is tomorrow");
+const when = (step?: string) => (step === "soon" ? "starts in about two hours" : "is tomorrow");
 
 /** A booked round is coming up: the candidate and each panelist are reminded. */
 const Email = ({

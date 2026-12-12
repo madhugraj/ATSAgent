@@ -104,13 +104,13 @@ async function noteCapped(
     const conv = await conversationForRequisition(orgId, app.req);
     if (!conv) return;
     const what = kind.replace(/_/g, " ");
-    const limit = reason.includes("24 hours")
-      ? `${CANDIDATE_DAILY_CAP} a day`
-      : `${CANDIDATE_WEEKLY_CAP} a week`;
+    const why = reason.startsWith("budget: ")
+      ? reason.slice(8)
+      : `they have reached the limit of ${reason.includes("24 hours") ? `${CANDIDATE_DAILY_CAP} a day` : `${CANDIDATE_WEEKLY_CAP} a week`}`;
     await postMessage(conv, {
       role: "desk",
       applicationId,
-      body: `Held back a ${what} email to ${app.name ?? "the candidate"}: they have reached the limit of ${limit}. Contact them directly if it cannot wait.`,
+      body: `Blocked a ${what} email to ${app.name ?? "the candidate"}: ${why}. Contact them directly if it cannot wait.`,
     });
   } catch {
     // The cap holds whether or not the desk could be told.
@@ -261,6 +261,7 @@ export async function releaseHeldEmails(orgId: string, keyPrefix: string): Promi
       to: emailOutbox.toEmail,
       kind: emailOutbox.kind,
       applicationId: emailOutbox.applicationId,
+      key: emailOutbox.idempotencyKey,
       essential: sql<boolean>`${emailOutbox.idempotencyKey} like 'interview-moved:%'`,
     })
     .from(emailOutbox)
@@ -272,10 +273,19 @@ export async function releaseHeldEmails(orgId: string, keyPrefix: string): Promi
       ),
     );
   // The per-candidate cap applies at release.
+  const { roundBudgetCheck } = await import("./round-email-budget.server");
   for (const w of waiting) {
-    if (!isCandidateMail(w.kind) || CAP_EXEMPT.has(w.kind) || w.essential) continue;
-    const n = await candidateMailCounts(orgId, w.to);
-    const reason = capReason(n.day, n.week);
+    if (!isCandidateMail(w.kind)) continue;
+    let reason = await roundBudgetCheck({
+      orgId,
+      applicationId: w.applicationId,
+      kind: w.kind,
+      idempotencyKey: w.key,
+    });
+    if (!reason && !CAP_EXEMPT.has(w.kind) && !w.essential) {
+      const n = await candidateMailCounts(orgId, w.to);
+      reason = capReason(n.day, n.week);
+    }
     if (!reason) continue;
     await db
       .update(emailOutbox)
@@ -342,8 +352,15 @@ export async function enqueueEmail(input: EnqueueEmailInput): Promise<void> {
   }
 
   let capped: string | null = null;
+  // The per-round scheduling budget is mandatory: nothing is exempt from it.
+  if (status === "queued" && isCandidateMail(input.kind)) {
+    const { roundBudgetCheck } = await import("./round-email-budget.server");
+    capped = await roundBudgetCheck({ ...input, idempotencyKey: input.idempotencyKey });
+    if (capped) status = "suppressed";
+  }
   // Held mail (waiting on the panel) is capped when it is released, not now.
   if (
+    !capped &&
     status === "queued" &&
     !input.essential &&
     isCandidateMail(input.kind) &&

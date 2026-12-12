@@ -235,6 +235,13 @@ Where the tripwire runs:
   `last_error`), never sent, and the role's hiring desk is told. Invites held
   for panel confirmation are checked when released. Test:
   `scripts/candidate-email-cap.test.ts`.
+- Mandatory per-round scheduling budget (`src/lib/round-email-budget.server.ts`),
+  with no exemptions: per interview round (application + level) one booking
+  email and one reschedule email, candidate reminders only 24 h and 2 h before
+  (two per round), and one agent scheduling call
+  (`checkSchedulingCall`; only a person may arrange another). Blocked mail is
+  stored suppressed with a `budget:` reason and reported on the desk. Test:
+  `scripts/round-email-budget.test.ts`.
 
 ### L9. Supply chain and CI (`.github/workflows/ci.yml`)
 
