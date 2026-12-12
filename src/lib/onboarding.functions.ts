@@ -56,6 +56,9 @@ export type OnboardingDocWire = {
   review_note: string | null;
   reviewed_at: string | null;
   created_at: string;
+  /** What the candidate typed (ID numbers masked) and the checks run on the upload. */
+  declared: Record<string, string> | null;
+  checks: { key: string; label: string; status: "pass" | "warn" | "fail"; detail: string }[];
 };
 
 /** The document catalogue the UI renders — labels, hints and what is mandatory. */
@@ -85,6 +88,8 @@ const toWire = createServerOnlyFn(function toWire(
     review_note: row.reviewNote,
     reviewed_at: row.reviewedAt ? row.reviewedAt.toISOString() : null,
     created_at: row.createdAt.toISOString(),
+    declared: (row.declared ?? null) as Record<string, string> | null,
+    checks: (row.checks ?? []) as OnboardingDocWire["checks"],
   };
 });
 

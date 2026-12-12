@@ -3038,6 +3038,10 @@ export const onboardingDocuments = pgTable(
     reviewedBy: uuid("reviewed_by"),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     uploadedBy: uuid("uploaded_by"),
+    /** What the candidate typed with the upload (0135); ID numbers masked to the last four. */
+    declared: jsonb("declared"),
+    /** Typed vs document vs our records (src/lib/document-checks.ts). */
+    checks: jsonb("checks"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

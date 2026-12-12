@@ -62,7 +62,7 @@ beforeAll(async () => {
     (
       await db
         .insert(organizations)
-        .values({ name: slug, slug, status: "active" })
+        .values({ name: slug, slug, status: "active", hqCountry: "India" })
         .returning({ id: organizations.id })
     )[0]!.id;
   orgId = await mkOrg(`doclink-${stamp}`);
@@ -121,6 +121,7 @@ describe("document upload link", () => {
       docType: "id_proof",
       fileName: "scan001.pdf",
       bytes: pdf,
+      declared: { idType: "pan", name: "Ravi Kumar", idNumber: "ABCDE1234F" },
     });
     expect(r.filed).toBe(1);
     const docs = await db
@@ -144,8 +145,51 @@ describe("document upload link", () => {
       docType: "id_proof",
       fileName: "pan.pdf",
       bytes: pdf,
+      declared: { idType: "pan", name: "Ravi Kumar", idNumber: "ABCDE1234F" },
     });
     expect(again.duplicate).toBe(true);
+  });
+
+  test("an ID or certificate upload must carry its typed details", async () => {
+    const { url } = await issueUploadLink({
+      orgId,
+      applicationId: appId,
+      docTypes: [],
+      actor: "ta",
+    });
+    const token = tokenOf(url);
+    await expect(
+      publicUpload({ token, docType: "id_proof", fileName: "id.pdf", bytes: pdf }),
+    ).rejects.toThrow(/Choose which ID/);
+    await expect(
+      publicUpload({
+        token,
+        docType: "id_proof",
+        fileName: "id.pdf",
+        bytes: pdf,
+        declared: { idType: "pan", name: "Ravi Kumar", idNumber: "12345" },
+      }),
+    ).rejects.toThrow(/PAN/);
+    await expect(
+      publicUpload({ token, docType: "education_certificate", fileName: "deg.pdf", bytes: pdf }),
+    ).rejects.toThrow(/qualification/);
+
+    const ok = await publicUpload({
+      token,
+      docType: "id_proof",
+      fileName: "pan-card.pdf",
+      bytes: new TextEncoder().encode("%PDF-1.4\nPAN ABCDE1234F RAVI KUMAR\n%%EOF"),
+      declared: { idType: "pan", name: "Ravi Kumar", idNumber: "abcde 1234 f" },
+    });
+    expect(ok.filed).toBe(1);
+    const [row] = await db
+      .select()
+      .from(onboardingDocuments)
+      .where(eq(onboardingDocuments.fileName, "pan-card.pdf"));
+    // The full typed number is never stored.
+    expect(JSON.stringify(row!.declared)).not.toContain("ABCDE1234F");
+    expect((row!.declared as { idMasked: string }).idMasked).toBe("••••••234F");
+    expect((row!.checks as { key: string }[]).length).toBeGreaterThan(0);
   });
 
   test("bad files are refused", async () => {

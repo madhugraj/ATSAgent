@@ -15,7 +15,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "../server/db";
-import { applications, candidates, offers, onboardingDocuments } from "@db/schema";
+import { applications, candidates, offers, onboardingDocuments, organizations } from "@db/schema";
 import {
   aiJson,
   INJECTION_RULES,
@@ -469,7 +469,15 @@ export async function storeOnboardingDocument(input: {
   source: "upload" | "careers_inbox" | "upload_link";
   inboxMessageId?: string | null;
   uploadedBy?: string | null;
-}): Promise<{ id: string; extractionStatus: string; note: string | null; duplicate?: boolean }> {
+  /** What the candidate typed with the upload; the full ID number is compared, never stored. */
+  declared?: import("./document-checks").Declared | null;
+}): Promise<{
+  id: string;
+  extractionStatus: string;
+  note: string | null;
+  duplicate?: boolean;
+  checks?: import("./document-checks").DocCheck[];
+}> {
   // The same file twice (a resend, a double upload) is not filed or read again.
   const twins = await db
     .select({
@@ -512,6 +520,30 @@ export async function storeOnboardingDocument(input: {
     candidateId: input.candidateId,
   });
 
+  const { checkDocument, maskId } = await import("./document-checks");
+  const [who] = await db
+    .select({
+      name: candidates.fullName,
+      education: candidates.education,
+      country: organizations.hqCountry,
+    })
+    .from(candidates)
+    .innerJoin(organizations, eq(organizations.id, candidates.orgId))
+    .where(and(eq(candidates.id, input.candidateId), eq(candidates.orgId, input.orgId)))
+    .limit(1);
+  const checks = checkDocument({
+    docType: input.docType,
+    declared: input.declared ?? null,
+    reading: (read.extracted ?? null) as never,
+    candidateName: who?.name ?? null,
+    candidateEducation: who?.education ?? null,
+    country: who?.country ?? null,
+  });
+  const { idNumber, ...declaredRest } = input.declared ?? {};
+  const declared = input.declared
+    ? { ...declaredRest, ...(idNumber ? { idMasked: maskId(idNumber) } : {}) }
+    : null;
+
   const [row] = await db
     .insert(onboardingDocuments)
     .values({
@@ -532,6 +564,8 @@ export async function storeOnboardingDocument(input: {
       extractionNote: read.note,
       model: read.model,
       uploadedBy: input.uploadedBy ?? null,
+      declared: declared as never,
+      checks: checks as never,
       status: "pending",
     })
     .returning({ id: onboardingDocuments.id });
@@ -546,7 +580,7 @@ export async function storeOnboardingDocument(input: {
     actorUserId: null,
     payload: { documentId: row.id, extractionStatus: read.status },
   });
-  return { id: row.id, extractionStatus: read.status, note: read.note };
+  return { id: row.id, extractionStatus: read.status, note: read.note, checks };
 }
 
 /** Load a stored document's bytes, refusing any path outside the org's folder. */

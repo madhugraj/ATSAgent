@@ -3,10 +3,21 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, Clock, Loader2, Lock, RotateCcw, Upload } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Lock,
+  RotateCcw,
+  Upload,
+  XCircle,
+} from "lucide-react";
 
 import { getUploadPage, uploadWithLink } from "@/lib/document-upload.functions";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/documents/$token")({
   head: () => ({
@@ -16,6 +27,17 @@ export const Route = createFileRoute("/documents/$token")({
 });
 
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.doc,.docx,.zip";
+
+type Page = Awaited<ReturnType<typeof getUploadPage>>;
+type SlotData = Page["slots"][number];
+type Declared = {
+  idType?: string;
+  name?: string;
+  idNumber?: string;
+  qualification?: string;
+  institution?: string;
+  year?: string;
+};
 
 function toBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -54,26 +76,39 @@ function DocumentsPage() {
 
   const data = q.data;
   const outstanding = data.slots.filter(
-    (s) => s.required && (s.state === "missing" || s.state === "again"),
+    (s) => s.required && s.state !== "received" && s.state !== "accepted",
   );
 
-  async function upload(docType: string, files: FileList | null) {
-    if (!files?.length) return;
+  async function upload(docType: string, files: File[], declared: Declared | null) {
+    if (!files.length) return false;
     setBusy(docType);
+    let ok = true;
     try {
-      for (const file of Array.from(files)) {
+      for (const file of files) {
         const r = await send({
-          data: { token, docType, fileName: file.name, base64: await toBase64(file) },
+          data: {
+            token,
+            docType,
+            fileName: file.name,
+            base64: await toBase64(file),
+            declared,
+          },
         });
+        const failed = r.checks.filter((c) => c.status === "fail");
         if (r.duplicate && !r.filed) toast.info(`${file.name} was already received.`);
-        else toast.success(`${file.name} received.`);
+        else if (failed.length) {
+          ok = false;
+          toast.error(`${file.name}: ${failed[0]!.detail}`);
+        } else toast.success(`${file.name} received.`);
       }
     } catch (e) {
+      ok = false;
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
       setBusy(null);
       await q.refetch();
     }
+    return ok;
   }
 
   return (
@@ -86,11 +121,7 @@ function DocumentsPage() {
       </p>
       <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
         <Lock className="size-3.5" /> Only the HR team sees your files. Link open until{" "}
-        {new Date(data.expiresAt).toLocaleDateString(undefined, {
-          day: "numeric",
-          month: "long",
-        })}
-        .
+        {new Date(data.expiresAt).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.
       </p>
 
       {outstanding.length === 0 ? (
@@ -105,9 +136,10 @@ function DocumentsPage() {
           <Slot
             key={s.key}
             slot={s}
+            idTypes={data.idTypes}
             busy={busy === s.key}
             disabled={busy !== null || data.uploadsLeft === 0}
-            onFiles={(f) => upload(s.key, f)}
+            onUpload={(files, declared) => upload(s.key, files, declared)}
           />
         ))}
       </ul>
@@ -115,32 +147,57 @@ function DocumentsPage() {
   );
 }
 
+const STATUS = {
+  accepted: { icon: CheckCircle2, text: "Accepted", cls: "text-primary" },
+  received: { icon: Clock, text: "Received", cls: "text-muted-foreground" },
+  again: { icon: RotateCcw, text: "Send again", cls: "text-destructive" },
+  fix: { icon: AlertTriangle, text: "Needs attention", cls: "text-destructive" },
+} as const;
+
 function Slot({
   slot,
+  idTypes,
   busy,
   disabled,
-  onFiles,
+  onUpload,
 }: {
-  slot: Awaited<ReturnType<typeof getUploadPage>>["slots"][number];
+  slot: SlotData;
+  idTypes: Page["idTypes"];
   busy: boolean;
   disabled: boolean;
-  onFiles: (f: FileList | null) => void;
+  onUpload: (files: File[], declared: Declared | null) => Promise<boolean>;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const status =
-    slot.state === "accepted" ? (
-      <span className="flex items-center gap-1 text-xs text-primary">
-        <CheckCircle2 className="size-3.5" /> Accepted
-      </span>
-    ) : slot.state === "received" ? (
-      <span className="flex items-center gap-1 text-xs text-muted-foreground">
-        <Clock className="size-3.5" /> Received
-      </span>
-    ) : slot.state === "again" ? (
-      <span className="flex items-center gap-1 text-xs text-destructive">
-        <RotateCcw className="size-3.5" /> Send again
-      </span>
-    ) : null;
+  const needsForm = slot.key === "id_proof" || slot.key === "education_certificate";
+  const open = slot.state === "missing" || slot.state === "again" || slot.state === "fix";
+  const [form, setForm] = useState<Declared>({});
+  const [files, setFiles] = useState<File[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const st = slot.state === "missing" ? null : STATUS[slot.state];
+  const set =
+    (k: keyof Declared) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+      setForm((f) => ({ ...f, [k]: e.target.value }));
+      setError(null);
+    };
+  const idType = idTypes.find((t) => t.key === form.idType);
+
+  async function submit() {
+    if (slot.key === "id_proof" && (!form.idType || !form.name?.trim() || !form.idNumber?.trim()))
+      return setError("Choose the ID, then type your name and the number as printed on it.");
+    if (
+      slot.key === "education_certificate" &&
+      (!form.qualification?.trim() ||
+        !form.institution?.trim() ||
+        !/^(19|20)\d{2}$/.test(form.year ?? ""))
+    )
+      return setError("Enter the qualification, institution and the year (for example 2018).");
+    if (!files.length) return setError("Choose the file to upload.");
+    const ok = await onUpload(files, form);
+    if (ok) {
+      setFiles([]);
+      setForm({});
+    }
+  }
 
   return (
     <li className="panel p-4">
@@ -155,30 +212,175 @@ function Slot({
           <p className="mt-0.5 text-xs text-muted-foreground">{slot.hint}</p>
           {slot.note ? <p className="mt-1 text-xs text-destructive">{slot.note}</p> : null}
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-2">
-          {status}
+        {st ? (
+          <span className={`flex shrink-0 items-center gap-1 text-xs ${st.cls}`}>
+            <st.icon className="size-3.5" /> {st.text}
+          </span>
+        ) : null}
+      </div>
+
+      {slot.coverage ? (
+        <p
+          className={`mt-2 text-xs ${slot.coverage.ok ? "text-muted-foreground" : "text-destructive"}`}
+        >
+          {slot.coverage.ok
+            ? `Covers ${slot.coverage.expected}.`
+            : `We need ${slot.coverage.expected}. Still missing: ${slot.coverage.missing}.`}
+        </p>
+      ) : null}
+
+      {slot.files.length ? (
+        <ul className="mt-2 space-y-2">
+          {slot.files.map((f, i) => (
+            <li key={`${f.fileName}-${i}`} className="rounded-md border p-2 text-xs">
+              <p className="truncate font-medium">{f.fileName}</p>
+              {f.checks.map((c, j) => (
+                <p key={j} className="mt-1 flex items-start gap-1.5">
+                  {c.status === "pass" ? (
+                    <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                  ) : c.status === "fail" ? (
+                    <XCircle className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+                  ) : (
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+                  )}
+                  <span>
+                    <span className="font-medium">{c.label}:</span> {c.detail}
+                  </span>
+                </p>
+              ))}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {open || !needsForm ? (
+        <div className="mt-3 space-y-3">
+          {slot.key === "id_proof" ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <Label htmlFor="id-type">Which ID</Label>
+                <select
+                  id="id-type"
+                  className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm"
+                  value={form.idType ?? ""}
+                  onChange={set("idType")}
+                >
+                  <option value="">Choose</option>
+                  {idTypes.map((t) => (
+                    <option key={t.key} value={t.key}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label htmlFor="id-name">Name as printed</Label>
+                <Input
+                  id="id-name"
+                  className="mt-1"
+                  value={form.name ?? ""}
+                  onChange={set("name")}
+                />
+              </div>
+              <div>
+                <Label htmlFor="id-number">ID number</Label>
+                <Input
+                  id="id-number"
+                  className="mt-1"
+                  autoComplete="off"
+                  placeholder={idType?.example || ""}
+                  value={form.idNumber ?? ""}
+                  onChange={set("idNumber")}
+                />
+              </div>
+            </div>
+          ) : null}
+          {slot.key === "education_certificate" ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="edu-q">Highest qualification</Label>
+                <Input
+                  id="edu-q"
+                  className="mt-1"
+                  placeholder="B.Tech, Computer Science"
+                  value={form.qualification ?? ""}
+                  onChange={set("qualification")}
+                />
+              </div>
+              <div>
+                <Label htmlFor="edu-y">Year completed</Label>
+                <Input
+                  id="edu-y"
+                  className="mt-1"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="2018"
+                  value={form.year ?? ""}
+                  onChange={set("year")}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Label htmlFor="edu-i">Institution</Label>
+                <Input
+                  id="edu-i"
+                  className="mt-1"
+                  placeholder="Anna University"
+                  value={form.institution ?? ""}
+                  onChange={set("institution")}
+                />
+              </div>
+            </div>
+          ) : null}
+
           <input
             ref={input}
             type="file"
-            multiple
+            multiple={!needsForm}
             accept={ACCEPT}
             className="hidden"
             onChange={(e) => {
-              onFiles(e.target.files);
+              const picked = Array.from(e.target.files ?? []);
               e.target.value = "";
+              setError(null);
+              if (needsForm) setFiles(picked.slice(0, 1));
+              else void onUpload(picked, null);
             }}
           />
-          <Button
-            size="sm"
-            variant={slot.state === "missing" || slot.state === "again" ? "default" : "outline"}
-            disabled={disabled}
-            onClick={() => input.current?.click()}
-          >
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-            {slot.state === "missing" || slot.state === "again" ? "Upload" : "Add more"}
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {needsForm && files[0] ? (
+              <span className="mr-auto truncate text-xs text-muted-foreground">
+                {files[0].name}
+              </span>
+            ) : null}
+            <Button
+              size="sm"
+              variant={needsForm ? "outline" : open ? "default" : "outline"}
+              disabled={disabled}
+              onClick={() => input.current?.click()}
+            >
+              {busy && !needsForm ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Upload className="size-4" />
+              )}
+              {needsForm
+                ? files[0]
+                  ? "Change file"
+                  : "Choose file"
+                : open
+                  ? "Upload"
+                  : "Add more"}
+            </Button>
+            {needsForm ? (
+              <Button size="sm" disabled={disabled} onClick={submit}>
+                {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+                Check and upload
+              </Button>
+            ) : null}
+          </div>
+          {error ? <p className="text-xs text-destructive">{error}</p> : null}
         </div>
-      </div>
+      ) : null}
     </li>
   );
 }

@@ -529,6 +529,16 @@ stored file or an extracted figure. Uploads are limited to PDF, images, Word and
 ZIP, 15 MB a file (40 MB a ZIP) and 40 files a link, claimed atomically before
 any file is read, and the endpoint sits behind the per-caller server-fn limiter.
 
+**Typed details and checks** (migration 0135). A government ID upload must name
+the ID type (from the list for the organisation's country), the name and the
+number as printed; a certificate upload names the qualification, institution
+and year. The server refuses a malformed number before storing anything. The
+typed name and number are compared with what the extraction agent read and with
+the candidate's record; only the last four characters of a typed ID number are
+stored. The candidate sees pass / fail per check so a wrong or someone else's
+file is replaced at once; the agent's own concerns (signs of editing and the
+like) go to HR only. Checks never approve — HR still validates every document.
+
 **E-mail from tests and test data.** Under `bun test` (NODE_ENV=test) `sendTemplateEmail` never contacts the relay — what would have been sent is kept in memory (`testOutbox`) — and reserved test domains (`.test`, `.local`, `.example`, `.invalid`, `example.com/.org/.net`) are never mailed at all. Test runs had used the real relay and exhausted the daily quota with bounces, which also harms the sending domain's reputation.
 
 ## CV versions and claims (Candidate Identification A2)

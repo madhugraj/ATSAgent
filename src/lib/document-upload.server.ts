@@ -22,6 +22,7 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { db } from "../server/db";
 import { env } from "../server/env";
 import { writeAudit } from "../server/audit";
+import type { Declared, DocCheck } from "./document-checks";
 import {
   applications,
   candidates,
@@ -179,11 +180,16 @@ export type UploadSlot = {
   label: string;
   hint: string;
   required: boolean;
-  /** received: waiting for HR · accepted: verified · again: HR asked for a new copy · missing */
-  state: "missing" | "received" | "accepted" | "again";
+  /**
+   * received: waiting for HR · accepted: verified · again: HR asked for a new copy ·
+   * fix: a check failed on the latest file (or payslip months are missing) · missing
+   */
+  state: "missing" | "received" | "accepted" | "again" | "fix";
   /** HR's reason when a copy was not accepted. */
   note: string | null;
-  files: number;
+  files: { fileName: string; checks: { label: string; status: string; detail: string }[] }[];
+  /** Payslips only: do the files cover the last three months? */
+  coverage: { ok: boolean; expected: string; missing: string } | null;
 };
 
 /** Public: what the upload page shows behind a token. */
@@ -194,6 +200,7 @@ export async function publicUploadView(token: string) {
       candidateName: candidates.fullName,
       jobTitle: requisitions.title,
       orgName: organizations.name,
+      country: organizations.hqCountry,
     })
     .from(applications)
     .innerJoin(candidates, eq(candidates.id, applications.candidateId))
@@ -204,11 +211,15 @@ export async function publicUploadView(token: string) {
   if (!ctx) throw new Error("This upload link has closed.");
 
   const { DOC_TYPES } = await import("./onboarding.server");
+  const { idTypesFor, payslipCoverage, payslipMonths } = await import("./document-checks");
   const docs = await db
     .select({
       docType: onboardingDocuments.docType,
       status: onboardingDocuments.status,
       reviewNote: onboardingDocuments.reviewNote,
+      fileName: onboardingDocuments.fileName,
+      checks: onboardingDocuments.checks,
+      extracted: onboardingDocuments.extracted,
       createdAt: onboardingDocuments.createdAt,
     })
     .from(onboardingDocuments)
@@ -226,13 +237,29 @@ export async function publicUploadView(token: string) {
   ).map((d) => {
     const mine = docs.filter((x) => x.docType === d.key);
     const latest = mine[0];
+    const live = mine.filter((x) => x.status !== "rejected");
+    // What the candidate sees: the checks on each live file, never HR's own notes.
+    const files = live.slice(0, 6).map((x) => ({
+      fileName: x.fileName,
+      checks: ((x.checks ?? []) as DocCheck[])
+        .filter((c) => c.key !== "concern")
+        .map(({ label, status, detail }) => ({ label, status, detail })),
+    }));
+    const failing = live.length > 0 && files[0]!.checks.some((c) => c.status === "fail");
+    let coverage: UploadSlot["coverage"] = null;
+    if (d.key === "payslip" && live.length) {
+      const c = payslipCoverage(live.flatMap((x) => payslipMonths(x.extracted as never)));
+      coverage = { ok: c.ok, expected: c.label(c.expected), missing: c.label(c.missing) };
+    }
     const state: UploadSlot["state"] = mine.some((x) => x.status === "verified")
       ? "accepted"
-      : mine.some((x) => x.status === "pending")
-        ? "received"
-        : latest?.status === "rejected"
-          ? "again"
-          : "missing";
+      : failing || (coverage && !coverage.ok)
+        ? "fix"
+        : live.length
+          ? "received"
+          : latest?.status === "rejected"
+            ? "again"
+            : "missing";
     return {
       key: d.key,
       label: d.label,
@@ -240,7 +267,8 @@ export async function publicUploadView(token: string) {
       required: d.required || asked.has(d.key),
       state,
       note: state === "again" ? (latest?.reviewNote ?? null) : null,
-      files: mine.filter((x) => x.status !== "rejected").length,
+      files,
+      coverage,
     };
   });
 
@@ -249,6 +277,11 @@ export async function publicUploadView(token: string) {
     jobTitle: ctx.jobTitle,
     orgName: ctx.orgName,
     expiresAt: link.expiresAt.toISOString(),
+    idTypes: idTypesFor(ctx.country).map((t) => ({
+      key: t.key,
+      label: t.label,
+      example: t.example,
+    })),
     uploadsLeft: Math.max(0, MAX_LINK_UPLOADS - link.uploads),
     slots,
   };
@@ -260,7 +293,8 @@ export async function publicUpload(input: {
   docType: string;
   fileName: string;
   bytes: Uint8Array;
-}): Promise<{ filed: number; duplicate: boolean }> {
+  declared?: Declared | null;
+}): Promise<{ filed: number; duplicate: boolean; checks: DocCheck[] }> {
   const link = await openLink(input.token);
   if (link.uploads >= MAX_LINK_UPLOADS)
     throw new Error(
@@ -277,6 +311,7 @@ export async function publicUpload(input: {
   const { DOC_TYPE_KEYS, expandUpload, guessDocType, storeOnboardingDocument } =
     await import("./onboarding.server");
   if (!DOC_TYPE_KEYS.includes(input.docType)) throw new Error("Unknown document type.");
+  const declared = await checkDeclared(link.orgId, input.docType, input.declared ?? null);
 
   const [offer] = await db
     .select({ id: offers.id })
@@ -313,6 +348,7 @@ export async function publicUpload(input: {
 
   let filed = 0;
   let duplicate = false;
+  let checks: DocCheck[] = [];
   for (const m of members) {
     const docType =
       members.length === 1 ? input.docType : guessDocType(m.fileName) || input.docType;
@@ -325,9 +361,55 @@ export async function publicUpload(input: {
       fileName: m.fileName,
       bytes: m.bytes,
       source: "upload_link",
+      declared,
     });
     if (r.duplicate) duplicate = true;
     else filed++;
+    if (r.checks) checks = checks.concat(r.checks);
   }
-  return { filed, duplicate };
+  return {
+    filed,
+    duplicate,
+    checks: checks.filter((c) => c.key !== "concern"),
+  };
+}
+
+/**
+ * The typed details an ID or certificate upload must carry, checked before any
+ * file is stored: the ID type must be one the organisation's country accepts
+ * and the number must fit its format.
+ */
+async function checkDeclared(
+  orgId: string,
+  docType: string,
+  d: Declared | null,
+): Promise<Declared | null> {
+  const clean = (v: string | undefined, max: number) => v?.trim().slice(0, max) || undefined;
+  if (docType === "id_proof") {
+    const [org] = await db
+      .select({ country: organizations.hqCountry })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    const { idTypesFor, idNumberProblem } = await import("./document-checks");
+    const type = idTypesFor(org?.country).find((t) => t.key === d?.idType);
+    if (!type) throw new Error("Choose which ID you are uploading.");
+    const name = clean(d?.name, 200);
+    if (!name || name.length < 2)
+      throw new Error("Type your name exactly as it is printed on the ID.");
+    const problem = idNumberProblem(type, d?.idNumber ?? "");
+    if (problem) throw new Error(problem);
+    return { idType: type.key, name, idNumber: d!.idNumber!.trim().slice(0, 40) };
+  }
+  if (docType === "education_certificate") {
+    const qualification = clean(d?.qualification, 120);
+    const institution = clean(d?.institution, 160);
+    const year = clean(d?.year, 4);
+    if (!qualification || !institution || !year || !/^(19|20)\d{2}$/.test(year))
+      throw new Error(
+        "Enter your highest qualification, the institution and the year you completed it.",
+      );
+    return { qualification, institution, year };
+  }
+  return null;
 }

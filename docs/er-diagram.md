@@ -909,6 +909,8 @@ erDiagram
     uuid reviewed_by "nullable"
     timestamptz reviewed_at "nullable"
     uuid uploaded_by "nullable"
+    jsonb declared "nullable"
+    jsonb checks "nullable"
     timestamptz created_at
   }
 
@@ -1683,7 +1685,7 @@ erDiagram
 | `notification_states` | — | 7 | — |
 | `offer_negotiations` | — | 24 | — |
 | `offers` | Offers & onboarding | 24 | — |
-| `onboarding_documents` | Offers & onboarding | 23 | — |
+| `onboarding_documents` | Offers & onboarding | 25 | — |
 | `ontology_snapshots` | Intelligence | 11 | — |
 | `org_agent_grants` | — | 7 | — |
 | `org_agreements` | Organisations & masters | 10 | — |

@@ -7,6 +7,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireOrg } from "./auth.middleware";
+import type { Declared } from "./document-checks";
 import { requireCapability } from "./capabilities.server";
 
 const Token = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) });
@@ -24,6 +25,16 @@ export const uploadWithLink = createServerFn({ method: "POST" })
   .validator((d: unknown) =>
     Token.extend({
       docType: z.string().min(2).max(60),
+      declared: z
+        .object({
+          idType: z.string().max(40).optional(),
+          name: z.string().max(200).optional(),
+          idNumber: z.string().max(40).optional(),
+          qualification: z.string().max(120).optional(),
+          institution: z.string().max(160).optional(),
+          year: z.string().max(4).optional(),
+        })
+        .nullish(),
       fileName: z.string().min(1).max(300),
       // 40 MB decoded at most (a zip of proofs); the server checks the real limit per type.
       base64: z
@@ -38,6 +49,7 @@ export const uploadWithLink = createServerFn({ method: "POST" })
       token: data.token,
       docType: data.docType,
       fileName: data.fileName,
+      declared: (data.declared ?? null) as Declared | null,
       bytes: new Uint8Array(Buffer.from(data.base64, "base64")),
     });
   });

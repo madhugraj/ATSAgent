@@ -341,6 +341,46 @@ function FileViewer({ docId }: { docId: string }) {
  * document timeline behind it and every disagreement left open. The reviewer
  * approves a conclusion, never a bare number.
  */
+const DECLARED_LABEL: Record<string, string> = {
+  idType: "ID",
+  name: "Name typed",
+  idMasked: "Number typed",
+  qualification: "Qualification typed",
+  institution: "Institution typed",
+  year: "Year typed",
+};
+
+/** Typed details vs the document vs our records — the same checks the candidate saw. */
+function DocChecks({ doc }: { doc: OnboardingDocWire }) {
+  if (!doc.checks.length && !doc.declared) return null;
+  return (
+    <div className="space-y-1.5 rounded-lg border border-border p-3 text-xs">
+      <p className="font-medium">Checks</p>
+      {doc.declared
+        ? Object.entries(doc.declared).map(([k, v]) => (
+            <p key={k} className="text-muted-foreground">
+              {DECLARED_LABEL[k] ?? k}: <span className="text-foreground">{v}</span>
+            </p>
+          ))
+        : null}
+      {doc.checks.map((c, i) => (
+        <p
+          key={i}
+          className={
+            c.status === "fail"
+              ? "text-red-700"
+              : c.status === "warn"
+                ? "text-amber-700"
+                : "text-emerald-700"
+          }
+        >
+          {c.status === "pass" ? "✓" : c.status === "fail" ? "✗" : "!"} {c.label}: {c.detail}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 /** The candidate's private upload link: copy a fresh one, see its state, close it. */
 function UploadLinkBar({ applicationId, missing }: { applicationId: string; missing: string[] }) {
   const qc = useQueryClient();
@@ -701,6 +741,11 @@ export function PreOnboardingDialog({
                           : "Uploaded"}{" "}
                       · {new Date(d.created_at).toLocaleDateString()}
                     </div>
+                    {d.checks.some((c) => c.status === "fail") ? (
+                      <div className="text-[0.6875rem] text-red-700">
+                        {d.checks.filter((c) => c.status === "fail").length} check(s) failed
+                      </div>
+                    ) : null}
                   </button>
                 </li>
               ))}
@@ -723,6 +768,7 @@ export function PreOnboardingDialog({
               </div>
 
               <div className="space-y-4">
+                <DocChecks doc={selected} />
                 <Extraction doc={selected} />
 
                 <div className="space-y-2 rounded-lg border border-border p-3">
