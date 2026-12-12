@@ -2,9 +2,10 @@
  * Pre-interview reminders. Run by the agent tick (every minute): for every
  * booked round (scheduled / rescheduled) the candidate and each panelist get
  *   ~24 h before → "tomorrow" reminder;
- *   ~1 h before  → "starting soon" reminder.
+ *   ~2 h before  → "starting soon" reminder.
  * Each reminder is sent once: the outbox idempotency key carries the round's
- * start time, so a reschedule re-arms both. A round booked inside a window
+ * start time; the per-round budget (round-email-budget.server.ts) still
+ * allows only two candidate reminders per round, whatever the reschedules. A round booked inside a window
  * only gets the later reminder that still applies (no burst right after the
  * invite), and the day reminder is skipped when the round was booked less
  * than a few hours ago (the invite has just gone out).
@@ -21,7 +22,7 @@ import {
   requisitions,
 } from "@db/schema";
 
-export const REMINDER_WINDOWS = { dayHours: 24, soonHours: 1, freshBookingHours: 3 } as const;
+export const REMINDER_WINDOWS = { dayHours: 24, soonHours: 2, freshBookingHours: 3 } as const;
 const HOUR = 3600_000;
 
 export type ReminderStep = "day" | "soon";
