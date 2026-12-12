@@ -393,6 +393,7 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   // the logged-in, offer-related fns carry recruiting.offers.
   "negotiation.functions.ts": "recruiting.offers",
   "compensation.functions.ts": "recruiting.offers",
+  "document-upload.functions.ts": "recruiting.offers", // public /documents/:token fns stay ungated
   "master.functions.ts": null, // Masters (governance)
   "org-profile.functions.ts": null, // Organisation profile (governance)
   "org-agreements.functions.ts": null, // governance

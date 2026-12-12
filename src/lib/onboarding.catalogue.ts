@@ -13,22 +13,28 @@ export const DOC_TYPES: DocTypeOption[] = [
     hint: "Aadhaar, passport, driving licence or PAN — name and date of birth must match the offer.",
   },
   {
+    key: "photo",
+    label: "Passport-size photograph",
+    required: true,
+    hint: "A recent colour photo of your face on a plain background, as a JPG or PNG. It goes on your offer letter.",
+  },
+  {
     key: "experience_letter",
     label: "Experience / relieving letter",
     required: true,
-    hint: "One per employer claimed on the CV, on company letterhead.",
+    hint: "One per employer claimed on the CV, on company letterhead. Due after the offer is accepted.",
   },
   {
     key: "payslip",
     label: "Recent payslips",
     required: true,
-    hint: "Last three months — this is what proves the last drawn CTC.",
+    hint: "Last three months — this is what proves the last drawn CTC. Due after the offer is accepted.",
   },
   {
     key: "education_certificate",
     label: "Education certificate",
     required: true,
-    hint: "Highest qualification — degree certificate or final marksheet.",
+    hint: "Highest qualification — degree certificate or final marksheet. Due after the offer is accepted.",
   },
   {
     key: "salary_revision",
@@ -57,6 +63,12 @@ export const DOC_TYPES: DocTypeOption[] = [
   { key: "other", label: "Other document", required: false, hint: "Anything else HR asked for." },
 ];
 
+const GATE_LABELS: Record<string, string> = {
+  consent: "Candidate's consent",
+  details: "Candidate's education, experience and pay details",
+  declaration: "Candidate's signed declaration",
+};
+
 export function docTypeLabel(key: string): string {
-  return DOC_TYPES.find((d) => d.key === key)?.label ?? key;
+  return DOC_TYPES.find((d) => d.key === key)?.label ?? GATE_LABELS[key] ?? key;
 }

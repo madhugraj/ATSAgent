@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-158 tables across 9 domains.
+160 tables across 9 domains.
 
 ## Identity & access
 
@@ -909,6 +909,8 @@ erDiagram
     uuid reviewed_by "nullable"
     timestamptz reviewed_at "nullable"
     uuid uploaded_by "nullable"
+    jsonb declared "nullable"
+    jsonb checks "nullable"
     timestamptz created_at
   }
 
@@ -1332,6 +1334,9 @@ erDiagram
 | `demand_outlooks` | `generated_by` | `users` | no action |
 | `demand_outlooks` | `org_id` | `organizations` | cascade |
 | `departments` | `org_id` | `organizations` | cascade |
+| `document_upload_links` | `application_id` | `applications` | cascade |
+| `document_upload_links` | `candidate_id` | `candidates` | cascade |
+| `document_upload_links` | `org_id` | `organizations` | cascade |
 | `email_outbox` | `application_id` | `applications` | cascade |
 | `email_outbox` | `org_id` | `organizations` | cascade |
 | `email_settings` | `org_id` | `organizations` | cascade |
@@ -1397,6 +1402,9 @@ erDiagram
 | `offer_negotiations` | `run_id` | `agent_runs` | no action |
 | `offers` | `application_id` | `applications` | cascade |
 | `offers` | `org_id` | `organizations` | cascade |
+| `onboarding_declarations` | `application_id` | `applications` | cascade |
+| `onboarding_declarations` | `candidate_id` | `candidates` | cascade |
+| `onboarding_declarations` | `org_id` | `organizations` | cascade |
 | `onboarding_documents` | `application_id` | `applications` | cascade |
 | `onboarding_documents` | `candidate_id` | `candidates` | cascade |
 | `onboarding_documents` | `offer_id` | `offers` | no action |
@@ -1653,6 +1661,7 @@ erDiagram
 | `copilot_messages` | Intelligence | 7 | — |
 | `demand_outlooks` | — | 4 | — |
 | `departments` | Organisations & masters | 8 | (orgId+name) |
+| `document_upload_links` | — | 12 | (token_hash) |
 | `email_outbox` | Communications & AI settings | 16 | (idempotency_key) |
 | `email_settings` | Communications & AI settings | 11 | (org_id) |
 | `evaluations` | Candidates & pipeline | 15 | — |
@@ -1679,7 +1688,8 @@ erDiagram
 | `notification_states` | — | 7 | — |
 | `offer_negotiations` | — | 24 | — |
 | `offers` | Offers & onboarding | 24 | — |
-| `onboarding_documents` | Offers & onboarding | 23 | — |
+| `onboarding_declarations` | — | 16 | (orgId+applicationId) |
+| `onboarding_documents` | Offers & onboarding | 25 | — |
 | `ontology_snapshots` | Intelligence | 11 | — |
 | `org_agent_grants` | — | 7 | — |
 | `org_agreements` | Organisations & masters | 10 | — |

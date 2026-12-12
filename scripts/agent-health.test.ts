@@ -2554,3 +2554,116 @@ describe("interview follow-ups (RCA REQ-2026-003)", () => {
     expect(await rule()).toBeUndefined();
   });
 });
+
+describe("pre-onboarding upload link", () => {
+  const ruleOf = async (rule: string) => (await open()).find((i) => i.rule === rule);
+  const day = 24 * 60;
+  async function setup(offerStatus: string) {
+    const { offers, applications, candidates, requisitions } = await import("../drizzle/schema");
+    const [q] = await db
+      .insert(requisitions)
+      .values({ orgId, code: `REQ-DL-${Math.random()}`, title: "Dev", status: "approved" } as never)
+      .returning({ id: requisitions.id });
+    const [c] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: "Doc Link", email: `dl-${Math.random()}@x.local` })
+      .returning({ id: candidates.id });
+    const [a] = await db
+      .insert(applications)
+      .values({ orgId, requisitionId: q!.id, candidateId: c!.id, stage: "offer_released" })
+      .returning({ id: applications.id });
+    await db.insert(offers).values({ orgId, applicationId: a!.id, status: offerStatus } as never);
+    return { reqId: q!.id, applicationId: a!.id, candidateId: c!.id };
+  }
+  async function link(
+    f: { applicationId: string; candidateId: string },
+    v: Record<string, unknown>,
+  ) {
+    const { documentUploadLinks } = await import("../drizzle/schema");
+    await db.insert(documentUploadLinks).values({
+      orgId,
+      applicationId: f.applicationId,
+      candidateId: f.candidateId,
+      tokenHash: `h-${Math.random()}`,
+      docTypes: ["id_proof", "photo"],
+      expiresAt: new Date(Date.now() + 7 * day * 60_000),
+      ...v,
+    } as never);
+  }
+  const drop = async (reqId: string) => {
+    const { requisitions } = await import("../drizzle/schema");
+    await db.delete(requisitions).where(eq(requisitions.id, reqId));
+  };
+
+  test("a link that lapsed before the details reached HR, until a new link or Submit", async () => {
+    const { onboardingDeclarations } = await import("../drizzle/schema");
+    const f = await setup("approved");
+    await link(f, { expiresAt: ago(day) });
+    await evaluate();
+    expect(await ruleOf("onboarding.link_lapsed")).toMatchObject({
+      agentType: "onboarding",
+      severity: "warning",
+    });
+    await link(f, {});
+    await evaluate();
+    expect(await ruleOf("onboarding.link_lapsed")).toBeUndefined();
+    await db.insert(onboardingDeclarations).values({
+      orgId,
+      applicationId: f.applicationId,
+      candidateId: f.candidateId,
+      sentToHrAt: new Date(),
+    } as never);
+    const g = await setup("approved");
+    await link(g, { expiresAt: ago(HEALTH.uploadLinkLapsedDays * day + day) });
+    await evaluate();
+    expect(await ruleOf("onboarding.link_lapsed")).toBeUndefined();
+    await drop(f.reqId);
+    await drop(g.reqId);
+  });
+
+  test("proof asked for before acceptance is serious; after acceptance it is fine", async () => {
+    const { offers } = await import("../drizzle/schema");
+    const f = await setup("released");
+    await link(f, { docTypes: ["payslip"] });
+    await evaluate();
+    expect(await ruleOf("onboarding.proof_before_acceptance")).toMatchObject({
+      severity: "serious",
+    });
+    await db
+      .update(offers)
+      .set({ status: "accepted" } as never)
+      .where(eq(offers.applicationId, f.applicationId));
+    await db.delete(agentIssues).where(eq(agentIssues.orgId, orgId));
+    await evaluate();
+    expect(await ruleOf("onboarding.proof_before_acceptance")).toBeUndefined();
+    await drop(f.reqId);
+  });
+
+  test("a failed check waiting past the limit for HR, not a passing one", async () => {
+    const { onboardingDocuments } = await import("../drizzle/schema");
+    const f = await setup("accepted");
+    const doc = (status: string, created: Date) => ({
+      orgId,
+      applicationId: f.applicationId,
+      candidateId: f.candidateId,
+      docType: "id_proof",
+      fileName: "id.pdf",
+      checks: [{ key: "name", label: "Name", status, detail: "" }],
+      createdAt: created,
+    });
+    await db
+      .insert(onboardingDocuments)
+      .values([
+        doc("pass", ago((HEALTH.docFailedCheckDays + 1) * day)),
+        doc("fail", ago(day)),
+      ] as never);
+    await evaluate();
+    expect(await ruleOf("onboarding.failed_checks_waiting")).toBeUndefined();
+    await db
+      .insert(onboardingDocuments)
+      .values(doc("fail", ago((HEALTH.docFailedCheckDays + 1) * day)) as never);
+    await evaluate();
+    expect(await ruleOf("onboarding.failed_checks_waiting")).toMatchObject({ severity: "warning" });
+    await drop(f.reqId);
+  });
+});

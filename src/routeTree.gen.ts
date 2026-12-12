@@ -58,6 +58,7 @@ import { Route as CandidatesIdRouteImport } from './routes/candidates.$id'
 import { Route as CandidatesImportRouteImport } from './routes/candidates.import'
 import { Route as CandidatesMergeReviewRouteImport } from './routes/candidates.merge-review'
 import { Route as ConfirmTokenRouteImport } from './routes/confirm.$token'
+import { Route as DocumentsTokenRouteImport } from './routes/documents.$token'
 import { Route as InterviewsIndexRouteImport } from './routes/interviews.index'
 import { Route as InterviewsMineRouteImport } from './routes/interviews.mine'
 import { Route as NegotiateTokenRouteImport } from './routes/negotiate.$token'
@@ -343,6 +344,11 @@ const ConfirmTokenRoute = ConfirmTokenRouteImport.update({
   path: '/confirm/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DocumentsTokenRoute = DocumentsTokenRouteImport.update({
+  id: '/documents/$token',
+  path: '/documents/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InterviewsIndexRoute = InterviewsIndexRouteImport.update({
   id: '/interviews/',
   path: '/interviews/',
@@ -595,6 +601,7 @@ export interface FileRoutesByFullPath {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
@@ -685,6 +692,7 @@ export interface FileRoutesByTo {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
@@ -776,6 +784,7 @@ export interface FileRoutesById {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
@@ -868,6 +877,7 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
@@ -958,6 +968,7 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
@@ -1048,6 +1059,7 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
@@ -1139,6 +1151,7 @@ export interface RootRouteChildren {
   CandidatesImportRoute: typeof CandidatesImportRoute
   CandidatesMergeReviewRoute: typeof CandidatesMergeReviewRoute
   ConfirmTokenRoute: typeof ConfirmTokenRoute
+  DocumentsTokenRoute: typeof DocumentsTokenRoute
   InterviewsMineRoute: typeof InterviewsMineRoute
   NegotiateTokenRoute: typeof NegotiateTokenRoute
   OfferTokenRoute: typeof OfferTokenRoute
@@ -1527,6 +1540,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConfirmTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/documents/$token': {
+      id: '/documents/$token'
+      path: '/documents/$token'
+      fullPath: '/documents/$token'
+      preLoaderRoute: typeof DocumentsTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/interviews/': {
       id: '/interviews/'
       path: '/interviews'
@@ -1851,6 +1871,7 @@ const rootRouteChildren: RootRouteChildren = {
   CandidatesImportRoute: CandidatesImportRoute,
   CandidatesMergeReviewRoute: CandidatesMergeReviewRoute,
   ConfirmTokenRoute: ConfirmTokenRoute,
+  DocumentsTokenRoute: DocumentsTokenRoute,
   InterviewsMineRoute: InterviewsMineRoute,
   NegotiateTokenRoute: NegotiateTokenRoute,
   OfferTokenRoute: OfferTokenRoute,

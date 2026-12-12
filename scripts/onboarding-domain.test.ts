@@ -65,6 +65,7 @@ const {
   hrmsEmployees,
   hrmsSyncState,
   offers,
+  onboardingDeclarations,
   onboardingDocuments,
   organizations,
   orgMembers,
@@ -184,7 +185,7 @@ async function doc(
         applicationId,
         candidateId: candId,
         docType,
-        fileName: `${docType}-${stamp}.txt`,
+        fileName: `${docType}-${stamp}.${docType === "photo" ? "jpg" : "txt"}`,
         extracted: extracted as never,
         extractionStatus: "extracted",
         status,
@@ -318,9 +319,16 @@ afterAll(async () => {
 /* ------------------------------------------- catalogue, shapes, name reading */
 
 describe("document catalogue (onboarding.server)", () => {
-  test("four required document types gate readiness, keys are stable", () => {
+  test("required types: ID and photo before release, proof after acceptance; keys are stable", () => {
     expect(onb.REQUIRED_DOC_TYPES).toEqual([
       "id_proof",
+      "photo",
+      "experience_letter",
+      "payslip",
+      "education_certificate",
+    ]);
+    expect(onb.BEFORE_RELEASE_DOC_TYPES).toEqual(["id_proof", "photo"]);
+    expect(onb.AFTER_ACCEPTANCE_DOC_TYPES).toEqual([
       "experience_letter",
       "payslip",
       "education_certificate",
@@ -600,21 +608,50 @@ describe("storeOnboardingDocument + readinessFor", () => {
     expect(r.verified).toBe(0);
     expect(r.pending).toBe(2);
     expect(r.rejected).toBe(1);
-    expect(r.missing).toEqual(onb.REQUIRED_DOC_TYPES);
+    // Consent and declared details block release; letters and payslips come after acceptance.
+    expect(r.missing).toEqual([
+      "consent",
+      "details",
+      "declaration",
+      ...onb.BEFORE_RELEASE_DOC_TYPES,
+    ]);
+    expect(r.dueAfterAcceptance).toEqual(onb.AFTER_ACCEPTANCE_DOC_TYPES);
     expect(r.ready).toBe(false);
   });
 
-  test("every required type verified makes the application ready", async () => {
-    for (const t of onb.REQUIRED_DOC_TYPES) await doc(appDoc2, candDoc2, t, {}, "verified");
+  test("consent, declared details and the before-release documents make it ready", async () => {
+    for (const t of onb.BEFORE_RELEASE_DOC_TYPES) await doc(appDoc2, candDoc2, t, {}, "verified");
+    expect((await onb.readinessFor(orgA, appDoc2)).missing).toEqual([
+      "consent",
+      "details",
+      "declaration",
+    ]);
+    await db.insert(onboardingDeclarations).values({
+      orgId: orgA,
+      applicationId: appDoc2,
+      candidateId: candDoc2,
+      consentAt: new Date(),
+      consentVersion: "test",
+      experience: [],
+      education: { level: "bachelor", degree: "B.Tech", institution: "CEG", year: "2016" },
+      submittedAt: new Date(),
+      attestedAt: new Date(),
+      sentToHrAt: new Date(),
+    });
     const r = await onb.readinessFor(orgA, appDoc2);
-    expect(r).toMatchObject({ total: 4, verified: 4, missing: [], ready: true });
+    expect(r).toMatchObject({ verified: 2, missing: [], ready: true });
+    // Still owed after acceptance, without blocking release.
+    expect(r.dueAfterAcceptance).toEqual(onb.AFTER_ACCEPTANCE_DOC_TYPES);
+    for (const t of onb.AFTER_ACCEPTANCE_DOC_TYPES) await doc(appDoc2, candDoc2, t, {}, "verified");
+    const all = await onb.readinessFor(orgA, appDoc2);
+    expect(all).toMatchObject({ total: 5, verified: 5, dueAfterAcceptance: [], ready: true });
   });
 
   test("a pending optional document never blocks; only verified evidence counts", async () => {
     await doc(appDoc2, candDoc2, "address_proof", {}, "pending");
     const r = await onb.readinessFor(orgA, appDoc2);
-    expect(r.total).toBe(5);
-    expect(r.verified).toBe(4);
+    expect(r.total).toBe(6);
+    expect(r.verified).toBe(5);
     expect(r.ready).toBe(true); // address proof is optional
     expect(r.pending).toBe(1);
   });
@@ -623,7 +660,12 @@ describe("storeOnboardingDocument + readinessFor", () => {
     const r = await onb.readinessFor(orgB, appDoc2);
     expect(r.total).toBe(0);
     expect(r.ready).toBe(false);
-    expect(r.missing).toEqual(onb.REQUIRED_DOC_TYPES);
+    expect(r.missing).toEqual([
+      "consent",
+      "details",
+      "declaration",
+      ...onb.BEFORE_RELEASE_DOC_TYPES,
+    ]);
   });
 });
 

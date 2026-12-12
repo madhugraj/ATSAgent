@@ -518,6 +518,47 @@ acted upon. Upload, validation and rejection decisions are written to the audit
 log with the acting user, and offer release is refused server-side until every
 mandatory document type has been validated.
 
+**Candidate upload links** (`/documents/<token>`, migration 0134). The document
+request carries a private link that files each upload against the application
+the link was issued for — never matched from a mail address or file name. Only
+the SHA-256 of the 256-bit token is stored; one live link per application
+(issuing a new one revokes the last), links expire (14 days by default) and TA
+or HR can close them. Issue and revoke are audited. The page shows only the
+checklist state (received / accepted / send again with HR's reason) — never a
+stored file or an extracted figure. Uploads are limited to PDF, images, Word and
+ZIP, 15 MB a file (40 MB a ZIP) and 40 files a link, claimed atomically before
+any file is read, and the endpoint sits behind the per-caller server-fn limiter.
+
+**Typed details and checks** (migration 0135). A government ID upload must name
+the ID type (from the list for the organisation's country), the name and the
+number as printed; a certificate upload names the qualification, institution
+and year. The server refuses a malformed number before storing anything. The
+typed name and number are compared with what the extraction agent read and with
+the candidate's record; only the last four characters of a typed ID number are
+stored. The candidate sees pass / fail per check so a wrong or someone else's
+file is replaced at once; the agent's own concerns (signs of editing and the
+like) go to HR only. Checks never approve — HR still validates every document.
+
+**Consent and declarations** (migration 0136). Nothing can be typed or uploaded
+on the page until the candidate ticks the consent statement (collection,
+automated reading and verification with past employers and issuing
+authorities); the time and statement version are stored and audited
+(`onboarding.consent_given`). The candidate then declares employment history and
+current pay, checked against the CV and the pay & availability form. Offer
+release now requires consent, the declaration and a verified photo ID and
+education certificate; experience letters and payslips are requested only after
+acceptance (enforced in the agent tool, not just its instructions) and checked
+against the declaration.
+
+**Signed declaration, photo and the letter** (migration 0137). Education is
+declared rather than proven before release; the certificate joins letters and
+payslips after acceptance. Submit requires the candidate to tick a declaration
+that everything given is true and that the offer may be withdrawn if later
+proof does not support it (time and version stored, audited). Release needs a
+verified passport-size photo (JPG/PNG only, 5 MB) and government ID; the
+released letter prints that photo and the ID masked to its last four characters
+— full ID numbers never appear in an emailed PDF.
+
 **E-mail from tests and test data.** Under `bun test` (NODE_ENV=test) `sendTemplateEmail` never contacts the relay — what would have been sent is kept in memory (`testOutbox`) — and reserved test domains (`.test`, `.local`, `.example`, `.invalid`, `example.com/.org/.net`) are never mailed at all. Test runs had used the real relay and exhausted the daily quota with bounces, which also harms the sending domain's reputation.
 
 ## CV versions and claims (Candidate Identification A2)

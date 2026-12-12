@@ -712,6 +712,42 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
     );
   }
 
+  if (applicationId && e.type === "offer.status_changed" && payload.to === "accepted") {
+    await dispatch(
+      "onboarding",
+      `The candidate for application ${applicationId} (${req.code} "${req.title}") accepted the offer. Request the proof that is due after acceptance (education certificate, experience letters and payslips) and cross-check it against what the candidate declared when it arrives.`,
+      { type: "application", id: applicationId },
+    );
+  }
+
+  if (applicationId && e.type === "onboarding.submitted") {
+    await dispatch(
+      "onboarding",
+      `The candidate for application ${applicationId} (${req.code} "${req.title}") submitted their documents and details to HR. Cross-check everything and ask HR to validate, leading with what differs.`,
+      { type: "application", id: applicationId },
+    );
+  }
+
+  if (applicationId && e.type === "onboarding.details_submitted") {
+    const [live] = await db
+      .select({ id: offers.id })
+      .from(offers)
+      .where(
+        and(
+          eq(offers.orgId, e.orgId),
+          eq(offers.applicationId, applicationId),
+          inArray(offers.status, ["approved", "accepted"]),
+        ),
+      )
+      .limit(1);
+    if (live)
+      await dispatch(
+        "onboarding",
+        `The candidate for application ${applicationId} (${req.code} "${req.title}") declared their experience and pay. Compare it with the CV and the pay & availability form and tell HR what differs.`,
+        { type: "application", id: applicationId },
+      );
+  }
+
   if (applicationId && e.type === "onboarding.document_received") {
     // Only once the candidate has an approved offer (documents can arrive earlier).
     const [approved] = await db
@@ -721,7 +757,7 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
         and(
           eq(offers.orgId, e.orgId),
           eq(offers.applicationId, applicationId),
-          eq(offers.status, "approved"),
+          inArray(offers.status, ["approved", "accepted"]),
         ),
       )
       .limit(1);

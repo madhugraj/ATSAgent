@@ -15,6 +15,7 @@ import {
   candidateNotes,
   candidates,
   offers,
+  onboardingDeclarations,
   onboardingDocuments,
   organizations,
   requisitions,
@@ -598,10 +599,25 @@ export function registerPhase4Tools(): void {
 
   /* ---------------------------------------------------- pre-onboarding */
 
+/** Has the candidate saved their experience and pay on the upload page? */
+async function declared(orgId: string, applicationId: string): Promise<boolean> {
+  const [d] = await db
+    .select({ at: onboardingDeclarations.submittedAt })
+    .from(onboardingDeclarations)
+    .where(
+      and(
+        eq(onboardingDeclarations.orgId, orgId),
+        eq(onboardingDeclarations.applicationId, applicationId),
+      ),
+    )
+    .limit(1);
+  return !!d?.at;
+}
+
   registerTool({
     name: "onboarding_status",
     description:
-      "Pre-onboarding readiness for one application: its current offer (offerId, status, revision), whether the offer's terms are settled (termsMissing: the candidate's expected CTC, notice period or the offer's joining date — documents are not requested until it is empty), which required documents are missing, and every document received with its type, status and what was extracted from it.",
+      "Pre-onboarding readiness for one application: its current offer (offerId, status, revision), whether the offer's terms are settled (termsMissing: the candidate's expected CTC, notice period or the offer's joining date — documents are not requested until it is empty), what blocks release (missingRequired: consent, the candidate's experience and pay details, and document types), the proof due only after acceptance (dueAfterAcceptance), the candidate's declaration (consent, experience, pay and its checks against the CV and pay form), and every document received with its type, status, checks and what was extracted from it.",
     input: AppId,
     risk: "read",
     untrustedOutput: true,
@@ -618,6 +634,7 @@ export function registerPhase4Tools(): void {
           extractionStatus: onboardingDocuments.extractionStatus,
           extracted: onboardingDocuments.extracted,
           reviewNote: onboardingDocuments.reviewNote,
+          checks: onboardingDocuments.checks,
         })
         .from(onboardingDocuments)
         .where(
@@ -627,6 +644,16 @@ export function registerPhase4Tools(): void {
           ),
         )
         .orderBy(desc(onboardingDocuments.createdAt));
+      const [decl] = await db
+        .select()
+        .from(onboardingDeclarations)
+        .where(
+          and(
+            eq(onboardingDeclarations.orgId, ctx.orgId),
+            eq(onboardingDeclarations.applicationId, app.id),
+          ),
+        )
+        .limit(1);
       // The offer these documents are for (its id is what a release request names).
       const [offer] = await db
         .select({ offerId: offers.id, status: offers.status, revision: offers.revision })
@@ -640,6 +667,20 @@ export function registerPhase4Tools(): void {
         termsMissing: await termsMissingFor(ctx.orgId, app.id),
         ready: readiness.ready,
         missingRequired: readiness.missing.map((m) => ({ type: m, label: docTypeLabel(m) })),
+        // Required proof that is due only once the offer is accepted.
+        dueAfterAcceptance: readiness.dueAfterAcceptance.map((m) => ({
+          type: m,
+          label: docTypeLabel(m),
+        })),
+        declaration: decl
+          ? {
+              consentGiven: !!decl.consentAt,
+              submitted: !!decl.submittedAt,
+              experience: decl.experience,
+              pay: decl.pay,
+              checks: decl.checks,
+            }
+          : null,
         documents: docs.map((d) => ({
           ...d,
           type: docTypeLabel(d.docType),
@@ -667,7 +708,7 @@ export function registerPhase4Tools(): void {
   registerTool({
     name: "request_documents",
     description:
-      "Email the candidate the list of pre-onboarding documents still needed (with `note` saying why an earlier copy was not accepted, when HR rejected one), asking them to reply with the files (they are filed automatically). Leaves the organisation, so a person approves it unless the document request email is pre-approved.",
+      "Email the candidate the list of pre-onboarding documents still needed (with `note` saying why an earlier copy was not accepted, when HR rejected one), with a private link to upload each file against its slot (a fresh link replaces any earlier one). Leaves the organisation, so a person approves it unless the document request email is pre-approved.",
     input: AppId.extend({
       documentTypes: z.array(z.string().min(2).max(60)).min(1).max(12),
       dueInDays: z.number().int().min(1).max(21).default(5),
@@ -684,6 +725,20 @@ export function registerPhase4Tools(): void {
       if (missing.length) {
         const { listWords } = await import("@/lib/compensation.server");
         return `The offer's terms are not settled — ${listWords(missing)} ${missing.length > 1 ? "are" : "is"} missing. Do not request documents. Finish and say an HR head should send the offer back so the Offer agent collects them.`;
+      }
+      // Experience letters and payslips prove what the candidate declared; they
+      // are asked for once the offer is accepted, not before.
+      const { AFTER_ACCEPTANCE_DOC_TYPES, docTypeLabel } = await import("@/lib/onboarding.server");
+      const later = i.documentTypes.filter((t) => AFTER_ACCEPTANCE_DOC_TYPES.includes(t));
+      if (later.length) {
+        const [offer] = await db
+          .select({ status: offers.status })
+          .from(offers)
+          .where(and(eq(offers.orgId, ctx.orgId), eq(offers.applicationId, i.applicationId)))
+          .orderBy(desc(offers.createdAt))
+          .limit(1);
+        if (offer?.status !== "accepted")
+          return `${later.map(docTypeLabel).join(" and ")} ${later.length > 1 ? "are" : "is"} due after the candidate accepts the offer. Request only the other types now.`;
       }
       return documentsNotNeeded(ctx.orgId, i.applicationId, i.documentTypes);
     },
@@ -706,6 +761,15 @@ export function registerPhase4Tools(): void {
         .limit(1);
       const due = new Date(Date.now() + i.dueInDays * 864e5);
       const { enqueueEmail, careersReplyAddress } = await import("@/lib/email-outbox.server");
+      const { issueUploadLink } = await import("@/lib/document-upload.server");
+      const link = await issueUploadLink({
+        orgId: ctx.orgId,
+        applicationId: app.id,
+        docTypes: i.documentTypes,
+        actor: ctx.actor,
+        actorUserId: ctx.principalUserId ?? null,
+        days: Math.max(14, i.dueInDays + 7),
+      });
       await enqueueEmail({
         orgId: ctx.orgId,
         kind: "document_request",
@@ -717,8 +781,14 @@ export function registerPhase4Tools(): void {
           candidateName: app.candidateName ?? undefined,
           orgName: org?.name,
           jobTitle: app.jobTitle,
-          documents: i.documentTypes.map(docTypeLabel).join("\n"),
+          documents: [
+            ...((await declared(ctx.orgId, app.id))
+              ? []
+              : ["Your consent, education, work experience and current pay (typed on the page)"]),
+            ...i.documentTypes.map(docTypeLabel),
+          ].join("\n"),
           replyTo: (await careersReplyAddress(ctx.orgId)) ?? undefined,
+          uploadUrl: link.url,
           dueDate: due.toDateString(),
           ...(i.note ? { note: i.note } : {}),
         },

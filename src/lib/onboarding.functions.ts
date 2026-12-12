@@ -56,6 +56,9 @@ export type OnboardingDocWire = {
   review_note: string | null;
   reviewed_at: string | null;
   created_at: string;
+  /** What the candidate typed (ID numbers masked) and the checks run on the upload. */
+  declared: Record<string, string> | null;
+  checks: { key: string; label: string; status: "pass" | "warn" | "fail"; detail: string }[];
 };
 
 /** The document catalogue the UI renders — labels, hints and what is mandatory. */
@@ -85,6 +88,8 @@ const toWire = createServerOnlyFn(function toWire(
     review_note: row.reviewNote,
     reviewed_at: row.reviewedAt ? row.reviewedAt.toISOString() : null,
     created_at: row.createdAt.toISOString(),
+    declared: (row.declared ?? null) as Record<string, string> | null,
+    checks: (row.checks ?? []) as OnboardingDocWire["checks"],
   };
 });
 
@@ -132,36 +137,8 @@ export const listOnboardingReadiness = createServerFn({ method: "GET" })
       .where(eq(offers.orgId, context.orgId));
     const ids = [...new Set(live.map((o) => o.applicationId))];
     if (!ids.length) return [];
-    const rows = await db
-      .select({
-        applicationId: onboardingDocuments.applicationId,
-        docType: onboardingDocuments.docType,
-        status: onboardingDocuments.status,
-      })
-      .from(onboardingDocuments)
-      .where(
-        and(
-          eq(onboardingDocuments.orgId, context.orgId),
-          inArray(onboardingDocuments.applicationId, ids),
-        ),
-      );
-    const { REQUIRED_DOC_TYPES } = await import("./onboarding.server");
-    return ids.map((applicationId) => {
-      const mine = rows.filter((r) => r.applicationId === applicationId);
-      const verifiedTypes = new Set(
-        mine.filter((r) => r.status === "verified").map((r) => r.docType),
-      );
-      const missing = REQUIRED_DOC_TYPES.filter((t) => !verifiedTypes.has(t));
-      return {
-        applicationId,
-        total: mine.length,
-        verified: mine.filter((r) => r.status === "verified").length,
-        pending: mine.filter((r) => r.status === "pending").length,
-        rejected: mine.filter((r) => r.status === "rejected").length,
-        missing,
-        ready: missing.length === 0,
-      };
-    });
+    const { readinessFor } = await import("./onboarding.server");
+    return Promise.all(ids.map((id) => readinessFor(context.orgId, id)));
   });
 
 /** Upload one document and read it with the organisation's own AI key. */

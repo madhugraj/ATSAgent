@@ -3022,7 +3022,7 @@ export const onboardingDocuments = pgTable(
     filePath: text("file_path"),
     fileBytes: integer("file_bytes"),
     contentType: text("content_type"),
-    /** "upload" (TA/HR) or "careers_inbox" (received by mail). */
+    /** "upload" (TA/HR), "careers_inbox" (received by mail) or "upload_link" (the candidate, via their private link). */
     source: text("source").notNull().default("upload"),
     inboxMessageId: uuid("inbox_message_id"),
     /** Text the agent read out of the file, kept for reviewer transparency. */
@@ -3038,11 +3038,90 @@ export const onboardingDocuments = pgTable(
     reviewedBy: uuid("reviewed_by"),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     uploadedBy: uuid("uploaded_by"),
+    /** What the candidate typed with the upload (0135); ID numbers masked to the last four. */
+    declared: jsonb("declared"),
+    /** Typed vs document vs our records (src/lib/document-checks.ts). */
+    checks: jsonb("checks"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("onboarding_documents_org_app_idx").on(t.orgId, t.applicationId, t.createdAt),
     index("onboarding_documents_org_status_idx").on(t.orgId, t.status),
+  ],
+);
+
+/* ------------------------------------------ onboarding declarations (0136) */
+
+/**
+ * What the candidate declares on their upload page: consent, employment history
+ * and current pay, with the checks against the CV and the pay & availability
+ * form. One row per application.
+ */
+export const onboardingDeclarations = pgTable(
+  "onboarding_declarations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    consentAt: timestamp("consent_at", { withTimezone: true }),
+    consentVersion: text("consent_version"),
+    experience: jsonb("experience"),
+    pay: jsonb("pay"),
+    checks: jsonb("checks"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    /** Highest education as typed (level, degree, field, institution, years). */
+    education: jsonb("education"),
+    /** Signed declaration that everything given is true (0137). */
+    attestedAt: timestamp("attested_at", { withTimezone: true }),
+    attestationVersion: text("attestation_version"),
+    /** The candidate pressed "Submit to HR" (0137). */
+    sentToHrAt: timestamp("sent_to_hr_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("onboarding_declarations_application_key").on(t.orgId, t.applicationId)],
+);
+
+/* ------------------------------------------- document upload links (0134) */
+
+/**
+ * A private link the candidate uses to upload their pre-onboarding documents.
+ * Only the SHA-256 of the token is stored; one live link per application —
+ * issuing a new one revokes the last.
+ */
+export const documentUploadLinks = pgTable(
+  "document_upload_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    /** Document types asked for; the page also lists any required type still missing. */
+    docTypes: jsonb("doc_types").$type<string[]>().notNull().default([]),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    uploads: integer("uploads").notNull().default(0),
+    lastUploadAt: timestamp("last_upload_at", { withTimezone: true }),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("document_upload_links_token_key").on(t.tokenHash),
+    index("document_upload_links_application_idx").on(t.orgId, t.applicationId),
   ],
 );
 

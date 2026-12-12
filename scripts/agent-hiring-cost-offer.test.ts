@@ -283,9 +283,24 @@ describe("the candidate answers the offer", () => {
         applicationId: appA,
         candidateId: candA,
         docType: t,
-        fileName: `${t}.pdf`,
+        fileName: `${t}.${t === "photo" ? "jpg" : "pdf"}`,
         status: "verified",
       } as never);
+    // Release also needs the candidate's consent, details and signed declaration.
+    const { onboardingDeclarations } = await import("../drizzle/schema");
+    const now = new Date();
+    await db.insert(onboardingDeclarations).values({
+      orgId,
+      applicationId: appA,
+      candidateId: candA,
+      consentAt: now,
+      consentVersion: "test",
+      experience: [],
+      education: { level: "bachelor", degree: "B.Tech", institution: "CEG", year: "2016" },
+      submittedAt: now,
+      attestedAt: now,
+      sentToHrAt: now,
+    } as never);
     await offersLib.advanceOfferCore(
       { orgId, userId, memberEmail: email },
       { id: o!.id, status: "released", applicationStage: "offer_released" },
@@ -425,13 +440,24 @@ describe("pre-onboarding document requests", () => {
       agentType: "onboarding",
       actor: "t",
     };
-    const ask = { applicationId: appA, documentTypes: ["id_proof", "payslip"], dueInDays: 5 };
+    // Payslips are due only after acceptance; before it, only the ID and photo are asked for.
+    expect(
+      await tool.precheck!(
+        ctx as never,
+        {
+          applicationId: appA,
+          documentTypes: ["payslip"],
+          dueInDays: 5,
+        } as never,
+      ),
+    ).toMatch(/due after the candidate accepts/);
+    const ask = { applicationId: appA, documentTypes: ["id_proof", "photo"], dueInDays: 5 };
     expect(await tool.precheck!(ctx as never, ask as never)).toBeNull();
     await tool.run(ctx as never, ask as never);
 
     // Asked a moment ago and not yet due: refused before anyone is asked.
     expect(await tool.precheck!(ctx as never, ask as never)).toMatch(
-      /Already requested and not yet due.*id_proof, payslip/,
+      /Already requested and not yet due.*id_proof, photo/,
     );
     // A received document is never asked for again.
     await db.insert(onboardingDocuments).values({
@@ -459,7 +485,7 @@ describe("pre-onboarding document requests", () => {
       })
       .where(eq(emailOutbox.id, mail!.id));
     expect(
-      await tool.precheck!(ctx as never, { ...ask, documentTypes: ["payslip"] } as never),
+      await tool.precheck!(ctx as never, { ...ask, documentTypes: ["photo"] } as never),
     ).toBeNull();
     // An approved request whose documents arrived meanwhile is not sent.
     await expect(

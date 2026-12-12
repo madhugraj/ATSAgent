@@ -49,6 +49,7 @@ const {
   emailOutbox,
   offerNegotiations,
   offers,
+  onboardingDeclarations,
   onboardingDocuments,
   organizations,
   orgMembers,
@@ -434,16 +435,38 @@ describe("advanceOfferCore — the HR → CBO → release approval chain", () =>
     await expect(
       offersFn.advanceOfferCore(asHr(), { id: chainOffer, status: "released" }),
     ).rejects.toThrow(/Pre-onboarding is incomplete/);
-    for (const docType of ["id_proof", "experience_letter", "payslip", "education_certificate"])
+    for (const docType of [
+      "id_proof",
+      "photo",
+      "experience_letter",
+      "payslip",
+      "education_certificate",
+    ])
       await db.insert(onboardingDocuments).values({
         orgId: orgA,
         applicationId: appA,
         candidateId: candA,
         offerId: chainOffer,
         docType,
-        fileName: `${docType}.pdf`,
+        fileName: `${docType}.${docType === "photo" ? "jpg" : "pdf"}`,
         status: "verified",
       } as never);
+    // Documents alone are not enough: the candidate's consent and declared details too.
+    await expect(
+      offersFn.advanceOfferCore(asHr(), { id: chainOffer, status: "released" }),
+    ).rejects.toThrow(/consent/);
+    await db.insert(onboardingDeclarations).values({
+      orgId: orgA,
+      applicationId: appA,
+      candidateId: candA,
+      consentAt: new Date(),
+      consentVersion: "test",
+      experience: [],
+      education: { level: "bachelor", degree: "B.Tech", institution: "CEG", year: "2016" },
+      submittedAt: new Date(),
+      attestedAt: new Date(),
+      sentToHrAt: new Date(),
+    });
     await offersFn.advanceOfferCore(asHr(), { id: chainOffer, status: "released" });
     const [o] = await db
       .select({ status: offers.status, token: offers.responseToken, trail: offers.approvalTrail })
