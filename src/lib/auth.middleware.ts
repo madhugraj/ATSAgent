@@ -14,6 +14,7 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import { emailVerified } from "../server/claims";
 import { db } from "../server/db";
+import { withOrg } from "../server/org-scope";
 import { orgMembers, platformAdmins, userRoles } from "@db/schema";
 
 /** The verified-identity claim shape the rest of the app reads. */
@@ -149,7 +150,7 @@ export const requireOrg = createMiddleware({ type: "function" })
   .server(async ({ context, next }) => {
     const org = await activeOrgOf(context.userId);
     if (!org) throw new Error("You are not part of an organisation yet.");
-    return next({ context: { ...context, ...org } });
+    return withOrg(org.orgId, () => next({ context: { ...context, ...org } }));
   });
 
 /**
@@ -162,7 +163,7 @@ export const requirePanel = createMiddleware({ type: "function" })
   .server(async ({ context, next }) => {
     const org = await activeOrgOf(context.userId, { allowPanel: true });
     if (!org) throw new Error("You are not part of an organisation yet.");
-    return next({ context: { ...context, ...org } });
+    return withOrg(org.orgId, () => next({ context: { ...context, ...org } }));
   });
 
 /** Authn + tenant + role. An org owner passes every role; otherwise a matching user_roles row must exist. */
@@ -186,7 +187,7 @@ export function requireRole(role: AppRole) {
           .limit(1);
         if (!row) throw new Error("You do not have permission to perform this action.");
       }
-      return next({ context: { ...context, ...org } });
+      return withOrg(org.orgId, () => next({ context: { ...context, ...org } }));
     });
 }
 
@@ -197,7 +198,7 @@ export const requireOrgOwner = createMiddleware({ type: "function" })
     const org = await activeOrgOf(context.userId);
     if (!org) throw new Error("You are not part of an organisation yet.");
     if (!org.isOwner) throw new Error("Only an organisation owner can do this.");
-    return next({ context: { ...context, ...org } });
+    return withOrg(org.orgId, () => next({ context: { ...context, ...org } }));
   });
 
 /** Whether these verified claims belong to a platform super user (same rule as requirePlatformAdmin). */

@@ -5,7 +5,10 @@
 - Every tenant-scoped server function uses `requireOrg` / `requireRole` /
   `requireOrgOwner` / `requirePlatformAdmin` (src/lib/auth.middleware.ts), and every
   query it issues carries an explicit `eq(table.orgId, context.orgId)` predicate.
-  There is no row-level security — this middleware is the only boundary.
+  Row-level security is being rolled out behind it (docs/security/rls-design.md):
+  the middleware runs handlers inside `withOrg` (src/server/org-scope.ts) so
+  `db` statements carry `app.org_id`; cross-organisation work uses `systemDb`
+  only. Until policies are enabled this middleware is the only boundary.
 - Client-supplied `requisitionId`s must pass `assertRequisitionInOrg`
   (src/server/guards.ts) before any insert that references them.
 - Server-side fetches of user-supplied URLs go through `safeFetch` /
