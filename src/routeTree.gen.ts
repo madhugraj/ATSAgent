@@ -63,6 +63,7 @@ import { Route as InterviewsMineRouteImport } from './routes/interviews.mine'
 import { Route as NegotiateTokenRouteImport } from './routes/negotiate.$token'
 import { Route as OfferTokenRouteImport } from './routes/offer.$token'
 import { Route as PanelMobileTokenRouteImport } from './routes/panel-mobile.$token'
+import { Route as DocumentsTokenRouteImport } from './routes/documents.$token'
 import { Route as PayTokenRouteImport } from './routes/pay.$token'
 import { Route as RequisitionsIndexRouteImport } from './routes/requisitions.index'
 import { Route as RequisitionsIdRouteImport } from './routes/requisitions.$id'
@@ -368,6 +369,11 @@ const PanelMobileTokenRoute = PanelMobileTokenRouteImport.update({
   path: '/panel-mobile/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DocumentsTokenRoute = DocumentsTokenRouteImport.update({
+  id: '/documents/$token',
+  path: '/documents/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PayTokenRoute = PayTokenRouteImport.update({
   id: '/pay/$token',
   path: '/pay/$token',
@@ -599,6 +605,7 @@ export interface FileRoutesByFullPath {
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
   '/panel-mobile/$token': typeof PanelMobileTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/pay/$token': typeof PayTokenRoute
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
@@ -689,6 +696,7 @@ export interface FileRoutesByTo {
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
   '/panel-mobile/$token': typeof PanelMobileTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/pay/$token': typeof PayTokenRoute
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
@@ -780,6 +788,7 @@ export interface FileRoutesById {
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
   '/panel-mobile/$token': typeof PanelMobileTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/pay/$token': typeof PayTokenRoute
   '/requisitions/$id': typeof RequisitionsIdRoute
   '/schedule/$token': typeof ScheduleTokenRoute
@@ -872,6 +881,7 @@ export interface FileRouteTypes {
     | '/negotiate/$token'
     | '/offer/$token'
     | '/panel-mobile/$token'
+    | '/documents/$token'
     | '/pay/$token'
     | '/requisitions/$id'
     | '/schedule/$token'
@@ -962,6 +972,7 @@ export interface FileRouteTypes {
     | '/negotiate/$token'
     | '/offer/$token'
     | '/panel-mobile/$token'
+    | '/documents/$token'
     | '/pay/$token'
     | '/requisitions/$id'
     | '/schedule/$token'
@@ -1052,6 +1063,7 @@ export interface FileRouteTypes {
     | '/negotiate/$token'
     | '/offer/$token'
     | '/panel-mobile/$token'
+    | '/documents/$token'
     | '/pay/$token'
     | '/requisitions/$id'
     | '/schedule/$token'
@@ -1143,6 +1155,7 @@ export interface RootRouteChildren {
   NegotiateTokenRoute: typeof NegotiateTokenRoute
   OfferTokenRoute: typeof OfferTokenRoute
   PanelMobileTokenRoute: typeof PanelMobileTokenRoute
+  DocumentsTokenRoute: typeof DocumentsTokenRoute
   PayTokenRoute: typeof PayTokenRoute
   RequisitionsIdRoute: typeof RequisitionsIdRoute
   ScheduleTokenRoute: typeof ScheduleTokenRoute
@@ -1562,6 +1575,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PanelMobileTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/documents/$token': {
+      id: '/documents/$token'
+      path: '/documents/$token'
+      fullPath: '/documents/$token'
+      preLoaderRoute: typeof DocumentsTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/pay/$token': {
       id: '/pay/$token'
       path: '/pay/$token'
@@ -1855,6 +1875,7 @@ const rootRouteChildren: RootRouteChildren = {
   NegotiateTokenRoute: NegotiateTokenRoute,
   OfferTokenRoute: OfferTokenRoute,
   PanelMobileTokenRoute: PanelMobileTokenRoute,
+  DocumentsTokenRoute: DocumentsTokenRoute,
   PayTokenRoute: PayTokenRoute,
   RequisitionsIdRoute: RequisitionsIdRoute,
   ScheduleTokenRoute: ScheduleTokenRoute,

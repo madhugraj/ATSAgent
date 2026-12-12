@@ -518,6 +518,17 @@ acted upon. Upload, validation and rejection decisions are written to the audit
 log with the acting user, and offer release is refused server-side until every
 mandatory document type has been validated.
 
+**Candidate upload links** (`/documents/<token>`, migration 0134). The document
+request carries a private link that files each upload against the application
+the link was issued for — never matched from a mail address or file name. Only
+the SHA-256 of the 256-bit token is stored; one live link per application
+(issuing a new one revokes the last), links expire (14 days by default) and TA
+or HR can close them. Issue and revoke are audited. The page shows only the
+checklist state (received / accepted / send again with HR's reason) — never a
+stored file or an extracted figure. Uploads are limited to PDF, images, Word and
+ZIP, 15 MB a file (40 MB a ZIP) and 40 files a link, claimed atomically before
+any file is read, and the endpoint sits behind the per-caller server-fn limiter.
+
 **E-mail from tests and test data.** Under `bun test` (NODE_ENV=test) `sendTemplateEmail` never contacts the relay — what would have been sent is kept in memory (`testOutbox`) — and reserved test domains (`.test`, `.local`, `.example`, `.invalid`, `example.com/.org/.net`) are never mailed at all. Test runs had used the real relay and exhausted the daily quota with bounces, which also harms the sending domain's reputation.
 
 ## CV versions and claims (Candidate Identification A2)

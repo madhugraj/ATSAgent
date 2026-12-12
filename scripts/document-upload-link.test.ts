@@ -1,0 +1,215 @@
+/**
+ * Document upload links e2e: a link files the candidate's upload against their
+ * own application (never guessed from a mail address or file name), shows only
+ * the checklist, refuses bad files, closes on re-issue, revoke and expiry, and
+ * keeps one organisation's link away from another's application.
+ *
+ * Run: DATABASE_URL=postgres://…/atsagent_test bun --env-file=.env.local test scripts/document-upload-link.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { and, eq } from "drizzle-orm";
+
+process.env["LOCAL_STORAGE_DIR"] ??= mkdtempSync(path.join(tmpdir(), "atsiq-doclink-"));
+
+const { db } = await import("../src/server/db");
+const {
+  applications,
+  auditLog,
+  candidates,
+  documentUploadLinks,
+  onboardingDocuments,
+  organizations,
+  requisitions,
+} = await import("../drizzle/schema");
+const { issueUploadLink, revokeUploadLinks, publicUploadView, publicUpload, hashToken } =
+  await import("../src/lib/document-upload.server");
+
+const stamp = Date.now();
+let orgId: string;
+let otherOrg: string;
+let appId: string;
+let otherApp: string;
+
+const pdf = new TextEncoder().encode("%PDF-1.4\nPAN card scan for Ravi Kumar\n%%EOF");
+const tokenOf = (url: string) => url.split("/documents/")[1]!;
+
+async function mkApp(org: string, name: string) {
+  const [r] = await db
+    .insert(requisitions)
+    .values({
+      orgId: org,
+      code: `REQ-DL-${name}-${stamp}`,
+      title: "Platform Lead",
+      status: "approved",
+    } as never)
+    .returning({ id: requisitions.id });
+  const [c] = await db
+    .insert(candidates)
+    .values({ orgId: org, fullName: `${name} Kumar`, email: `${name}-${stamp}@cand.local` })
+    .returning({ id: candidates.id });
+  const [a] = await db
+    .insert(applications)
+    .values({ orgId: org, requisitionId: r!.id, candidateId: c!.id, stage: "offer" } as never)
+    .returning({ id: applications.id });
+  return a!.id;
+}
+
+beforeAll(async () => {
+  const mkOrg = async (slug: string) =>
+    (
+      await db
+        .insert(organizations)
+        .values({ name: slug, slug, status: "active" })
+        .returning({ id: organizations.id })
+    )[0]!.id;
+  orgId = await mkOrg(`doclink-${stamp}`);
+  otherOrg = await mkOrg(`doclink-other-${stamp}`);
+  appId = await mkApp(orgId, "ravi");
+  otherApp = await mkApp(otherOrg, "anu");
+});
+
+afterAll(async () => {
+  await db.delete(organizations).where(eq(organizations.id, orgId));
+  await db.delete(organizations).where(eq(organizations.id, otherOrg));
+});
+
+describe("document upload link", () => {
+  test("only the token's hash is stored, and issuing is audited", async () => {
+    const { url } = await issueUploadLink({
+      orgId,
+      applicationId: appId,
+      docTypes: ["id_proof"],
+      actor: "ta@org.local",
+    });
+    const token = tokenOf(url);
+    expect(token).toMatch(/^[a-f0-9]{64}$/);
+    const rows = await db
+      .select()
+      .from(documentUploadLinks)
+      .where(eq(documentUploadLinks.applicationId, appId));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.tokenHash).toBe(hashToken(token));
+    expect(JSON.stringify(rows)).not.toContain(token);
+    const audits = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.orgId, orgId), eq(auditLog.action, "document_upload_link.issued")));
+    expect(audits.length).toBe(1);
+  });
+
+  test("the page lists the checklist; an upload is filed to that application", async () => {
+    const { url } = await issueUploadLink({
+      orgId,
+      applicationId: appId,
+      docTypes: ["id_proof"],
+      actor: "ta@org.local",
+    });
+    const token = tokenOf(url);
+    const view = await publicUploadView(token);
+    expect(view.jobTitle).toBe("Platform Lead");
+    expect(view.candidateFirstName).toBe("ravi");
+    const id = view.slots.find((s) => s.key === "id_proof");
+    expect(id?.state).toBe("missing");
+    expect(id?.required).toBe(true);
+
+    // The file name says nothing; the slot decides the type.
+    const r = await publicUpload({
+      token,
+      docType: "id_proof",
+      fileName: "scan001.pdf",
+      bytes: pdf,
+    });
+    expect(r.filed).toBe(1);
+    const docs = await db
+      .select()
+      .from(onboardingDocuments)
+      .where(eq(onboardingDocuments.applicationId, appId));
+    expect(docs).toHaveLength(1);
+    expect(docs[0]!.orgId).toBe(orgId);
+    expect(docs[0]!.docType).toBe("id_proof");
+    expect(docs[0]!.source).toBe("upload_link");
+    expect(docs[0]!.filePath?.startsWith(`${orgId}/onboarding/`)).toBe(true);
+
+    const after = await publicUploadView(token);
+    expect(after.slots.find((s) => s.key === "id_proof")?.state).toBe("received");
+    // Nothing the agent read comes back to the page.
+    expect(JSON.stringify(after)).not.toContain("extracted");
+
+    // The same file again is not filed twice.
+    const again = await publicUpload({
+      token,
+      docType: "id_proof",
+      fileName: "pan.pdf",
+      bytes: pdf,
+    });
+    expect(again.duplicate).toBe(true);
+  });
+
+  test("bad files are refused", async () => {
+    const { url } = await issueUploadLink({
+      orgId,
+      applicationId: appId,
+      docTypes: [],
+      actor: "ta",
+    });
+    const token = tokenOf(url);
+    await expect(
+      publicUpload({ token, docType: "id_proof", fileName: "run.exe", bytes: pdf }),
+    ).rejects.toThrow(/PDF/);
+    await expect(
+      publicUpload({ token, docType: "id_proof", fileName: "x.pdf", bytes: new Uint8Array() }),
+    ).rejects.toThrow(/empty/);
+    await expect(
+      publicUpload({ token, docType: "made_up", fileName: "x.pdf", bytes: pdf }),
+    ).rejects.toThrow(/Unknown/);
+  });
+
+  test("a new link closes the old one; revoke and expiry close it too", async () => {
+    const first = tokenOf(
+      (await issueUploadLink({ orgId, applicationId: appId, docTypes: [], actor: "ta" })).url,
+    );
+    const second = tokenOf(
+      (await issueUploadLink({ orgId, applicationId: appId, docTypes: [], actor: "ta" })).url,
+    );
+    await expect(publicUploadView(first)).rejects.toThrow(/closed/);
+    expect((await publicUploadView(second)).jobTitle).toBe("Platform Lead");
+
+    expect((await revokeUploadLinks({ orgId, applicationId: appId, actor: "ta" })).revoked).toBe(1);
+    await expect(publicUploadView(second)).rejects.toThrow(/closed/);
+
+    const third = tokenOf(
+      (await issueUploadLink({ orgId, applicationId: appId, docTypes: [], actor: "ta" })).url,
+    );
+    await db
+      .update(documentUploadLinks)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(documentUploadLinks.tokenHash, hashToken(third)));
+    await expect(
+      publicUpload({ token: third, docType: "id_proof", fileName: "x.pdf", bytes: pdf }),
+    ).rejects.toThrow(/closed/);
+  });
+
+  test("an organisation cannot issue a link for another organisation's application", async () => {
+    await expect(
+      issueUploadLink({ orgId, applicationId: otherApp, docTypes: [], actor: "ta" }),
+    ).rejects.toThrow(/not found/);
+    // Revoking across organisations touches nothing.
+    const { url } = await issueUploadLink({
+      orgId: otherOrg,
+      applicationId: otherApp,
+      docTypes: [],
+      actor: "ta",
+    });
+    expect((await revokeUploadLinks({ orgId, applicationId: otherApp, actor: "ta" })).revoked).toBe(
+      0,
+    );
+    expect((await publicUploadView(tokenOf(url))).orgName).toContain("doclink-other");
+  });
+
+  test("an unknown token shows nothing", async () => {
+    await expect(publicUploadView("a".repeat(64))).rejects.toThrow(/closed/);
+  });
+});

@@ -667,7 +667,7 @@ export function registerPhase4Tools(): void {
   registerTool({
     name: "request_documents",
     description:
-      "Email the candidate the list of pre-onboarding documents still needed (with `note` saying why an earlier copy was not accepted, when HR rejected one), asking them to reply with the files (they are filed automatically). Leaves the organisation, so a person approves it unless the document request email is pre-approved.",
+      "Email the candidate the list of pre-onboarding documents still needed (with `note` saying why an earlier copy was not accepted, when HR rejected one), with a private link to upload each file against its slot (a fresh link replaces any earlier one). Leaves the organisation, so a person approves it unless the document request email is pre-approved.",
     input: AppId.extend({
       documentTypes: z.array(z.string().min(2).max(60)).min(1).max(12),
       dueInDays: z.number().int().min(1).max(21).default(5),
@@ -706,6 +706,15 @@ export function registerPhase4Tools(): void {
         .limit(1);
       const due = new Date(Date.now() + i.dueInDays * 864e5);
       const { enqueueEmail, careersReplyAddress } = await import("@/lib/email-outbox.server");
+      const { issueUploadLink } = await import("@/lib/document-upload.server");
+      const link = await issueUploadLink({
+        orgId: ctx.orgId,
+        applicationId: app.id,
+        docTypes: i.documentTypes,
+        actor: ctx.actor,
+        actorUserId: ctx.principalUserId ?? null,
+        days: Math.max(14, i.dueInDays + 7),
+      });
       await enqueueEmail({
         orgId: ctx.orgId,
         kind: "document_request",
@@ -719,6 +728,7 @@ export function registerPhase4Tools(): void {
           jobTitle: app.jobTitle,
           documents: i.documentTypes.map(docTypeLabel).join("\n"),
           replyTo: (await careersReplyAddress(ctx.orgId)) ?? undefined,
+          uploadUrl: link.url,
           dueDate: due.toDateString(),
           ...(i.note ? { note: i.note } : {}),
         },

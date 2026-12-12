@@ -466,7 +466,7 @@ export async function storeOnboardingDocument(input: {
   docType: string;
   fileName: string;
   bytes: Uint8Array;
-  source: "upload" | "careers_inbox";
+  source: "upload" | "careers_inbox" | "upload_link";
   inboxMessageId?: string | null;
   uploadedBy?: string | null;
 }): Promise<{ id: string; extractionStatus: string; note: string | null; duplicate?: boolean }> {

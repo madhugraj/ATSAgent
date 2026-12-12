@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-158 tables across 9 domains.
+159 tables across 9 domains.
 
 ## Identity & access
 
@@ -1332,6 +1332,9 @@ erDiagram
 | `demand_outlooks` | `generated_by` | `users` | no action |
 | `demand_outlooks` | `org_id` | `organizations` | cascade |
 | `departments` | `org_id` | `organizations` | cascade |
+| `document_upload_links` | `application_id` | `applications` | cascade |
+| `document_upload_links` | `candidate_id` | `candidates` | cascade |
+| `document_upload_links` | `org_id` | `organizations` | cascade |
 | `email_outbox` | `application_id` | `applications` | cascade |
 | `email_outbox` | `org_id` | `organizations` | cascade |
 | `email_settings` | `org_id` | `organizations` | cascade |
@@ -1653,6 +1656,7 @@ erDiagram
 | `copilot_messages` | Intelligence | 7 | — |
 | `demand_outlooks` | — | 4 | — |
 | `departments` | Organisations & masters | 8 | (orgId+name) |
+| `document_upload_links` | — | 12 | (token_hash) |
 | `email_outbox` | Communications & AI settings | 16 | (idempotency_key) |
 | `email_settings` | Communications & AI settings | 11 | (org_id) |
 | `evaluations` | Candidates & pipeline | 15 | — |

@@ -21,6 +21,11 @@ import {
   uploadOnboardingDoc,
   type OnboardingDocWire,
 } from "@/lib/onboarding.functions";
+import {
+  createUploadLink,
+  getUploadLinkStatus,
+  revokeUploadLink,
+} from "@/lib/document-upload.functions";
 import { DOC_TYPES } from "@/lib/onboarding.catalogue";
 import { money } from "@/components/ats";
 
@@ -336,6 +341,73 @@ function FileViewer({ docId }: { docId: string }) {
  * document timeline behind it and every disagreement left open. The reviewer
  * approves a conclusion, never a bare number.
  */
+/** The candidate's private upload link: copy a fresh one, see its state, close it. */
+function UploadLinkBar({ applicationId, missing }: { applicationId: string; missing: string[] }) {
+  const qc = useQueryClient();
+  const key = ["upload_link", applicationId];
+  const q = useQuery({
+    queryKey: key,
+    queryFn: () => getUploadLinkStatus({ data: { applicationId } }),
+  });
+  const create = useMutation({
+    mutationFn: () => createUploadLink({ data: { applicationId, docTypes: missing } }),
+    onSuccess: async (r) => {
+      try {
+        await navigator.clipboard.writeText(r.url);
+        toast.success("New upload link copied. Any earlier link no longer works.");
+      } catch {
+        window.prompt("Upload link", r.url);
+      }
+      qc.invalidateQueries({ queryKey: key });
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "No link was created."),
+  });
+  const revoke = useMutation({
+    mutationFn: () => revokeUploadLink({ data: { applicationId } }),
+    onSuccess: () => {
+      toast.success("Upload link closed.");
+      qc.invalidateQueries({ queryKey: key });
+    },
+  });
+  const s = q.data;
+  const day = (iso: string) =>
+    new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
+      <span className="font-medium">Candidate upload link</span>
+      <span className="text-muted-foreground">
+        {s?.live
+          ? `Open until ${day(s.expiresAt)} · ${s.uploads} file${s.uploads === 1 ? "" : "s"}${
+              s.lastUploadAt ? ` · last ${day(s.lastUploadAt)}` : ""
+            }`
+          : s
+            ? "Closed"
+            : "Not sent"}
+      </span>
+      <span className="ml-auto flex gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={create.isPending}
+          onClick={() => create.mutate()}
+        >
+          {s?.live ? "Copy new link" : "Copy link"}
+        </Button>
+        {s?.live ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={revoke.isPending}
+            onClick={() => revoke.mutate()}
+          >
+            Close link
+          </Button>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
 function PayReading({ applicationId }: { applicationId: string }) {
   const q = useQuery({
     queryKey: ["onboarding_pay", applicationId],
@@ -554,6 +626,8 @@ export function PreOnboardingDialog({
           </div>
         ) : null}
 
+        <UploadLinkBar applicationId={applicationId} missing={readiness?.missing ?? []} />
+
         <PayReading applicationId={applicationId} />
 
         <div className="grid gap-5 lg:grid-cols-[19rem_1fr]">
@@ -620,8 +694,12 @@ export function PreOnboardingDialog({
                     </div>
                     <div className="mt-1 truncate text-xs text-muted-foreground">{d.file_name}</div>
                     <div className="text-[0.6875rem] text-muted-foreground">
-                      {d.source === "careers_inbox" ? "Received by mail" : "Uploaded"} ·{" "}
-                      {new Date(d.created_at).toLocaleDateString()}
+                      {d.source === "careers_inbox"
+                        ? "Received by mail"
+                        : d.source === "upload_link"
+                          ? "Uploaded by candidate"
+                          : "Uploaded"}{" "}
+                      · {new Date(d.created_at).toLocaleDateString()}
                     </div>
                   </button>
                 </li>

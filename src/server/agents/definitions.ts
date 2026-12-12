@@ -1446,7 +1446,8 @@ export function registerPhase4Agents(): void {
     // 1.3.2: merged with zod 4 (tool contracts) and the shared harness changes; no behaviour change.
     // 1.3.3: the request_approval subject gained the organisation profile; no behaviour change for this agent.
     // 1.3.4: request_approval gained the shortlist subject (tool contract); no behaviour change.
-    version: "1.3.4",
+    // 1.4.0: request_documents sends a private upload link instead of asking for replies by mail.
+    version: "1.4.0",
     owner: "hr_head",
     responsibility:
       "Collects and cross-checks the pre-onboarding documents for an approved offer, asks HR to validate them, and asks the HR head to release the offer once everything is verified.",
