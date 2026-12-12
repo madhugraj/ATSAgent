@@ -63,6 +63,17 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
  * Pure: the round's state from its latest offer, latest booking, their
  * confirmations, the latest scheduling call and whether the coordinator stopped.
  */
+/** When the round's last offer stopped being open: lapsed, or its last answer. */
+function offerEnded(x: { offer: OfferRow | null; offerConfs: ConfRow[] }): number | null {
+  const o = x.offer;
+  if (!o || o.status === "offered") return null;
+  if (o.status === "expired") return o.expiresAt.getTime();
+  const answered = x.offerConfs
+    .map((c) => c.respondedAt?.getTime() ?? 0)
+    .reduce((a, b) => Math.max(a, b), 0);
+  return answered || null;
+}
+
 export function deriveNegotiation(x: {
   stage: string | null;
   roleOpen: boolean;
@@ -244,7 +255,12 @@ export function deriveNegotiation(x: {
     panel: x.offer ? panelOf(x.offerConfs) : [],
     candidate: x.offer?.status === "declined" ? { state: "declined the times" } : {},
     nextStep: stopped ? "a person books the time" : "coordinator offers times",
-    nextStepDue: new Date((stopped ? x.stoppedAt!.getTime() : since.getTime()) + 2 * HOUR),
+    // The coordinator's clock starts when the last offer ended (lapsed or was
+    // answered), not when it was made: an offer that ran its full day must not
+    // be overdue the moment it lapses.
+    nextStepDue: new Date(
+      (stopped ? x.stoppedAt!.getTime() : Math.max(since.getTime(), offerEnded(x) ?? 0)) + 2 * HOUR,
+    ),
     since,
     note: stopped
       ? "The coordinator stopped offering; a person must book it."

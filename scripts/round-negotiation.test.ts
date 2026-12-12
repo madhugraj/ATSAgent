@@ -56,6 +56,20 @@ const base = {
 };
 
 describe("deriveNegotiation", () => {
+  test("an offer that lapsed just now: the coordinator gets its 2 hours from the lapse, not from the offer", () => {
+    const d = deriveNegotiation({
+      ...base,
+      offer: offer({
+        status: "expired",
+        createdAt: new Date(now - 26 * H),
+        expiresAt: new Date(now - 60_000),
+      }),
+      offerConfs: [conf({ state: "accepted", respondedAt: new Date(now - 25 * H) })],
+    });
+    expect(d.status).toBe("seeking");
+    expect(d.nextStepDue!.getTime()).toBe(now - 60_000 + 2 * H);
+  });
+
   test("a cancelled round with a newer offer carries no booked time", () => {
     const d = deriveNegotiation({
       ...base,
@@ -186,7 +200,7 @@ describe("escalation ladder (pure)", () => {
     });
     expect(nudgeDue(rec({ status: "handed_off" }), now)).toEqual({ rung: 1, act: "tell_owner" });
   });
-  test("rung 2 after the escalation wait or once the target passed; then daily", () => {
+  test("rung 2 only after the escalation wait, even past the target; then daily", () => {
     const one = { nudges: 1, nudgedAt: new Date(now - H) };
     expect(nudgeDue(rec(one), now)).toBeNull();
     expect(
@@ -195,7 +209,13 @@ describe("escalation ladder (pure)", () => {
       rung: 2,
       act: "tell_owner",
     });
-    expect(nudgeDue(rec({ ...one, targetBy: new Date(now - 1) }), now)?.rung).toBe(2);
+    // 12 Dec: rung 1 and rung 2 fired 0.3 s apart because the target had passed.
+    expect(
+      nudgeDue(
+        rec({ ...one, nudgedAt: new Date(now - 1000), targetBy: new Date(now - 86_400_000) }),
+        now,
+      ),
+    ).toBeNull();
     expect(nudgeDue(rec({ nudges: 2, nudgedAt: new Date(now - 23 * H) }), now)).toBeNull();
     expect(nudgeDue(rec({ nudges: 2, nudgedAt: new Date(now - 24 * H) }), now)?.rung).toBe(3);
   });

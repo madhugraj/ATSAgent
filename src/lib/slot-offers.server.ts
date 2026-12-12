@@ -10,7 +10,7 @@
  * role, the organisation, the interviewer's name and the times — nothing else
  * about the candidate or the organisation.
  */
-import { and, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, sql, type SQL } from "drizzle-orm";
 
 import { interviewWith } from "./interview-with";
 
@@ -164,6 +164,28 @@ async function offerSlotsCoreImpl(
     .limit(1);
   if (!app) throw new Error("Application not found.");
   if (!app.candidateEmail) throw new Error("The candidate has no email address.");
+  // One ask at a time: an agent never puts a second set of times out while
+  // one is still open for the round (two triggers at once sent the panel two
+  // "times to agree" emails a minute apart). A person may still replace it.
+  if (by.runId) {
+    const [open] = await db
+      .select({ id: interviewSlotOffers.id, createdAt: interviewSlotOffers.createdAt })
+      .from(interviewSlotOffers)
+      .where(
+        and(
+          eq(interviewSlotOffers.orgId, orgId),
+          eq(interviewSlotOffers.applicationId, input.applicationId),
+          eq(interviewSlotOffers.level, input.level),
+          eq(interviewSlotOffers.status, "offered"),
+          gt(interviewSlotOffers.expiresAt, new Date()),
+        ),
+      )
+      .limit(1);
+    if (open)
+      throw new Error(
+        `Times are already out for this L${input.level} round (offered ${open.createdAt.toISOString()}); wait for the panel's answer instead of offering again.`,
+      );
+  }
   {
     const [st] = await db
       .select({ stage: applications.stage })
