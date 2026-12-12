@@ -176,4 +176,38 @@ describe("per-round email budget", () => {
     await send("interview_invite", `interview-invite:${i3!.id}:again`);
     expect((await status(`interview-invite:${i3!.id}:again`))?.s).toBe("suppressed");
   });
+
+  test("mail before the budget shipped does not count; a new cycle restarts it", async () => {
+    await db.delete(emailOutbox).where(eq(emailOutbox.orgId, orgId));
+    const { BUDGET_EPOCH } = await import("../src/lib/round-email-budget.server");
+    const { roundNegotiations } = await import("../drizzle/schema");
+    const old = new Date(BUDGET_EPOCH.getTime() - 864e5);
+    await db.insert(emailOutbox).values(
+      ["x", "y", "z"].map((k) => ({
+        orgId,
+        applicationId: appId,
+        kind: "interview_invite" as const,
+        templateName: "interview_invite",
+        toEmail: to,
+        idempotencyKey: `interview-invite:${l1}:old-${k}-${stamp}`,
+        status: "sent" as const,
+        createdAt: old,
+      })),
+    );
+    await send("interview_invite", `interview-invite:${l1}:fresh1`);
+    await send("interview_invite", `interview-invite:${l1}:fresh2`);
+    expect((await status(`interview-invite:${l1}:fresh2`))?.s).toBe("queued");
+    await send("interview_invite", `interview-invite:${l1}:fresh3`);
+    expect((await status(`interview-invite:${l1}:fresh3`))?.s).toBe("suppressed");
+    // The round was cancelled and a new scheduling cycle opened.
+    await db.insert(roundNegotiations).values({
+      orgId,
+      applicationId: appId,
+      level: 1,
+      openedAt: new Date(Date.now() + 1000),
+    } as never);
+    await new Promise((r) => setTimeout(r, 1100));
+    await send("interview_invite", `interview-invite:${l1}:cycle2`);
+    expect((await status(`interview-invite:${l1}:cycle2`))?.s).toBe("queued");
+  });
 });
