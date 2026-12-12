@@ -194,6 +194,10 @@ export const HEALTH = {
   /** Reviewed calls of one phone agent with a breach in 7 days before it is flagged (serious from the second number). */
   callBreaches7d: 2,
   callBreachesSerious7d: 5,
+  /** Days a document with a failed check may wait for HR's review. */
+  docFailedCheckDays: 3,
+  /** Days back to look for upload links that lapsed unfinished. */
+  uploadLinkLapsedDays: 14,
 } as const;
 
 export type HealthElement =
@@ -2208,6 +2212,81 @@ export const RULES: Rule[] = [
           title: `The organisation website could not be read${r[0]!.failures > 1 ? ` (${r[0]!.failures} failures in a row)` : ""}`,
           detail: { failures: r[0]!.failures },
           ...(serious ? { severity: "serious" as const } : {}),
+        },
+      ];
+    },
+  },
+  {
+    id: "onboarding.link_lapsed",
+    element: "hitl",
+    severity: "warning",
+    description: `A candidate's document upload link expired in the last ${HEALTH.uploadLinkLapsedDays} days before they sent their details to HR, and no new link was issued. The offer cannot be released until they finish — send a new link from the pre-onboarding panel or call the candidate.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(distinct l.application_id)::int n from document_upload_links l
+        where l.org_id = ${orgId} and l.revoked_at is null
+          and l.expires_at < now()
+          and l.expires_at >= now() - make_interval(days => ${HEALTH.uploadLinkLapsedDays})
+          and not exists (select 1 from document_upload_links l2
+            where l2.org_id = l.org_id and l2.application_id = l.application_id
+              and l2.revoked_at is null and l2.expires_at >= now())
+          and not exists (select 1 from onboarding_declarations d
+            where d.org_id = l.org_id and d.application_id = l.application_id
+              and d.sent_to_hr_at is not null)`);
+      const n = r[0]?.n ?? 0;
+      if (!n) return [];
+      return [
+        {
+          agentType: "onboarding",
+          title: `${n} candidate upload link${n === 1 ? "" : "s"} expired before the details reached HR`,
+          detail: { lapsed: n },
+        },
+      ];
+    },
+  },
+  {
+    id: "onboarding.proof_before_acceptance",
+    element: "tools",
+    severity: "serious",
+    description:
+      "A live upload link asks for education certificates, experience letters or payslips while the candidate's offer is not accepted. These are due only after acceptance; the agent must never ask for them earlier. Close the link and check the pre-onboarding agent's recent runs.",
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n from document_upload_links l
+        where l.org_id = ${orgId} and l.revoked_at is null and l.expires_at >= now()
+          and l.doc_types ?| array['education_certificate', 'experience_letter', 'payslip']
+          and not exists (select 1 from offers o
+            where o.org_id = l.org_id and o.application_id = l.application_id
+              and o.status = 'accepted')`);
+      const n = r[0]?.n ?? 0;
+      if (!n) return [];
+      return [
+        {
+          agentType: "onboarding",
+          title: `${n} upload link${n === 1 ? "" : "s"} ask${n === 1 ? "s" : ""} for proof before the offer is accepted`,
+          detail: { links: n },
+        },
+      ];
+    },
+  },
+  {
+    id: "onboarding.failed_checks_waiting",
+    element: "hitl",
+    severity: "warning",
+    description: `A candidate's document failed an automatic check (name, ID number, months, employer, dates or pay) and has waited more than ${HEALTH.docFailedCheckDays} days for HR's review. A failed check is a question for HR, not a verdict — verify or reject it in the pre-onboarding panel.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n from onboarding_documents
+        where org_id = ${orgId} and status = 'pending'
+          and jsonb_path_exists(coalesce(checks, '[]'::jsonb), '$.** ? (@.status == "fail")')
+          and created_at < now() - make_interval(days => ${HEALTH.docFailedCheckDays})`);
+      const n = r[0]?.n ?? 0;
+      if (!n) return [];
+      return [
+        {
+          agentType: "onboarding",
+          title: `${n} document${n === 1 ? "" : "s"} with failed checks waiting for HR`,
+          detail: { waiting: n },
         },
       ];
     },

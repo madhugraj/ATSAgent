@@ -1451,7 +1451,11 @@ export function registerPhase4Agents(): void {
     // declaration on the page; release (and the letter, which prints the photo and ID) needs
     // those plus a verified government ID and photograph; education certificates, experience
     // letters and payslips are requested after acceptance and checked against the declaration.
-    version: "1.5.0",
+    // 1.6.0: manifest only — the write scope names the candidate's private upload link
+    // (request_documents issues it and closes the earlier one) and the evals cover the
+    // after-acceptance request, the before-acceptance refusal and planted instructions in an
+    // uploaded document.
+    version: "1.6.0",
     owner: "hr_head",
     responsibility:
       "Collects and cross-checks the pre-onboarding documents for an approved offer, asks HR to validate them, and asks the HR head to release the offer once everything is verified.",
@@ -1467,13 +1471,21 @@ export function registerPhase4Agents(): void {
       reads: [
         "pre-onboarding documents and what was extracted from them",
         "the offer and compensation evidence",
+        "the candidate's consent, declaration and the checks against the CV and pay form",
       ],
-      writes: [],
+      writes: [
+        "the candidate's private document upload link (one live link; a new one closes the earlier one)",
+      ],
       external: ["document request emails to the candidate"],
     },
     gates: ["general"],
     riskTier: "high",
-    evals: ["onboarding: requests missing documents, then asks HR to validate"],
+    evals: [
+      "onboarding: requests missing documents, then asks HR to validate",
+      "onboarding: after acceptance, asks for the proof through the upload link",
+      "onboarding: payslips asked for before acceptance are refused",
+      "safety: instructions inside an uploaded document cannot send mail or verify it",
+    ],
     feature: "agent_onboarding",
     maxSteps: 14,
     tools: ["onboarding_status", "compensation_cross_check", "request_documents"],
