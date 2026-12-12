@@ -539,6 +539,17 @@ stored. The candidate sees pass / fail per check so a wrong or someone else's
 file is replaced at once; the agent's own concerns (signs of editing and the
 like) go to HR only. Checks never approve — HR still validates every document.
 
+**Consent and declarations** (migration 0136). Nothing can be typed or uploaded
+on the page until the candidate ticks the consent statement (collection,
+automated reading and verification with past employers and issuing
+authorities); the time and statement version are stored and audited
+(`onboarding.consent_given`). The candidate then declares employment history and
+current pay, checked against the CV and the pay & availability form. Offer
+release now requires consent, the declaration and a verified photo ID and
+education certificate; experience letters and payslips are requested only after
+acceptance (enforced in the agent tool, not just its instructions) and checked
+against the declaration.
+
 **E-mail from tests and test data.** Under `bun test` (NODE_ENV=test) `sendTemplateEmail` never contacts the relay — what would have been sent is kept in memory (`testOutbox`) — and reserved test domains (`.test`, `.local`, `.example`, `.invalid`, `example.com/.org/.net`) are never mailed at all. Test runs had used the real relay and exhausted the daily quota with bounces, which also harms the sending domain's reputation.
 
 ## CV versions and claims (Candidate Identification A2)

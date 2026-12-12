@@ -14,7 +14,13 @@ import {
   XCircle,
 } from "lucide-react";
 
-import { getUploadPage, uploadWithLink } from "@/lib/document-upload.functions";
+import {
+  consentWithLink,
+  declareWithLink,
+  getUploadPage,
+  uploadWithLink,
+} from "@/lib/document-upload.functions";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -76,7 +82,7 @@ function DocumentsPage() {
 
   const data = q.data;
   const outstanding = data.slots.filter(
-    (s) => s.required && s.state !== "received" && s.state !== "accepted",
+    (s) => s.required && !s.later && s.state !== "received" && s.state !== "accepted",
   );
 
   async function upload(docType: string, files: File[], declared: Declared | null) {
@@ -124,25 +130,37 @@ function DocumentsPage() {
         {new Date(data.expiresAt).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.
       </p>
 
-      {outstanding.length === 0 ? (
-        <div className="panel mt-6 flex items-center gap-3 p-4 text-sm">
-          <CheckCircle2 className="size-5 shrink-0 text-primary" />
-          Everything we asked for is in. You can close this page.
-        </div>
-      ) : null}
-
-      <ul className="mt-6 space-y-3">
-        {data.slots.map((s) => (
-          <Slot
-            key={s.key}
-            slot={s}
-            idTypes={data.idTypes}
-            busy={busy === s.key}
-            disabled={busy !== null || data.uploadsLeft === 0}
-            onUpload={(files, declared) => upload(s.key, files, declared)}
+      {!data.consent.given ? (
+        <ConsentCard token={token} text={data.consent.text} onDone={() => q.refetch()} />
+      ) : (
+        <>
+          <DetailsCard
+            token={token}
+            details={data.details}
+            currency={data.currency}
+            onDone={() => q.refetch()}
           />
-        ))}
-      </ul>
+          {outstanding.length === 0 && data.details ? (
+            <div className="panel mt-6 flex items-center gap-3 p-4 text-sm">
+              <CheckCircle2 className="size-5 shrink-0 text-primary" />
+              Everything we asked for is in. You can close this page.
+            </div>
+          ) : null}
+
+          <ul className="mt-6 space-y-3">
+            {data.slots.map((s) => (
+              <Slot
+                key={s.key}
+                slot={s}
+                idTypes={data.idTypes}
+                busy={busy === s.key}
+                disabled={busy !== null || data.uploadsLeft === 0}
+                onUpload={(files, declared) => upload(s.key, files, declared)}
+              />
+            ))}
+          </ul>
+        </>
+      )}
     </main>
   );
 }
@@ -205,7 +223,11 @@ function Slot({
         <div className="min-w-0">
           <p className="text-sm font-medium">
             {slot.label}
-            {slot.required ? null : (
+            {slot.later ? (
+              <span className="ml-1 text-xs font-normal text-muted-foreground">
+                (optional now — due after you accept the offer)
+              </span>
+            ) : slot.required ? null : (
               <span className="ml-1 text-xs font-normal text-muted-foreground">(optional)</span>
             )}
           </p>
@@ -382,5 +404,281 @@ function Slot({
         </div>
       ) : null}
     </li>
+  );
+}
+
+function ConsentCard({ token, text, onDone }: { token: string; text: string; onDone: () => void }) {
+  const consent = useServerFn(consentWithLink);
+  const [agree, setAgree] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="panel mt-6 space-y-3 p-4 text-sm">
+      <p className="font-medium">Before you start</p>
+      <label className="flex items-start gap-2">
+        <Checkbox
+          checked={agree}
+          onCheckedChange={(v) => {
+            setAgree(v === true);
+            setError(null);
+          }}
+          className="mt-0.5"
+        />
+        <span className="text-muted-foreground">{text}</span>
+      </label>
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      <div className="flex justify-end">
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={async () => {
+            if (!agree) return setError("Tick the box to continue.");
+            setBusy(true);
+            try {
+              await consent({ data: { token, agree: true } });
+              onDone();
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "Something went wrong.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? <Loader2 className="size-4 animate-spin" /> : null}I agree, continue
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+type Job = { employer: string; designation: string; from: string; to: string | null };
+type Details = Page["details"];
+const emptyJob = (): Job => ({ employer: "", designation: "", from: "", to: null });
+
+function DetailsCard({
+  token,
+  details,
+  currency,
+  onDone,
+}: {
+  token: string;
+  details: Details;
+  currency: string;
+  onDone: () => void;
+}) {
+  const declare = useServerFn(declareWithLink);
+  const [editing, setEditing] = useState(!details);
+  const [none, setNone] = useState(details?.noExperience ?? false);
+  const [jobs, setJobs] = useState<Job[]>(
+    details?.experience.length ? details.experience : [{ ...emptyJob(), to: null }],
+  );
+  const [pay, setPay] = useState({
+    employer: details?.pay?.employer ?? "",
+    monthlyGross: details?.pay ? String(details.pay.monthlyGross) : "",
+    monthlyNet: details?.pay ? String(details.pay.monthlyNet) : "",
+    annualCtc: details?.pay ? String(details.pay.annualCtc) : "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const setJob = (i: number, patch: Partial<Job>) => {
+    setJobs((js) => js.map((j, k) => (k === i ? { ...j, ...patch } : j)));
+    setError(null);
+  };
+  const amount = (v: string) => Number(v.replace(/[^0-9.]/g, ""));
+
+  if (!editing && details)
+    return (
+      <div className="panel mt-6 space-y-2 p-4 text-sm">
+        <div className="flex items-center justify-between">
+          <p className="font-medium">Your experience and pay</p>
+          <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+            Edit
+          </Button>
+        </div>
+        {details.noExperience ? (
+          <p className="text-muted-foreground">No work experience.</p>
+        ) : (
+          <>
+            {details.experience.map((j, i) => (
+              <p key={i} className="text-muted-foreground">
+                {j.designation}, {j.employer} · {j.from} to {j.to ?? "now"}
+              </p>
+            ))}
+            {details.pay ? (
+              <p className="text-muted-foreground">
+                Pay at {details.pay.employer}: {details.pay.monthlyGross.toLocaleString()} gross /{" "}
+                {details.pay.monthlyNet.toLocaleString()} take-home a month,{" "}
+                {details.pay.annualCtc.toLocaleString()} CTC a year ({currency})
+              </p>
+            ) : null}
+          </>
+        )}
+        {details.checks.map((c, i) => (
+          <p key={i} className="flex items-start gap-1.5 text-xs">
+            {c.status === "pass" ? (
+              <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-primary" />
+            ) : (
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+            )}
+            <span>
+              <span className="font-medium">{c.label}:</span> {c.detail}
+            </span>
+          </p>
+        ))}
+      </div>
+    );
+
+  async function save() {
+    setBusy(true);
+    try {
+      await declare({
+        data: {
+          token,
+          noExperience: none,
+          experience: none ? [] : jobs,
+          pay: none
+            ? null
+            : {
+                employer: pay.employer,
+                monthlyGross: amount(pay.monthlyGross),
+                monthlyNet: amount(pay.monthlyNet),
+                annualCtc: amount(pay.annualCtc),
+              },
+        },
+      });
+      setEditing(false);
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="panel mt-6 space-y-4 p-4 text-sm">
+      <p className="font-medium">Your experience and pay</p>
+      <label className="flex items-center gap-2 text-muted-foreground">
+        <Checkbox checked={none} onCheckedChange={(v) => setNone(v === true)} />I have no work
+        experience
+      </label>
+      {none ? null : (
+        <>
+          {jobs.map((j, i) => (
+            <div key={i} className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
+              <div>
+                <Label>Employer</Label>
+                <Input
+                  className="mt-1"
+                  value={j.employer}
+                  onChange={(e) => setJob(i, { employer: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Designation</Label>
+                <Input
+                  className="mt-1"
+                  value={j.designation}
+                  onChange={(e) => setJob(i, { designation: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Joined</Label>
+                <Input
+                  className="mt-1"
+                  type="month"
+                  value={j.from}
+                  onChange={(e) => setJob(i, { from: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Left</Label>
+                <Input
+                  className="mt-1"
+                  type="month"
+                  disabled={j.to === null}
+                  value={j.to ?? ""}
+                  onChange={(e) => setJob(i, { to: e.target.value })}
+                />
+                <label className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                  <Checkbox
+                    checked={j.to === null}
+                    onCheckedChange={(v) => setJob(i, { to: v === true ? null : "" })}
+                  />
+                  I work here now
+                </label>
+              </div>
+              {jobs.length > 1 ? (
+                <div className="sm:col-span-2 flex justify-end">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setJobs((js) => js.filter((_, k) => k !== i))}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ))}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setJobs((js) => [...js, { ...emptyJob(), to: "" }])}
+          >
+            Add another job
+          </Button>
+
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <Label>Current employer (who pays you now)</Label>
+              <Input
+                className="mt-1"
+                value={pay.employer}
+                onChange={(e) => setPay({ ...pay, employer: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label>Monthly gross ({currency})</Label>
+              <Input
+                className="mt-1"
+                inputMode="numeric"
+                value={pay.monthlyGross}
+                onChange={(e) => setPay({ ...pay, monthlyGross: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label>Monthly take-home ({currency})</Label>
+              <Input
+                className="mt-1"
+                inputMode="numeric"
+                value={pay.monthlyNet}
+                onChange={(e) => setPay({ ...pay, monthlyNet: e.target.value })}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Label>Annual CTC, fixed and variable ({currency})</Label>
+              <Input
+                className="mt-1"
+                inputMode="numeric"
+                value={pay.annualCtc}
+                onChange={(e) => setPay({ ...pay, annualCtc: e.target.value })}
+              />
+            </div>
+          </div>
+        </>
+      )}
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      <div className="flex justify-end gap-2">
+        {details ? (
+          <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        ) : null}
+        <Button size="sm" disabled={busy} onClick={save}>
+          {busy ? <Loader2 className="size-4 animate-spin" /> : null}Save details
+        </Button>
+      </div>
+    </div>
   );
 }

@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-159 tables across 9 domains.
+160 tables across 9 domains.
 
 ## Identity & access
 
@@ -1402,6 +1402,9 @@ erDiagram
 | `offer_negotiations` | `run_id` | `agent_runs` | no action |
 | `offers` | `application_id` | `applications` | cascade |
 | `offers` | `org_id` | `organizations` | cascade |
+| `onboarding_declarations` | `application_id` | `applications` | cascade |
+| `onboarding_declarations` | `candidate_id` | `candidates` | cascade |
+| `onboarding_declarations` | `org_id` | `organizations` | cascade |
 | `onboarding_documents` | `application_id` | `applications` | cascade |
 | `onboarding_documents` | `candidate_id` | `candidates` | cascade |
 | `onboarding_documents` | `offer_id` | `offers` | no action |
@@ -1685,6 +1688,7 @@ erDiagram
 | `notification_states` | — | 7 | — |
 | `offer_negotiations` | — | 24 | — |
 | `offers` | Offers & onboarding | 24 | — |
+| `onboarding_declarations` | — | 12 | (orgId+applicationId) |
 | `onboarding_documents` | Offers & onboarding | 25 | — |
 | `ontology_snapshots` | Intelligence | 11 | — |
 | `org_agent_grants` | — | 7 | — |

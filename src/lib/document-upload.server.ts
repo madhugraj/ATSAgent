@@ -22,11 +22,25 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { db } from "../server/db";
 import { env } from "../server/env";
 import { writeAudit } from "../server/audit";
-import type { Declared, DocCheck } from "./document-checks";
+import {
+  CONSENT_VERSION,
+  checkExperience,
+  checkPay,
+  consentText,
+  experienceProblem,
+  payProblem,
+  type CvJob,
+  type Declared,
+  type DocCheck,
+  type ExperienceRow,
+  type PayDeclared,
+} from "./document-checks";
 import {
   applications,
   candidates,
+  compensationDetails,
   documentUploadLinks,
+  onboardingDeclarations,
   offers,
   onboardingDocuments,
   organizations,
@@ -180,6 +194,7 @@ export type UploadSlot = {
   label: string;
   hint: string;
   required: boolean;
+  later: boolean;
   /**
    * received: waiting for HR · accepted: verified · again: HR asked for a new copy ·
    * fix: a check failed on the latest file (or payslip months are missing) · missing
@@ -201,6 +216,7 @@ export async function publicUploadView(token: string) {
       jobTitle: requisitions.title,
       orgName: organizations.name,
       country: organizations.hqCountry,
+      currency: organizations.currency,
     })
     .from(applications)
     .innerJoin(candidates, eq(candidates.id, applications.candidateId))
@@ -232,6 +248,7 @@ export async function publicUploadView(token: string) {
     .orderBy(desc(onboardingDocuments.createdAt));
 
   const asked = new Set(link.docTypes ?? []);
+  const decl = await declarationFor(link);
   const slots: UploadSlot[] = DOC_TYPES.filter(
     (d) => asked.has(d.key) || d.required || docs.some((x) => x.docType === d.key),
   ).map((d) => {
@@ -265,6 +282,8 @@ export async function publicUploadView(token: string) {
       label: d.label,
       hint: d.hint,
       required: d.required || asked.has(d.key),
+      /** Required, but due once the offer is accepted. */
+      later: !!d.afterAcceptance,
       state,
       note: state === "again" ? (latest?.reviewNote ?? null) : null,
       files,
@@ -284,7 +303,162 @@ export async function publicUploadView(token: string) {
     })),
     uploadsLeft: Math.max(0, MAX_LINK_UPLOADS - link.uploads),
     slots,
+    consent: {
+      given: !!decl?.consentAt,
+      text: consentText(ctx.orgName),
+    },
+    currency: ctx.currency ?? "INR",
+    details: decl?.submittedAt
+      ? {
+          experience: (decl.experience ?? []) as ExperienceRow[],
+          noExperience: Array.isArray(decl.experience) && decl.experience.length === 0,
+          pay: (decl.pay ?? null) as PayDeclared | null,
+          // The candidate sees where their entries differ from the CV and pay form.
+          checks: ((decl.checks ?? []) as DocCheck[]).map(({ label, status, detail }) => ({
+            label,
+            status,
+            detail,
+          })),
+        }
+      : null,
   };
+}
+
+async function declarationFor(link: LinkRow) {
+  const [row] = await db
+    .select()
+    .from(onboardingDeclarations)
+    .where(
+      and(
+        eq(onboardingDeclarations.orgId, link.orgId),
+        eq(onboardingDeclarations.applicationId, link.applicationId),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/** Public: the candidate agrees to collection and verification. Audited. */
+export async function publicConsent(token: string): Promise<{ ok: true }> {
+  const link = await openLink(token);
+  const [cand] = await db
+    .select({ email: candidates.email })
+    .from(candidates)
+    .where(and(eq(candidates.id, link.candidateId), eq(candidates.orgId, link.orgId)))
+    .limit(1);
+  const now = new Date();
+  await db
+    .insert(onboardingDeclarations)
+    .values({
+      orgId: link.orgId,
+      applicationId: link.applicationId,
+      candidateId: link.candidateId,
+      consentAt: now,
+      consentVersion: CONSENT_VERSION,
+    })
+    .onConflictDoUpdate({
+      target: [onboardingDeclarations.orgId, onboardingDeclarations.applicationId],
+      set: { consentAt: now, consentVersion: CONSENT_VERSION, updatedAt: now },
+    });
+  await writeAudit({
+    actor: cand?.email ? `candidate:${cand.email}` : "candidate",
+    orgId: link.orgId,
+    action: "onboarding.consent_given",
+    entityType: "application",
+    entityId: link.applicationId,
+    detail: { version: CONSENT_VERSION },
+  });
+  return { ok: true };
+}
+
+/**
+ * Public: the candidate's employment history and current pay. Checked against
+ * the CV and the pay & availability form; the result is stored for HR and the
+ * agent, and shown back to the candidate.
+ */
+export async function publicDeclare(input: {
+  token: string;
+  experience: ExperienceRow[];
+  noExperience: boolean;
+  pay: PayDeclared | null;
+}): Promise<{ checks: DocCheck[] }> {
+  const link = await openLink(input.token);
+  const decl = await declarationFor(link);
+  if (!decl?.consentAt) throw new Error("Please give your consent first.");
+  const experience = input.noExperience
+    ? []
+    : input.experience.map((r) => ({
+        employer: r.employer.trim().slice(0, 160),
+        designation: r.designation.trim().slice(0, 160),
+        from: r.from,
+        to: r.to,
+      }));
+  if (!input.noExperience) {
+    const problem = experienceProblem(experience);
+    if (problem) throw new Error(problem);
+  }
+  let pay: PayDeclared | null = null;
+  if (!input.noExperience) {
+    if (!input.pay) throw new Error("Enter your current pay.");
+    pay = {
+      employer: input.pay.employer.trim().slice(0, 160),
+      monthlyGross: Math.round(input.pay.monthlyGross),
+      monthlyNet: Math.round(input.pay.monthlyNet),
+      annualCtc: Math.round(input.pay.annualCtc),
+    };
+    const problem = payProblem(pay);
+    if (problem) throw new Error(problem);
+  }
+
+  const [cand] = await db
+    .select({ history: candidates.employmentHistory })
+    .from(candidates)
+    .where(and(eq(candidates.id, link.candidateId), eq(candidates.orgId, link.orgId)))
+    .limit(1);
+  const [form] = await db
+    .select({
+      currentFixed: compensationDetails.currentFixed,
+      currentVariable: compensationDetails.currentVariable,
+    })
+    .from(compensationDetails)
+    .where(
+      and(
+        eq(compensationDetails.orgId, link.orgId),
+        eq(compensationDetails.applicationId, link.applicationId),
+      ),
+    )
+    .orderBy(desc(compensationDetails.createdAt))
+    .limit(1);
+  const num = (v: string | null | undefined) => (v == null ? null : Number(v));
+  const checks: DocCheck[] = [
+    ...(experience.length
+      ? checkExperience(experience, (cand?.history ?? null) as CvJob[] | null)
+      : []),
+    ...(pay
+      ? checkPay(
+          pay,
+          form
+            ? { currentFixed: num(form.currentFixed), currentVariable: num(form.currentVariable) }
+            : null,
+          experience,
+        )
+      : []),
+  ];
+  const now = new Date();
+  await db
+    .update(onboardingDeclarations)
+    .set({ experience, pay, checks, submittedAt: now, updatedAt: now })
+    .where(eq(onboardingDeclarations.id, decl.id));
+  const { emitAgentEvent } = await import("../server/agents/events");
+  await emitAgentEvent({
+    orgId: link.orgId,
+    type: "onboarding.details_submitted",
+    subjectType: "application",
+    subjectId: link.applicationId,
+    actorUserId: null,
+    payload: { warnings: checks.filter((c) => c.status !== "pass").length },
+  });
+  return { checks };
 }
 
 /** Public: file one upload against the link's application. */
@@ -296,6 +470,7 @@ export async function publicUpload(input: {
   declared?: Declared | null;
 }): Promise<{ filed: number; duplicate: boolean; checks: DocCheck[] }> {
   const link = await openLink(input.token);
+  if (!(await declarationFor(link))?.consentAt) throw new Error("Please give your consent first.");
   if (link.uploads >= MAX_LINK_UPLOADS)
     throw new Error(
       "This link has taken as many files as it can. Reply to the hiring team's email if something is still missing.",

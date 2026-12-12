@@ -54,6 +54,45 @@ export const uploadWithLink = createServerFn({ method: "POST" })
     });
   });
 
+export const consentWithLink = createServerFn({ method: "POST" })
+  .validator((d: unknown) => Token.extend({ agree: z.literal(true) }).parse(d))
+  .handler(async ({ data }) => {
+    const { publicConsent } = await import("./document-upload.server");
+    return publicConsent(data.token);
+  });
+
+const Month = z.string().regex(/^\d{4}-\d{2}$/);
+export const declareWithLink = createServerFn({ method: "POST" })
+  .validator((d: unknown) =>
+    Token.extend({
+      noExperience: z.boolean().default(false),
+      experience: z
+        .array(
+          z.object({
+            employer: z.string().max(160),
+            designation: z.string().max(160),
+            from: Month,
+            to: Month.nullable(),
+          }),
+        )
+        .max(20)
+        .default([]),
+      pay: z
+        .object({
+          employer: z.string().max(160),
+          monthlyGross: z.number().nonnegative().max(1e10),
+          monthlyNet: z.number().nonnegative().max(1e10),
+          annualCtc: z.number().nonnegative().max(1e11),
+        })
+        .nullable()
+        .default(null),
+    }).parse(d),
+  )
+  .handler(async ({ data }) => {
+    const { publicDeclare } = await import("./document-upload.server");
+    return publicDeclare(data);
+  });
+
 /* ------------------------------------------------------------ TA / HR */
 
 const AppId = z.object({ applicationId: z.string().uuid() });
@@ -104,4 +143,42 @@ export const revokeUploadLink = createServerFn({ method: "POST" })
       actor: context.memberEmail,
       actorUserId: context.userId,
     });
+  });
+
+/** The candidate's consent and declared experience and pay, with their checks. */
+export const getDeclaration = createServerFn({ method: "POST" })
+  .middleware([requireOrg, requireCapability("recruiting.offers")])
+  .validator((d: unknown) => AppId.parse(d))
+  .handler(async ({ data, context }) => {
+    const { db } = await import("../server/db");
+    const { onboardingDeclarations } = await import("@db/schema");
+    const { and, eq } = await import("drizzle-orm");
+    const [row] = await db
+      .select()
+      .from(onboardingDeclarations)
+      .where(
+        and(
+          eq(onboardingDeclarations.orgId, context.orgId),
+          eq(onboardingDeclarations.applicationId, data.applicationId),
+        ),
+      )
+      .limit(1);
+    if (!row) return null;
+    return {
+      consentAt: row.consentAt?.toISOString() ?? null,
+      submittedAt: row.submittedAt?.toISOString() ?? null,
+      experience: (row.experience ?? []) as {
+        employer: string;
+        designation: string;
+        from: string;
+        to: string | null;
+      }[],
+      pay: (row.pay ?? null) as {
+        employer: string;
+        monthlyGross: number;
+        monthlyNet: number;
+        annualCtc: number;
+      } | null,
+      checks: (row.checks ?? []) as { label: string; status: string; detail: string }[],
+    };
   });

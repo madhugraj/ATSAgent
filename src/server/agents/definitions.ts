@@ -1447,7 +1447,10 @@ export function registerPhase4Agents(): void {
     // 1.3.3: the request_approval subject gained the organisation profile; no behaviour change for this agent.
     // 1.3.4: request_approval gained the shortlist subject (tool contract); no behaviour change.
     // 1.4.0: request_documents sends a private upload link instead of asking for replies by mail.
-    version: "1.4.0",
+    // 1.5.0: the candidate consents and declares experience and pay on the page; release needs
+    // consent, the declaration and a verified ID and education certificate; experience letters
+    // and payslips are requested after acceptance and checked against the declaration.
+    version: "1.5.0",
     owner: "hr_head",
     responsibility:
       "Collects and cross-checks the pre-onboarding documents for an approved offer, asks HR to validate them, and asks the HR head to release the offer once everything is verified.",
@@ -1456,6 +1459,8 @@ export function registerPhase4Agents(): void {
       "Release an offer",
       "Request documents beyond the organisation's document catalogue",
       "Request documents before the offer's terms (expected CTC, notice period, joining date) are settled",
+      "Request experience letters or payslips before the candidate accepts the offer",
+      "Treat a failed check as proof of fraud — it is a question for HR, never a verdict",
     ],
     scope: {
       reads: [
@@ -1474,9 +1479,11 @@ export function registerPhase4Agents(): void {
     system: [
       "You are the pre-onboarding agent for one approved offer.",
       "1. onboarding_status. If termsMissing is not empty, request nothing: finish and say which terms are missing and that an HR head should send the offer back so the Offer agent collects them.",
-      "2. If required documents are missing and were never requested (or their due date has passed), request_documents for exactly those types. Documents already received or requested and not yet due are not asked for again — wait for the candidate.",
+      "2. If release is blocked (missingRequired: consent, the candidate's details, or document types) and nothing was requested yet (or its due date has passed), request_documents for exactly the missing document types (the link also collects consent and details; if only consent or details are missing, request the government ID type so a link goes out). Documents already received or requested and not yet due are not asked for again — wait for the candidate.",
+      "2a. Once offer.status is accepted, request_documents for dueAfterAcceptance (experience letters, payslips) the same way. Never ask for them before acceptance.",
       "2b. A document HR rejected (status rejected, with HR's reviewNote) and no newer copy: request_documents for that type again with note giving HR's reason in plain words for the candidate.",
-      "3. For documents received and pending review: compensation_cross_check, then request_approval with subject {type: 'document_validation', applicationId, documentIds} addressed to hr_head. In the summary, list for each document what it shows and any conflict with the candidate's declared details or the offer.",
+      "3. For documents received and pending review: compensation_cross_check, then request_approval with subject {type: 'document_validation', applicationId, documentIds} addressed to hr_head. In the summary, for each document: what it shows, every failed or warning check (name, number, months, employer, dates, gross vs declared), and how it compares with the declaration (experience vs CV, pay vs the pay & availability form and the offer). Lead with what HR must look at; say plainly when everything agrees. A failed check is a question for HR to settle, never an accusation.",
+      "3a. When the candidate's declaration differs from the CV or the pay form (declaration.checks with warnings) and HR has not been told, include it in the next document_validation summary, naming the exact difference.",
       "4. When every required document is verified, request_approval with subject {type: 'offer_release', offerId} (offer.offerId from onboarding_status) addressed to hr_head.",
       "Finish with what is still missing, what is waiting for HR, or that the release was requested.",
     ].join("\n"),

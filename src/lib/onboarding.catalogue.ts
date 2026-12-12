@@ -16,13 +16,13 @@ export const DOC_TYPES: DocTypeOption[] = [
     key: "experience_letter",
     label: "Experience / relieving letter",
     required: true,
-    hint: "One per employer claimed on the CV, on company letterhead.",
+    hint: "One per employer claimed on the CV, on company letterhead. Due after the offer is accepted.",
   },
   {
     key: "payslip",
     label: "Recent payslips",
     required: true,
-    hint: "Last three months — this is what proves the last drawn CTC.",
+    hint: "Last three months — this is what proves the last drawn CTC. Due after the offer is accepted.",
   },
   {
     key: "education_certificate",
@@ -57,6 +57,11 @@ export const DOC_TYPES: DocTypeOption[] = [
   { key: "other", label: "Other document", required: false, hint: "Anything else HR asked for." },
 ];
 
+const GATE_LABELS: Record<string, string> = {
+  consent: "Candidate's consent",
+  details: "Candidate's experience and pay details",
+};
+
 export function docTypeLabel(key: string): string {
-  return DOC_TYPES.find((d) => d.key === key)?.label ?? key;
+  return DOC_TYPES.find((d) => d.key === key)?.label ?? GATE_LABELS[key] ?? key;
 }

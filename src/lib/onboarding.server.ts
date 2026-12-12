@@ -15,7 +15,14 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "../server/db";
-import { applications, candidates, offers, onboardingDocuments, organizations } from "@db/schema";
+import {
+  applications,
+  candidates,
+  offers,
+  onboardingDeclarations,
+  onboardingDocuments,
+  organizations,
+} from "@db/schema";
 import {
   aiJson,
   INJECTION_RULES,
@@ -33,6 +40,11 @@ export type DocTypeDef = {
   label: string;
   /** Required documents gate the release of the offer letter. */
   required: boolean;
+  /**
+   * Required, but due once the offer is accepted rather than before release: the
+   * candidate declares the facts first (experience, pay), the proof follows.
+   */
+  afterAcceptance?: boolean;
   hint: string;
   /** What the agent should read out of this kind of document. */
   expects: string[];
@@ -50,14 +62,16 @@ export const DOC_TYPES: DocTypeDef[] = [
     key: "experience_letter",
     label: "Experience / relieving letter",
     required: true,
-    hint: "One per employer claimed on the CV, on company letterhead.",
+    afterAcceptance: true,
+    hint: "One per employer claimed on the CV, on company letterhead. Due after the offer is accepted.",
     expects: ["employer", "designation", "employed from", "employed to"],
   },
   {
     key: "payslip",
     label: "Recent payslips",
     required: true,
-    hint: "Last three months — this is what proves the last drawn CTC.",
+    afterAcceptance: true,
+    hint: "Last three months — this is what proves the last drawn CTC. Due after the offer is accepted.",
     expects: ["employer", "payslip month", "gross pay", "net pay", "annualised CTC"],
   },
   {
@@ -106,9 +120,23 @@ export const DOC_TYPES: DocTypeDef[] = [
 
 export const DOC_TYPE_KEYS = DOC_TYPES.map((d) => d.key) as [string, ...string[]];
 export const REQUIRED_DOC_TYPES = DOC_TYPES.filter((d) => d.required).map((d) => d.key);
+/** Verified before the offer is released. */
+export const BEFORE_RELEASE_DOC_TYPES = DOC_TYPES.filter(
+  (d) => d.required && !d.afterAcceptance,
+).map((d) => d.key);
+/** Required, but due after the candidate accepts. */
+export const AFTER_ACCEPTANCE_DOC_TYPES = DOC_TYPES.filter(
+  (d) => d.required && d.afterAcceptance,
+).map((d) => d.key);
+
+/** Release-gate items that are not documents. */
+const GATE_LABELS: Record<string, string> = {
+  consent: "Candidate's consent",
+  details: "Candidate's experience and pay details",
+};
 
 export function docTypeLabel(key: string): string {
-  return DOC_TYPES.find((d) => d.key === key)?.label ?? key;
+  return DOC_TYPES.find((d) => d.key === key)?.label ?? GATE_LABELS[key] ?? key;
 }
 
 /** Best-guess document type from a file name, used for inbox-collected files. */
@@ -531,14 +559,33 @@ export async function storeOnboardingDocument(input: {
     .innerJoin(organizations, eq(organizations.id, candidates.orgId))
     .where(and(eq(candidates.id, input.candidateId), eq(candidates.orgId, input.orgId)))
     .limit(1);
-  const checks = checkDocument({
-    docType: input.docType,
-    declared: input.declared ?? null,
-    reading: (read.extracted ?? null) as never,
-    candidateName: who?.name ?? null,
-    candidateEducation: who?.education ?? null,
-    country: who?.country ?? null,
-  });
+  const [decl] = await db
+    .select({ experience: onboardingDeclarations.experience, pay: onboardingDeclarations.pay })
+    .from(onboardingDeclarations)
+    .where(
+      and(
+        eq(onboardingDeclarations.orgId, input.orgId),
+        eq(onboardingDeclarations.applicationId, input.applicationId),
+      ),
+    )
+    .limit(1);
+  const { checkAgainstDeclaration } = await import("./document-checks");
+  const checks = [
+    ...checkDocument({
+      docType: input.docType,
+      declared: input.declared ?? null,
+      reading: (read.extracted ?? null) as never,
+      candidateName: who?.name ?? null,
+      candidateEducation: who?.education ?? null,
+      country: who?.country ?? null,
+    }),
+    ...checkAgainstDeclaration({
+      docType: input.docType,
+      reading: (read.extracted ?? null) as never,
+      experience: (decl?.experience ?? null) as never,
+      pay: (decl?.pay ?? null) as never,
+    }),
+  ];
   const { idNumber, ...declaredRest } = input.declared ?? {};
   const declared = input.declared
     ? { ...declaredRest, ...(idNumber ? { idMasked: maskId(idNumber) } : {}) }
@@ -604,11 +651,18 @@ export type Readiness = {
   verified: number;
   pending: number;
   rejected: number;
+  /** What blocks release: document types, plus "consent" / "details" (see docTypeLabel). */
   missing: string[];
   ready: boolean;
+  /** Required proof due after the candidate accepts, not yet verified. */
+  dueAfterAcceptance: string[];
 };
 
-/** Pre-onboarding is complete when every required document type has a verified row. */
+/**
+ * Release needs the candidate's consent and declared experience and pay, and a
+ * verified photo ID and education certificate. Experience letters and payslips
+ * are required too, but due after acceptance — they prove what was declared.
+ */
 export async function readinessFor(orgId: string, applicationId: string): Promise<Readiness> {
   const rows = await db
     .select({ docType: onboardingDocuments.docType, status: onboardingDocuments.status })
@@ -619,9 +673,27 @@ export async function readinessFor(orgId: string, applicationId: string): Promis
         eq(onboardingDocuments.applicationId, applicationId),
       ),
     );
+  const [decl] = await db
+    .select({
+      consentAt: onboardingDeclarations.consentAt,
+      submittedAt: onboardingDeclarations.submittedAt,
+    })
+    .from(onboardingDeclarations)
+    .where(
+      and(
+        eq(onboardingDeclarations.orgId, orgId),
+        eq(onboardingDeclarations.applicationId, applicationId),
+      ),
+    )
+    .limit(1);
   const verifiedTypes = new Set(rows.filter((r) => r.status === "verified").map((r) => r.docType));
-  const missing = REQUIRED_DOC_TYPES.filter((t) => !verifiedTypes.has(t));
+  const missing = [
+    ...(decl?.consentAt ? [] : ["consent"]),
+    ...(decl?.submittedAt ? [] : ["details"]),
+    ...BEFORE_RELEASE_DOC_TYPES.filter((t) => !verifiedTypes.has(t)),
+  ];
   return {
+    dueAfterAcceptance: AFTER_ACCEPTANCE_DOC_TYPES.filter((t) => !verifiedTypes.has(t)),
     applicationId,
     total: rows.length,
     verified: rows.filter((r) => r.status === "verified").length,

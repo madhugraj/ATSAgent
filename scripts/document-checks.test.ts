@@ -5,7 +5,13 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  checkAgainstDeclaration,
   checkDocument,
+  checkExperience,
+  checkPay,
+  experienceProblem,
+  payProblem,
+  sameEmployer,
   compareNames,
   idNumberProblem,
   idTypesFor,
@@ -210,5 +216,111 @@ describe("education certificate", () => {
       reading: { document_kind: "payslip", holder_name: "Ravi Kumar" },
     });
     expect(status(wrong, "kind")).toBe("fail");
+  });
+});
+
+describe("declared experience and pay", () => {
+  const today = new Date("2026-12-12T00:00:00Z");
+  const jobs = [
+    { employer: "Infosys Ltd", designation: "Engineer", from: "2018-07", to: "2021-03" },
+    { employer: "Zoho Corporation", designation: "Senior Engineer", from: "2021-04", to: null },
+  ];
+
+  test("employer names agree across suffixes", () => {
+    expect(sameEmployer("Infosys Ltd", "Infosys Limited")).toBe(true);
+    expect(sameEmployer("Zoho Corporation Pvt Ltd", "Zoho")).toBe(true);
+    expect(sameEmployer("Infosys", "Wipro")).toBe(false);
+  });
+
+  test("rows must be complete and sensible", () => {
+    expect(experienceProblem(jobs, today)).toBeNull();
+    expect(experienceProblem([], today)).toMatch(/at least one/);
+    expect(
+      experienceProblem(
+        [{ employer: "A", designation: "B", from: "2022-05", to: "2021-01" }],
+        today,
+      ),
+    ).toMatch(/before joining/);
+    expect(
+      experienceProblem(
+        jobs.map((j) => ({ ...j, to: null })),
+        today,
+      ),
+    ).toMatch(/Only one/);
+  });
+
+  test("declared jobs are compared with the CV", () => {
+    const cv = [
+      { company: "Infosys Limited", title: "Engineer", start: "2018-07", end: "2021-03" },
+      { company: "Zoho", title: "Senior Engineer", start: "2021-09", end: "present" },
+      { company: "TCS", title: "Intern", start: "2017-01", end: "2017-06" },
+    ];
+    const c = checkExperience(jobs, cv, today);
+    expect(c.find((x) => x.label === "Infosys Ltd dates")?.status).toBe("pass");
+    // Zoho start differs by five months.
+    expect(c.find((x) => x.label === "Zoho Corporation dates")?.status).toBe("warn");
+    // TCS on the CV but not declared.
+    expect(c.some((x) => x.key === "exp_missing" && x.detail.includes("TCS"))).toBe(true);
+  });
+
+  test("a job not on the CV, overlaps and gaps are pointed out", () => {
+    const c = checkExperience(
+      [
+        { employer: "Acme", designation: "Dev", from: "2015-01", to: "2016-01" },
+        { employer: "Beta", designation: "Dev", from: "2017-06", to: "2019-01" },
+        { employer: "Gamma", designation: "Dev", from: "2018-06", to: null },
+      ],
+      [{ company: "Acme", title: "Dev", start: "2015-01", end: "2016-01" }],
+      today,
+    );
+    expect(c.some((x) => x.key === "exp_not_on_cv" && x.detail.includes("Beta"))).toBe(true);
+    expect(c.some((x) => x.key === "exp_gap")).toBe(true);
+    expect(c.some((x) => x.key === "exp_overlap")).toBe(true);
+  });
+
+  test("pay figures must be consistent and are compared with the pay form", () => {
+    const pay = { employer: "Zoho", monthlyGross: 150000, monthlyNet: 120000, annualCtc: 2000000 };
+    expect(payProblem(pay)).toBeNull();
+    expect(payProblem({ ...pay, monthlyNet: 200000 })).toMatch(/Take-home/);
+    expect(payProblem({ ...pay, annualCtc: 1000000 })).toMatch(/check the figures/);
+    const agree = checkPay(pay, { currentFixed: 1800000, currentVariable: 200000 }, jobs);
+    expect(agree.find((x) => x.key === "pay_form")?.status).toBe("pass");
+    const off = checkPay(pay, { currentFixed: 1400000, currentVariable: 100000 }, jobs);
+    expect(off.find((x) => x.key === "pay_form")?.status).toBe("warn");
+  });
+
+  test("documents arriving after acceptance are compared with the declaration", () => {
+    const pay = { employer: "Zoho", monthlyGross: 150000, monthlyNet: 120000, annualCtc: 2000000 };
+    const slip = checkAgainstDeclaration({
+      docType: "payslip",
+      reading: {
+        document_kind: "payslip",
+        employer: "Zoho Corporation",
+        monthly_fixed_gross: 110000,
+      },
+      experience: jobs,
+      pay,
+    });
+    expect(slip.find((x) => x.key === "decl_employer")?.status).toBe("pass");
+    expect(slip.find((x) => x.key === "decl_gross")?.status).toBe("fail");
+    const letter = checkAgainstDeclaration({
+      docType: "experience_letter",
+      reading: {
+        document_kind: "relieving letter",
+        employer: "Infosys Limited",
+        employed_from_iso: "2018-07-02",
+        employed_to_iso: "2021-03-31",
+      },
+      experience: jobs,
+      pay,
+    });
+    expect(letter.every((x) => x.status === "pass")).toBe(true);
+    const stranger = checkAgainstDeclaration({
+      docType: "experience_letter",
+      reading: { document_kind: "relieving letter", employer: "Wipro" },
+      experience: jobs,
+      pay,
+    });
+    expect(stranger.find((x) => x.key === "decl_employer")?.status).toBe("fail");
   });
 });

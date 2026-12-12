@@ -481,3 +481,302 @@ export function checkDocument(input: {
 
 /** Docs that need typed details on the upload page. */
 export const NEEDS_DECLARATION = new Set(["id_proof", "education_certificate"]);
+
+/* ---------------------------------------------------- declared experience and pay */
+
+/** One job as the candidate declares it. Months are YYYY-MM; `to` null means current. */
+export type ExperienceRow = {
+  employer: string;
+  designation: string;
+  from: string;
+  to: string | null;
+};
+
+/** Current pay as the candidate declares it (amounts in the organisation's currency). */
+export type PayDeclared = {
+  employer: string;
+  monthlyGross: number;
+  monthlyNet: number;
+  annualCtc: number;
+};
+
+/** The pay & availability form, when the candidate filled it (annual figures). */
+export type PayForm = { currentFixed: number | null; currentVariable: number | null };
+
+/** A CV employment row (src/lib/career.ts). */
+export type CvJob = { company: string; title: string; start: string | null; end: string | null };
+
+const MONTH_RE = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/;
+
+const STOP = new Set([
+  "pvt",
+  "private",
+  "ltd",
+  "limited",
+  "llp",
+  "inc",
+  "corp",
+  "corporation",
+  "co",
+  "company",
+  "technologies",
+  "technology",
+  "tech",
+  "solutions",
+  "services",
+  "india",
+  "the",
+  "and",
+  "of",
+  "software",
+  "systems",
+  "global",
+  "group",
+]);
+
+function companyTokens(v: string | null | undefined): string[] {
+  return lower(v)
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length > 1 && !STOP.has(t));
+}
+
+/** "Infosys Ltd" and "Infosys Limited, Bengaluru" are one employer. */
+export function sameEmployer(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = companyTokens(a);
+  const y = companyTokens(b);
+  if (!x.length || !y.length) return false;
+  if (x.join("") === y.join("")) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.every((t) => long.includes(t));
+}
+
+const ym = (v: string | null | undefined): string | null => {
+  const m = /^(\d{4})(?:-(\d{2}))?/.exec(v ?? "");
+  return m ? `${m[1]}-${m[2] ?? "01"}` : null;
+};
+const months = (a: string, b: string) => monthIndex(b) - monthIndex(a);
+const nowYm = (today: Date) =>
+  `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, "0")}`;
+
+/** Problems with the rows themselves, or null when they can be saved. */
+export function experienceProblem(rows: ExperienceRow[], today = new Date()): string | null {
+  if (!rows.length) return "Add at least one job, or tick that you have no work experience.";
+  for (const r of rows) {
+    if (!r.employer?.trim() || !r.designation?.trim())
+      return "Each job needs the employer and your designation.";
+    if (!MONTH_RE.test(r.from) || (r.to !== null && !MONTH_RE.test(r.to)))
+      return `Enter the months you joined and left ${r.employer}.`;
+    if (r.to !== null && r.to < r.from)
+      return `${r.employer}: the leaving month is before joining.`;
+    if (r.from > nowYm(today)) return `${r.employer}: the joining month is in the future.`;
+  }
+  if (rows.filter((r) => r.to === null).length > 1) return "Only one job can be your current one.";
+  return null;
+}
+
+/**
+ * Declared experience against the CV: every job on one should be on the other,
+ * with dates that agree; overlaps and long gaps are pointed out for HR.
+ */
+export function checkExperience(
+  rows: ExperienceRow[],
+  cv: CvJob[] | null | undefined,
+  today = new Date(),
+): DocCheck[] {
+  const out: DocCheck[] = [];
+  const history = (cv ?? []).filter((j) => j.company?.trim());
+  for (const r of rows) {
+    const onCv = history.find((j) => sameEmployer(j.company, r.employer));
+    if (!history.length) continue;
+    if (!onCv) {
+      out.push({
+        key: "exp_not_on_cv",
+        label: `${r.employer} on the CV`,
+        status: "warn",
+        detail: `${r.employer} is not on the CV we hold.`,
+      });
+      continue;
+    }
+    const cvFrom = ym(onCv.start);
+    const cvTo = onCv.end && !/present|current|now/i.test(onCv.end) ? ym(onCv.end) : null;
+    const fromOff = cvFrom ? Math.abs(months(cvFrom, r.from)) : 0;
+    const toOff =
+      cvTo && r.to
+        ? Math.abs(months(cvTo, r.to))
+        : (cvTo === null) !== (r.to === null) && onCv.end
+          ? 99
+          : 0;
+    out.push({
+      key: "exp_dates",
+      label: `${r.employer} dates`,
+      status: fromOff > 2 || toOff > 2 ? "warn" : "pass",
+      detail:
+        fromOff > 2 || toOff > 2
+          ? `You entered ${r.from} to ${r.to ?? "now"}; the CV says ${onCv.start ?? "?"} to ${onCv.end ?? "now"}.`
+          : `Matches the CV (${onCv.start ?? "?"} to ${onCv.end ?? "now"}).`,
+    });
+  }
+  for (const j of history)
+    if (!rows.some((r) => sameEmployer(j.company, r.employer)))
+      out.push({
+        key: "exp_missing",
+        label: `${j.company} not entered`,
+        status: "warn",
+        detail: `The CV lists ${j.company}${j.start ? ` from ${j.start}` : ""}, which is not in the jobs entered.`,
+      });
+
+  const sorted = [...rows].sort((a, b) => a.from.localeCompare(b.from));
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1]!;
+    const cur = sorted[i]!;
+    const prevEnd = prev.to ?? nowYm(today);
+    if (cur.from < prevEnd && months(cur.from, prevEnd) > 1)
+      out.push({
+        key: "exp_overlap",
+        label: "Overlapping jobs",
+        status: "warn",
+        detail: `${prev.employer} and ${cur.employer} overlap (${cur.from} to ${prevEnd}).`,
+      });
+    else if (months(prevEnd, cur.from) > 6)
+      out.push({
+        key: "exp_gap",
+        label: "Gap between jobs",
+        status: "warn",
+        detail: `${months(prevEnd, cur.from)} months between ${prev.employer} and ${cur.employer}.`,
+      });
+  }
+  return out;
+}
+
+/** Problems with the pay figures themselves, or null when they can be saved. */
+export function payProblem(p: PayDeclared): string | null {
+  if (!p.employer?.trim()) return "Enter the employer that pays you now.";
+  for (const [k, v] of [
+    ["monthly gross", p.monthlyGross],
+    ["monthly take-home", p.monthlyNet],
+    ["annual CTC", p.annualCtc],
+  ] as const)
+    if (!Number.isFinite(v) || v <= 0) return `Enter your ${k} as a number.`;
+  if (p.monthlyNet > p.monthlyGross) return "Take-home pay cannot be more than gross pay.";
+  if (p.monthlyGross * 12 > p.annualCtc * 1.25)
+    return "Twelve months of gross pay come to well over the annual CTC — please check the figures.";
+  return null;
+}
+
+const pct = (a: number, b: number) => Math.round((Math.abs(a - b) / b) * 100);
+
+/** Declared pay against itself, the current job and the pay & availability form. */
+export function checkPay(
+  p: PayDeclared,
+  form: PayForm | null,
+  rows: ExperienceRow[] | null,
+): DocCheck[] {
+  const out: DocCheck[] = [];
+  const current = rows?.find((r) => r.to === null);
+  if (current && !sameEmployer(current.employer, p.employer))
+    out.push({
+      key: "pay_employer",
+      label: "Pay employer",
+      status: "warn",
+      detail: `Pay is from ${p.employer}, but the current job entered is ${current.employer}.`,
+    });
+  const ratio = p.monthlyNet / p.monthlyGross;
+  if (ratio < 0.5)
+    out.push({
+      key: "pay_net",
+      label: "Take-home vs gross",
+      status: "warn",
+      detail: `Take-home is ${Math.round(ratio * 100)}% of gross — unusually low.`,
+    });
+  const formCtc = form ? (form.currentFixed ?? 0) + (form.currentVariable ?? 0) : 0;
+  if (formCtc > 0) {
+    const off = pct(p.annualCtc, formCtc);
+    out.push({
+      key: "pay_form",
+      label: "Matches the pay form",
+      status: off > 10 ? "warn" : "pass",
+      detail:
+        off > 10
+          ? `Annual CTC ${p.annualCtc} here, ${formCtc} on the pay & availability form (${off}% apart).`
+          : `Agrees with the pay & availability form (${formCtc}).`,
+    });
+  }
+  return out;
+}
+
+/**
+ * Documents against what the candidate declared: a payslip's gross and
+ * employer, an experience letter's employer and dates.
+ */
+export function checkAgainstDeclaration(input: {
+  docType: string;
+  reading:
+    | (Reading & {
+        employer?: string | null;
+        monthly_fixed_gross?: number | null;
+        gross_pay?: number | null;
+        employed_from_iso?: string | null;
+        employed_to_iso?: string | null;
+      })
+    | null;
+  experience: ExperienceRow[] | null;
+  pay: PayDeclared | null;
+}): DocCheck[] {
+  const r = input.reading;
+  if (!r) return [];
+  const out: DocCheck[] = [];
+  if (input.docType === "payslip" && input.pay) {
+    if (r.employer)
+      out.push({
+        key: "decl_employer",
+        label: "Employer as declared",
+        status: sameEmployer(r.employer, input.pay.employer) ? "pass" : "fail",
+        detail: `Payslip is from ${r.employer}; you declared ${input.pay.employer}.`,
+      });
+    const gross = r.monthly_fixed_gross ?? r.gross_pay ?? null;
+    if (gross && gross > 0) {
+      const off = pct(gross, input.pay.monthlyGross);
+      out.push({
+        key: "decl_gross",
+        label: "Gross pay as declared",
+        status: off <= 5 ? "pass" : off <= 15 ? "warn" : "fail",
+        detail: `Payslip gross ${gross}; you declared ${input.pay.monthlyGross} (${off}% apart).`,
+      });
+    }
+  }
+  if (input.docType === "experience_letter" && input.experience?.length) {
+    const job = input.experience.find((j) => sameEmployer(j.employer, r.employer));
+    out.push({
+      key: "decl_employer",
+      label: "Employer as declared",
+      status: job ? "pass" : r.employer ? "fail" : "warn",
+      detail: job
+        ? `Letter is from ${r.employer}.`
+        : r.employer
+          ? `The letter is from ${r.employer}, which is not in the jobs you entered.`
+          : "The employer could not be read from the letter.",
+    });
+    if (job) {
+      const from = ym(r.employed_from_iso);
+      const to = ym(r.employed_to_iso);
+      const off = Math.max(
+        from ? Math.abs(months(from, job.from)) : 0,
+        to && job.to ? Math.abs(months(to, job.to)) : 0,
+      );
+      if (from || to)
+        out.push({
+          key: "decl_dates",
+          label: "Dates as declared",
+          status: off <= 1 ? "pass" : off <= 3 ? "warn" : "fail",
+          detail: `Letter says ${from ?? "?"} to ${to ?? "?"}; you entered ${job.from} to ${job.to ?? "now"}.`,
+        });
+    }
+  }
+  return out;
+}
+
+/** The consent text the candidate agrees to; bump the version when it changes. */
+export const CONSENT_VERSION = "2026-12-12";
+export const consentText = (org: string) =>
+  `I agree that ${org} may collect the documents and details I give here, read them with automated tools, and verify them — including with my past employers and the issuing authorities — to decide on and prepare my offer and joining. I confirm what I enter and upload is true and complete.`;

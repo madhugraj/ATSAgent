@@ -51,6 +51,7 @@ const {
   candidates,
   emailOutbox,
   offers,
+  onboardingDeclarations,
   onboardingDocuments,
   orgMembers,
   organizations,
@@ -497,20 +498,32 @@ describe("pre-onboarding agent", () => {
         args: { applicationId: appId, documentTypes: ["passport_scan"] },
       }),
       call({
+        id: "c",
+        name: "request_documents",
+        args: { applicationId: appId, documentTypes: ["payslip"] },
+      }),
+      call({
         id: "b",
         name: "request_documents",
-        args: { applicationId: appId, documentTypes: ["id_proof", "payslip"] },
+        args: { applicationId: appId, documentTypes: ["id_proof", "education_certificate"] },
       }),
       say("done"),
     );
     await runAgentTick({ orgId });
     expect((await lastToolError(runId))[0]).toContain("Unknown document types");
+    // Payslips prove the declared pay: never asked for before the offer is accepted.
+    const { agentSteps } = await import("../drizzle/schema");
+    const steps = await db.select().from(agentSteps).where(eq(agentSteps.runId, runId));
+    expect(JSON.stringify(steps.map((s) => s.output))).toContain("due after the candidate accepts");
     const [mail] = await db.select().from(emailOutbox).where(eq(emailOutbox.orgId, orgId));
     expect(mail).toMatchObject({ kind: "document_request" });
     expect((mail!.templateData as { replyTo: string; documents: string }).replyTo).toBe(
       `careers-${stamp}@p4.test`,
     );
-    expect((mail!.templateData as { documents: string }).documents.split("\n")).toHaveLength(2);
+    // Consent and details first (not declared yet), then the two documents.
+    const listed = (mail!.templateData as { documents: string }).documents.split("\n");
+    expect(listed).toHaveLength(3);
+    expect(listed[0]).toContain("consent");
   });
 
   test("document validation: approve verifies as HR, decline rejects with the reason", async () => {
@@ -604,6 +617,15 @@ describe("pre-onboarding agent", () => {
 
     for (const t of ["id_proof", "experience_letter", "payslip", "education_certificate"])
       await doc(appId, candidateId, t, "verified");
+    await db.insert(onboardingDeclarations).values({
+      orgId,
+      applicationId: appId,
+      candidateId,
+      consentAt: new Date(),
+      consentVersion: "test",
+      experience: [],
+      submittedAt: new Date(),
+    });
     const second = await startRun({
       orgId,
       agentType: "onboarding",

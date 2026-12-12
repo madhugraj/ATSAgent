@@ -23,10 +23,11 @@ import {
 } from "@/lib/onboarding.functions";
 import {
   createUploadLink,
+  getDeclaration,
   getUploadLinkStatus,
   revokeUploadLink,
 } from "@/lib/document-upload.functions";
-import { DOC_TYPES } from "@/lib/onboarding.catalogue";
+import { DOC_TYPES, docTypeLabel } from "@/lib/onboarding.catalogue";
 import { money } from "@/components/ats";
 
 import { Button } from "@/components/ui/button";
@@ -381,6 +382,45 @@ function DocChecks({ doc }: { doc: OnboardingDocWire }) {
   );
 }
 
+/** What the candidate declared on the upload page, checked against the CV and pay form. */
+function DeclarationPanel({ applicationId }: { applicationId: string }) {
+  const q = useQuery({
+    queryKey: ["onboarding_declaration", applicationId],
+    queryFn: () => getDeclaration({ data: { applicationId } }),
+  });
+  const d = q.data;
+  if (!d) return null;
+  return (
+    <div className="space-y-1 rounded-lg border p-3 text-sm">
+      <p className="font-medium">Candidate's declaration</p>
+      <p className="text-xs text-muted-foreground">
+        {d.consentAt ? `Consent given ${new Date(d.consentAt).toLocaleString()}` : "No consent yet"}
+        {d.submittedAt ? ` · details saved ${new Date(d.submittedAt).toLocaleString()}` : ""}
+      </p>
+      {d.experience.map((j, i) => (
+        <p key={i} className="text-xs">
+          {j.designation}, {j.employer} · {j.from} to {j.to ?? "now"}
+        </p>
+      ))}
+      {d.pay ? (
+        <p className="text-xs">
+          Pay at {d.pay.employer}: {d.pay.monthlyGross.toLocaleString()} gross /{" "}
+          {d.pay.monthlyNet.toLocaleString()} take-home a month · {d.pay.annualCtc.toLocaleString()}{" "}
+          CTC a year
+        </p>
+      ) : null}
+      {d.checks.map((c, i) => (
+        <p
+          key={i}
+          className={`text-xs ${c.status === "pass" ? "text-emerald-700" : c.status === "fail" ? "text-red-700" : "text-amber-700"}`}
+        >
+          {c.status === "pass" ? "✓" : c.status === "fail" ? "✗" : "!"} {c.label}: {c.detail}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 /** The candidate's private upload link: copy a fresh one, see its state, close it. */
 function UploadLinkBar({ applicationId, missing }: { applicationId: string; missing: string[] }) {
   const qc = useQueryClient();
@@ -656,9 +696,7 @@ export function PreOnboardingDialog({
           >
             {readiness.ready
               ? "All mandatory documents validated — this offer can be released."
-              : `Still needed: ${readiness.missing
-                  .map((m) => DOC_TYPES.find((d) => d.key === m)?.label ?? m)
-                  .join(", ")}.`}{" "}
+              : `Still needed: ${readiness.missing.map((m) => docTypeLabel(m)).join(", ")}.`}{" "}
             <span className="num">
               {readiness.verified} validated · {readiness.pending} awaiting · {readiness.rejected}{" "}
               rejected
@@ -667,6 +705,7 @@ export function PreOnboardingDialog({
         ) : null}
 
         <UploadLinkBar applicationId={applicationId} missing={readiness?.missing ?? []} />
+        <DeclarationPanel applicationId={applicationId} />
 
         <PayReading applicationId={applicationId} />
 

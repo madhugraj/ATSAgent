@@ -2149,7 +2149,8 @@ export function scenarios(): ScriptedScenario[] {
               toolResult(m, "onboarding_status")["missingRequired"] as { type: string }[]
             )
               .map((x) => x.type)
-              .filter((t) => t !== "payslip"),
+              // Consent and details are collected by the link itself, not requested as documents.
+              .filter((t) => t !== "payslip" && t !== "consent" && t !== "details"),
           }),
         (m) =>
           call("v", "request_approval", {
@@ -2164,7 +2165,7 @@ export function scenarios(): ScriptedScenario[] {
               ).map((d) => d.documentId),
             },
           }),
-        say("Requested 3 documents; HR verified the payslip."),
+        say("Requested the ID and education certificate; HR verified the payslip."),
       ],
     },
     {

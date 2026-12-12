@@ -24,8 +24,16 @@ const {
   organizations,
   requisitions,
 } = await import("../drizzle/schema");
-const { issueUploadLink, revokeUploadLinks, publicUploadView, publicUpload, hashToken } =
-  await import("../src/lib/document-upload.server");
+const {
+  issueUploadLink,
+  revokeUploadLinks,
+  publicUploadView,
+  publicUpload,
+  publicConsent,
+  publicDeclare,
+  hashToken,
+} = await import("../src/lib/document-upload.server");
+const { readinessFor } = await import("../src/lib/onboarding.server");
 
 const stamp = Date.now();
 let orgId: string;
@@ -69,11 +77,77 @@ beforeAll(async () => {
   otherOrg = await mkOrg(`doclink-other-${stamp}`);
   appId = await mkApp(orgId, "ravi");
   otherApp = await mkApp(otherOrg, "anu");
+  for (const [o, a] of [
+    [orgId, appId],
+    [otherOrg, otherApp],
+  ] as const) {
+    const { url } = await issueUploadLink({
+      orgId: o,
+      applicationId: a,
+      docTypes: [],
+      actor: "ta",
+    });
+    await publicConsent(tokenOf(url));
+  }
 });
 
 afterAll(async () => {
   await db.delete(organizations).where(eq(organizations.id, orgId));
   await db.delete(organizations).where(eq(organizations.id, otherOrg));
+});
+
+describe("consent and declaration", () => {
+  test("nothing is uploaded or declared before consent; consent is audited", async () => {
+    const consentApp = await mkApp(orgId, "meena");
+    const token = tokenOf(
+      (await issueUploadLink({ orgId, applicationId: consentApp, docTypes: [], actor: "ta" })).url,
+    );
+    expect((await publicUploadView(token)).consent.given).toBe(false);
+    await expect(
+      publicUpload({ token, docType: "payslip", fileName: "slip.pdf", bytes: pdf }),
+    ).rejects.toThrow(/consent/);
+    await expect(
+      publicDeclare({ token, experience: [], noExperience: true, pay: null }),
+    ).rejects.toThrow(/consent/);
+
+    await publicConsent(token);
+    expect((await publicUploadView(token)).consent.given).toBe(true);
+    const audits = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.orgId, orgId), eq(auditLog.action, "onboarding.consent_given")));
+    expect(audits.length).toBeGreaterThan(0);
+
+    // Release is blocked on details until they are declared.
+    expect((await readinessFor(orgId, consentApp)).missing).toContain("details");
+    const r = await publicDeclare({
+      token,
+      noExperience: false,
+      experience: [{ employer: "Zoho", designation: "Engineer", from: "2021-04", to: null }],
+      pay: { employer: "Zoho", monthlyGross: 150000, monthlyNet: 120000, annualCtc: 2000000 },
+    });
+    expect(Array.isArray(r.checks)).toBe(true);
+    const ready = await readinessFor(orgId, consentApp);
+    expect(ready.missing).not.toContain("consent");
+    expect(ready.missing).not.toContain("details");
+    // Letters and payslips are due after acceptance, not before release.
+    expect(ready.missing).not.toContain("payslip");
+    expect(ready.dueAfterAcceptance).toContain("payslip");
+    expect(ready.missing).toContain("id_proof");
+
+    const view = await publicUploadView(token);
+    expect(view.details?.pay?.monthlyGross).toBe(150000);
+    expect(view.slots.find((s) => s.key === "payslip")?.later).toBe(true);
+
+    await expect(
+      publicDeclare({
+        token,
+        noExperience: false,
+        experience: [{ employer: "Zoho", designation: "Engineer", from: "2021-04", to: null }],
+        pay: { employer: "Zoho", monthlyGross: 100, monthlyNet: 200, annualCtc: 2000 },
+      }),
+    ).rejects.toThrow(/Take-home/);
+  });
 });
 
 describe("document upload link", () => {
@@ -90,14 +164,15 @@ describe("document upload link", () => {
       .select()
       .from(documentUploadLinks)
       .where(eq(documentUploadLinks.applicationId, appId));
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.tokenHash).toBe(hashToken(token));
+    const live = rows.filter((r) => !r.revokedAt);
+    expect(live).toHaveLength(1);
+    expect(live[0]!.tokenHash).toBe(hashToken(token));
     expect(JSON.stringify(rows)).not.toContain(token);
     const audits = await db
       .select()
       .from(auditLog)
       .where(and(eq(auditLog.orgId, orgId), eq(auditLog.action, "document_upload_link.issued")));
-    expect(audits.length).toBe(1);
+    expect(audits.length).toBeGreaterThan(0);
   });
 
   test("the page lists the checklist; an upload is filed to that application", async () => {

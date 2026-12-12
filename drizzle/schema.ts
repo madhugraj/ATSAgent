@@ -3050,6 +3050,38 @@ export const onboardingDocuments = pgTable(
   ],
 );
 
+/* ------------------------------------------ onboarding declarations (0136) */
+
+/**
+ * What the candidate declares on their upload page: consent, employment history
+ * and current pay, with the checks against the CV and the pay & availability
+ * form. One row per application.
+ */
+export const onboardingDeclarations = pgTable(
+  "onboarding_declarations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    consentAt: timestamp("consent_at", { withTimezone: true }),
+    consentVersion: text("consent_version"),
+    experience: jsonb("experience"),
+    pay: jsonb("pay"),
+    checks: jsonb("checks"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("onboarding_declarations_application_key").on(t.orgId, t.applicationId)],
+);
+
 /* ------------------------------------------- document upload links (0134) */
 
 /**
