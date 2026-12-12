@@ -56,6 +56,18 @@ const base = {
 };
 
 describe("deriveNegotiation", () => {
+  test("a cancelled round with a newer offer carries no booked time", () => {
+    const d = deriveNegotiation({
+      ...base,
+      round: round({ status: "cancelled", createdAt: new Date(now - 5 * H) }),
+      offer: offer(),
+      offerConfs: [conf({})],
+    });
+    expect(d.interviewId).toBeNull();
+    expect(d.scheduledAt).toBeNull();
+    expect(d.offerId).not.toBeNull();
+  });
+
   test("nothing booked or offered: seeking, the coordinator's move", () => {
     const d = deriveNegotiation({ ...base, missedAt: new Date(now - H) });
     expect(d).toMatchObject({
