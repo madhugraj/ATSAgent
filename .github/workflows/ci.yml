@@ -55,14 +55,15 @@ jobs:
         run: bun scripts/migrate-pg.mjs
 
       # Row-level security (docs/security/rls-design.md): generated policies are
-      # current, and they isolate tenants on a separate database as atsiq_app.
+      # current, every tenant table has one after migrations, and the
+      # migrations alone isolate tenants as atsiq_app (production layout).
       - name: Row-level security (policies current, enforced as atsiq_app)
         run: |
           bun scripts/gen-rls-policies.ts --check
+          bun scripts/check-rls-coverage.ts
           RLS_DB="${DATABASE_URL%/*}/atsiq_rls"
           psql "$DATABASE_URL" -qc "create database atsiq_rls"
           DATABASE_URL="$RLS_DB" bun scripts/migrate-pg.mjs
-          psql "$RLS_DB" -v ON_ERROR_STOP=1 -q -f drizzle/rls/enforce.sql
           PW=$(openssl rand -hex 12)
           psql "$RLS_DB" -qc "alter role atsiq_app login password '$PW'"
           DATABASE_URL="$RLS_DB" RLS_APP_URL="postgres://atsiq_app:$PW@127.0.0.1:54333/atsiq_rls" \

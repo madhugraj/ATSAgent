@@ -25,6 +25,24 @@ spec:
       localeCollate: C
       secret:
         name: {{ .Values.postgres.ownerSecret }}
+  {{- if .Values.postgres.appRole.enabled }}
+  # Row-level security (docs/security/rls-cutover.md): the operator creates
+  # atsiq_app with LOGIN; grants and policies come from migrations 0138/0139.
+  # Its password secret (username/password keys) is created out of band.
+  managed:
+    roles:
+      - name: atsiq_app
+        ensure: present
+        login: true
+        bypassrls: false
+        superuser: false
+        createdb: false
+        createrole: false
+        inherit: true
+        connectionLimit: -1
+        passwordSecret:
+          name: {{ .Values.postgres.appRole.secret }}
+  {{- end }}
   storage:
     size: {{ .Values.postgres.storage.size }}
     {{- if .Values.postgres.storage.storageClass }}

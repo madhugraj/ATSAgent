@@ -10,8 +10,11 @@
   `db` statements carry `app.org_id`; cross-organisation work runs as the system role
   (`withSystem`, allow-listed in docs/security/rls-design.md §2b — never
   add a call site without adding it there). Policies are generated from the schema — after adding an `org_id`
-  table run `bun run rls:gen` (CI fails on stale policies). Until policies are
-  enabled this middleware is the only boundary.
+  table run `bun run rls:gen` (CI fails on stale policies) and add a migration
+  enabling RLS + its `tenant_isolation` policy (block from drizzle/rls/policies.sql;
+  CI runs scripts/check-rls-coverage.ts). Postgres enforces it only where
+  `DATABASE_URL` is `atsiq_app` (docs/security/rls-cutover.md); elsewhere this
+  middleware is the only boundary.
 - Client-supplied `requisitionId`s must pass `assertRequisitionInOrg`
   (src/server/guards.ts) before any insert that references them.
 - Server-side fetches of user-supplied URLs go through `safeFetch` /
