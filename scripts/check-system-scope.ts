@@ -18,6 +18,7 @@ const WITH_SYSTEM: Record<string, number> = {
   "src/lib/org.functions.ts": 3, // invitation lookup, claimInvite, createOrganization
   "src/lib/pool-list.server.ts": 2, // shared-pool reads
   "src/lib/queries.functions.ts": 2, // shared-pool reads
+  "src/server/agents/runtime.server.ts": 1, // release this process's runs on shutdown
   "src/server/voice/worker.ts": 1, // claims due calls across organisations
 };
 const SYSTEM_DB = new Set(["src/server/db.ts", "src/server/rls-shadow.ts"]);

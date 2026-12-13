@@ -98,6 +98,7 @@ see no tenant rows once policies are enforced. The only call sites:
 | `claimInvite`, `createOrganization`, the invitation lookup in `myOrg`                                   | joining or creating another organisation                                                                                                                     |
 | shared-pool reads (`pool-list.server.ts`, `queries.functions.ts`)                                       | consortium shares; the share's scope stays enforced in the app                                                                                               |
 | cron routes not yet narrowed (CV processing, distribution, syncs, screening prep, board polling, inbox) | inside `/api/public`; agent runs and the email outbox already run each item in `withOrg(row.orgId)` (M4)                                                     |
+| `releaseDrivenRuns` (agent runtime shutdown)                                                            | hands this process's in-flight runs (several organisations) back to the queue on SIGTERM                                                                     |
 | voice worker process                                                                                    | claims due calls across organisations                                                                                                                        |
 
 Sign-in-only functions (organisation, collaboration, notifications, catalogue,

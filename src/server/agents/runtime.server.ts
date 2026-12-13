@@ -14,7 +14,7 @@
  *  - third-party text in tool output is fenced with untrusted();
  *  - every write/external action and every human decision is audited.
  */
-import { withOrg } from "../org-scope";
+import { withOrg, withSystem } from "../org-scope";
 import { money } from "@/lib/money";
 import { candidateVisible, diffSections } from "@/lib/org-profile";
 import type { OrgProfileItemRow } from "@db/schema";
@@ -1975,11 +1975,14 @@ let shutdownHooked = false;
  */
 export async function releaseDrivenRuns(): Promise<number> {
   if (!driving.size) return 0;
-  const released = await db
-    .update(agentRuns)
-    .set({ status: "queued", leaseUntil: null, updatedAt: new Date() })
-    .where(and(inArray(agentRuns.id, [...driving]), eq(agentRuns.status, "running")))
-    .returning({ id: agentRuns.id });
+  // Runs of several organisations, at shutdown outside any request: system scope.
+  const released = await withSystem(() =>
+    db
+      .update(agentRuns)
+      .set({ status: "queued", leaseUntil: null, updatedAt: new Date() })
+      .where(and(inArray(agentRuns.id, [...driving]), eq(agentRuns.status, "running")))
+      .returning({ id: agentRuns.id }),
+  );
   driving.clear();
   return released.length;
 }
