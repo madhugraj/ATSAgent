@@ -20,6 +20,7 @@ import {
 import { log } from "./server/log";
 import { allowInMemory, allowRequest, AUTH_RATE_LIMIT, RATE_LIMIT } from "./server/rate-limit";
 import { env } from "./server/env";
+import { withSystem } from "./server/org-scope";
 import {
   contextFromHeaders,
   currentRequest,
@@ -129,7 +130,17 @@ async function workflowApiResponse(request: Request, url: URL): Promise<Response
   }
 }
 
-async function agentApiResponse(request: Request, url: URL): Promise<Response> {
+/** API paths that run as system work under row-level security. */
+function isSystemScopePath(path: string): boolean {
+  return isPublicApiPath(path) || path === "/api/auth" || path.startsWith("/api/auth/");
+}
+
+/** Hosted agent / MCP / workflow API: the API key names the organisation. */
+function agentApiResponse(request: Request, url: URL): Promise<Response> {
+  return withSystem(() => agentApiResponseInner(request, url));
+}
+
+async function agentApiResponseInner(request: Request, url: URL): Promise<Response> {
   if (isWorkflowApiPath(url.pathname)) return workflowApiResponse(request, url);
   const api = await import("./server/agents/hosted-api.server");
   const key = api.bearerKey(request);
@@ -404,7 +415,12 @@ async function handle(request: Request, url: URL, env: unknown, ctx: unknown): P
     if (url.pathname === "/metrics") return metricsResponse(request);
 
     const handler = await getServerEntry();
-    const response = await handler.fetch(request, env, ctx);
+    // Cron-driven workers, token-gated public endpoints and sign-in run before
+    // any organisation is known: system scope (docs/security/rls-design.md).
+    // Tenant middleware inside still narrows to the caller's organisation.
+    const response = await (isSystemScopePath(url.pathname)
+      ? withSystem(() => handler.fetch(request, env, ctx))
+      : handler.fetch(request, env, ctx));
     return await applySecurityHeaders(
       await normalizeCatastrophicSsrResponse(response, request),
       request,

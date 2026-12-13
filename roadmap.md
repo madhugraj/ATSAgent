@@ -46,6 +46,18 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## Row-level security (2026-12-12, docs/security/rls-design.md)
+
+- [x] M0 design: role split, per-statement org context, `systemDb` allow-list
+- [x] M1: `withOrg` org scope wired into tenant middleware; each `db` statement pipelines `BEGIN; set_config('app.org_id'); …; COMMIT` on a reserved connection (one round trip, no measurable overhead locally); `systemDb` / `DATABASE_URL_SYSTEM`; roles `atsiq_app` / `atsiq_system` / `atsiq_readonly` (migration 0138)
+- [x] M2a: policies generated from the drizzle schema (`bun run rls:gen`, 143 tables + `org_pool_shares`; platform vocabulary readable by all) into `drizzle/rls/{enforce,shadow,off}.sql`; CI checks they are current and proves isolation as `atsiq_app` (`scripts/rls-enforce.test.ts`); `RLS_SHADOW=<file>` records unscoped tenant statements; `withOrg` starts lazy queries inside the scope
+- [x] M2b: every entry point outside tenant middleware is scoped: `withSystem` for cron/public/auth/hosted API paths, platform admin, membership lookups, 28 token-gated public functions, invitations and organisation creation, consortium pool reads and the voice worker; sign-in-only functions use `requireIdentityInOrg` (allow-list in docs/security/rls-design.md §2b)
+- [x] M3 (code): migration 0139 enables RLS (not forced — the owner runs migrations and the system pool) on 143 tables + `org_pool_shares` and repeats the role grants; CI coverage check (`scripts/check-rls-coverage.ts`) and isolation test on the migrated database; Helm `postgres.appRole` creates `atsiq_app` as a CNPG managed role; runbook `docs/security/rls-cutover.md`
+- [x] M4: public link functions run in the link's organisation (`linkScope`, `src/server/link-scope.ts`); each agent run and outbox email runs in its own organisation; CI allow-list for `withSystem` / `systemDb` (`scripts/check-system-scope.ts`)
+- [ ] M4 follow-up: narrow the remaining cron loops (CV processing, distribution, syncs, screening prep, board polling, inbox) to `withOrg(row.orgId)`
+- [ ] M3 (prod): create the `atsiq_app` secret, enable `postgres.appRole`, migrate, switch `DATABASE_URL` to `atsiq_app`
+- [ ] M4: coverage CI check, `systemDb` import lint
+
 ## Interviews from the hiring desk chat (2026-12-10)
 
 - Shipped: the chat answers when a round is, moves it (time, lead, panel) with the person's reason, records a round that did not happen, and cancels — through the Interviews page's cores. Forward hiring decisions followed the same day (select / next round / hold / reject, by the people who decide).

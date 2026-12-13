@@ -73,6 +73,11 @@ postgres:
   instances: 2
   maxSyncReplicas: 1
   dbName: scouts
+  # Tenant role for row-level security (docs/security/rls-cutover.md). Off
+  # until the cutover; the secret needs username=atsiq_app + password.
+  appRole:
+    enabled: false
+    secret: ats-agent-db-app
   dbOwner: scouts
   ownerSecret: ats-agent-db-owner # username=scouts, password=<generated>
   storage:

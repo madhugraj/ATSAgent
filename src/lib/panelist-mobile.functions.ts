@@ -4,12 +4,14 @@
  * rate-limited per caller (src/server.ts covers all server-fn RPCs), and only
  * their first name, the organisation and the last four digits are returned.
  */
+import { linkScope } from "./auth.middleware";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 const Token = z.string().regex(/^[a-f0-9]{64}$/, "This link is not valid.");
 
 export const getPanelistMobile = createServerFn({ method: "GET" })
+  .middleware([linkScope("panelistMobile")])
   .validator((d: unknown) => z.object({ token: Token }).parse(d))
   .handler(async ({ data }) => {
     const { publicMobileAsk } = await import("./panelist-mobile.server");
@@ -19,6 +21,7 @@ export const getPanelistMobile = createServerFn({ method: "GET" })
   });
 
 export const savePanelistMobile = createServerFn({ method: "POST" })
+  .middleware([linkScope("panelistMobile")])
   .validator((d: unknown) =>
     z
       .object({
