@@ -6,7 +6,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { requireOrg, systemScope } from "./auth.middleware";
+import { requireOrg, linkScope } from "./auth.middleware";
 import type { Declared } from "./document-checks";
 import { requireCapability } from "./capabilities.server";
 
@@ -15,7 +15,7 @@ const Token = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) });
 /* ------------------------------------------------------------ candidate (public) */
 
 export const getUploadPage = createServerFn({ method: "GET" })
-  .middleware([systemScope])
+  .middleware([linkScope("upload")])
   .validator((d: unknown) => Token.parse(d))
   .handler(async ({ data }) => {
     const { publicUploadView } = await import("./document-upload.server");
@@ -23,7 +23,7 @@ export const getUploadPage = createServerFn({ method: "GET" })
   });
 
 export const uploadWithLink = createServerFn({ method: "POST" })
-  .middleware([systemScope])
+  .middleware([linkScope("upload")])
   .validator((d: unknown) =>
     Token.extend({
       docType: z.string().min(2).max(60),
@@ -64,7 +64,7 @@ export const uploadWithLink = createServerFn({ method: "POST" })
   });
 
 export const consentWithLink = createServerFn({ method: "POST" })
-  .middleware([systemScope])
+  .middleware([linkScope("upload")])
   .validator((d: unknown) => Token.extend({ agree: z.literal(true) }).parse(d))
   .handler(async ({ data }) => {
     const { publicConsent } = await import("./document-upload.server");
@@ -73,7 +73,7 @@ export const consentWithLink = createServerFn({ method: "POST" })
 
 const Month = z.string().regex(/^\d{4}-\d{2}$/);
 export const declareWithLink = createServerFn({ method: "POST" })
-  .middleware([systemScope])
+  .middleware([linkScope("upload")])
   .validator((d: unknown) =>
     Token.extend({
       noExperience: z.boolean().default(false),
@@ -119,7 +119,7 @@ export const declareWithLink = createServerFn({ method: "POST" })
   });
 
 export const submitWithLink = createServerFn({ method: "POST" })
-  .middleware([systemScope])
+  .middleware([linkScope("upload")])
   .validator((d: unknown) => Token.extend({ attest: z.literal(true) }).parse(d))
   .handler(async ({ data }) => {
     const { publicSubmit } = await import("./document-upload.server");

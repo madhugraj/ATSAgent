@@ -61,6 +61,7 @@ jobs:
         run: |
           bun scripts/gen-rls-policies.ts --check
           bun scripts/check-rls-coverage.ts
+          bun scripts/check-system-scope.ts
           RLS_DB="${DATABASE_URL%/*}/atsiq_rls"
           psql "$DATABASE_URL" -qc "create database atsiq_rls"
           DATABASE_URL="$RLS_DB" bun scripts/migrate-pg.mjs

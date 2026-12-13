@@ -36,7 +36,8 @@ We credit reporters in release notes on request.
   `DATABASE_URL_SYSTEM`) and `atsiq_readonly` exist from migration 0138. Policies are generated
   from the schema (`scripts/gen-rls-policies.ts` → `drizzle/rls/enforce.sql`) and CI proves they
   isolate tenants for `atsiq_app`, and every entry point runs inside `withOrg` or an allow-listed `withSystem` scope
-  (`docs/security/rls-design.md` §2b). Migration 0139 enables RLS (not forced) on every tenant table, and CI
+  (`docs/security/rls-design.md` §2b, enforced in CI by `scripts/check-system-scope.ts`); public
+  link functions, agent runs and outbound email run inside the one organisation they belong to. Migration 0139 enables RLS (not forced) on every tenant table, and CI
   fails when a tenant table lacks it (`scripts/check-rls-coverage.ts`). Postgres enforces isolation once
   `DATABASE_URL` connects as `atsiq_app` (`docs/security/rls-cutover.md`); the table owner, used for
   migrations and `DATABASE_URL_SYSTEM`, is not filtered.

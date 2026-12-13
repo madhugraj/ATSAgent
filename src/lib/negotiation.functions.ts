@@ -5,7 +5,7 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { assertRole, requireOrg, systemScope } from "./auth.middleware";
+import { assertRole, requireOrg, linkScope } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 
 /** What an AI pay call may explain (validated again in the request core). */
@@ -25,7 +25,7 @@ const CallBriefInput = z.object({
 const Token = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) });
 
 export const getNegotiationPage = createServerFn({ method: "GET" })
-  .middleware([systemScope])
+  .middleware([linkScope("negotiation")])
   .validator((d: unknown) => Token.parse(d))
   .handler(async ({ data }) => {
     const { publicNegotiationView } = await import("./negotiation.server");
@@ -33,7 +33,7 @@ export const getNegotiationPage = createServerFn({ method: "GET" })
   });
 
 export const answerNegotiationPage = createServerFn({ method: "POST" })
-  .middleware([systemScope])
+  .middleware([linkScope("negotiation")])
   .validator((d: unknown) => Token.extend({ answer: z.unknown() }).parse(d))
   .handler(async ({ data }) => {
     const { answerNegotiation, AnswerInput } = await import("./negotiation.server");

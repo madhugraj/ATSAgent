@@ -6,6 +6,7 @@
  * retries + backoff. Per-org toggles live in email_settings (defaults = all on).
  * Server-only.
  */
+import { withOrg } from "../server/org-scope";
 import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 
 import { db } from "../server/db";
@@ -482,38 +483,40 @@ export async function processEmailOutbox(opts: { max?: number } = {}): Promise<O
 
   const counts: OutboxRunCounts = { sent: 0, suppressed: 0, failed: 0, deferred: 0 };
 
-  for (const row of claimed) {
-    try {
-      await sendTemplateEmail(row.templateName, row.toEmail, {
-        templateData: row.templateData,
-        idempotencyKey: `outbox:${row.id}`,
-        orgId: row.orgId,
-        ...(row.replyTo ? { replyTo: row.replyTo } : {}),
-        ...(row.attachments.length ? { attachments: row.attachments } : {}),
-      });
-      await db
-        .update(emailOutbox)
-        .set({ status: "sent", sentAt: new Date(), lastError: null })
-        .where(eq(emailOutbox.id, row.id));
-      counts.sent++;
-    } catch (e) {
-      const attempts = row.attempts + 1;
-      const isFinal = attempts >= MAX_ATTEMPTS;
-      await db
-        .update(emailOutbox)
-        .set({
-          attempts,
-          lastError: (e instanceof Error ? e.message : String(e)).slice(0, 500),
-          status: isFinal ? "failed" : "queued",
-          ...(isFinal
-            ? {}
-            : { availableAt: new Date(Date.now() + Math.min(2 ** attempts, 60) * 60_000) }),
-        })
-        .where(eq(emailOutbox.id, row.id));
-      if (isFinal) counts.failed++;
-      else counts.deferred++;
-    }
-  }
+  // Row-level security: each email is sent inside its own organisation.
+  for (const row of claimed)
+    await withOrg(row.orgId, async () => {
+      try {
+        await sendTemplateEmail(row.templateName, row.toEmail, {
+          templateData: row.templateData,
+          idempotencyKey: `outbox:${row.id}`,
+          orgId: row.orgId,
+          ...(row.replyTo ? { replyTo: row.replyTo } : {}),
+          ...(row.attachments.length ? { attachments: row.attachments } : {}),
+        });
+        await db
+          .update(emailOutbox)
+          .set({ status: "sent", sentAt: new Date(), lastError: null })
+          .where(eq(emailOutbox.id, row.id));
+        counts.sent++;
+      } catch (e) {
+        const attempts = row.attempts + 1;
+        const isFinal = attempts >= MAX_ATTEMPTS;
+        await db
+          .update(emailOutbox)
+          .set({
+            attempts,
+            lastError: (e instanceof Error ? e.message : String(e)).slice(0, 500),
+            status: isFinal ? "failed" : "queued",
+            ...(isFinal
+              ? {}
+              : { availableAt: new Date(Date.now() + Math.min(2 ** attempts, 60) * 60_000) }),
+          })
+          .where(eq(emailOutbox.id, row.id));
+        if (isFinal) counts.failed++;
+        else counts.deferred++;
+      }
+    });
 
   return counts;
 }

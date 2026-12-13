@@ -14,6 +14,7 @@
  *  - third-party text in tool output is fenced with untrusted();
  *  - every write/external action and every human decision is audited.
  */
+import { withOrg } from "../org-scope";
 import { money } from "@/lib/money";
 import { candidateVisible, diffSections } from "@/lib/org-profile";
 import type { OrgProfileItemRow } from "@db/schema";
@@ -1911,7 +1912,8 @@ export async function runAgentTick(
       const outcome = await withRequestContext(runTraceContext(scoped.traceId), () =>
         agentRunScope.run(
           { runId: scoped.id, orgId: scoped.orgId, agentType: scoped.agentType },
-          () => driveRun(scoped),
+          // Row-level security: the run sees only its own organisation.
+          () => withOrg(scoped.orgId, () => driveRun(scoped)),
         ),
       ).catch(async (e: unknown) => {
         runLog.error("agent.run.crashed", { error: e instanceof Error ? e : String(e) });

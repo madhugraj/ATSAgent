@@ -8,8 +8,9 @@
   Row-level security is being rolled out behind it (docs/security/rls-design.md):
   the middleware runs handlers inside `withOrg` (src/server/org-scope.ts) so
   `db` statements carry `app.org_id`; cross-organisation work runs as the system role
-  (`withSystem`, allow-listed in docs/security/rls-design.md §2b — never
-  add a call site without adding it there). Policies are generated from the schema — after adding an `org_id`
+  (`withSystem`, allow-listed in docs/security/rls-design.md §2b and
+  scripts/check-system-scope.ts — CI fails on a new call site; prefer
+  `withOrg(row.orgId)`, and `linkScope(kind)` for public token functions). Policies are generated from the schema — after adding an `org_id`
   table run `bun run rls:gen` (CI fails on stale policies) and add a migration
   enabling RLS + its `tenant_isolation` policy (block from drizzle/rls/policies.sql;
   CI runs scripts/check-rls-coverage.ts). Postgres enforces it only where

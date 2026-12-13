@@ -88,24 +88,27 @@ RLS-bypassing pool for the call chain; the innermost scope wins, so tenant
 middleware inside it narrows back to `withOrg`. Statements with neither scope
 see no tenant rows once policies are enforced. The only call sites:
 
-| Where                                                                 | Why                                                                                                                  |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `server.ts`: `/api/public/*`, `/api/auth/*`                           | cron-driven workers (agent tick, outbox, CV processing, syncs), OAuth callbacks, sign-in — no organisation known yet |
-| `server.ts`: `/api/agents/*`, `/api/mcp`, `/api/workflows/*`          | hosted API: the key names the organisation                                                                           |
-| `requirePlatformAdmin`                                                | platform administration is cross-organisation                                                                        |
-| `activeOrgOf`                                                         | memberships are looked up by user before an org is known                                                             |
-| `systemScope` middleware (28 token-gated public functions)            | candidate, panelist, offer, upload links: the token names the record; handlers keep their token and expiry checks    |
-| `claimInvite`, `createOrganization`, the invitation lookup in `myOrg` | joining or creating another organisation                                                                             |
-| shared-pool reads (`pool-list.server.ts`, `queries.functions.ts`)     | consortium shares; the share's scope stays enforced in the app                                                       |
-| voice worker process                                                  | claims due calls across organisations                                                                                |
+| Where                                                                                                   | Why                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server.ts`: `/api/public/*`, `/api/auth/*`                                                             | cron-driven workers (agent tick, outbox, CV processing, syncs), OAuth callbacks, sign-in — no organisation known yet                                         |
+| `server.ts`: `/api/agents/*`, `/api/mcp`, `/api/workflows/*`                                            | hosted API: the key names the organisation                                                                                                                   |
+| `requirePlatformAdmin`                                                                                  | platform administration is cross-organisation                                                                                                                |
+| `activeOrgOf`                                                                                           | memberships are looked up by user before an org is known                                                                                                     |
+| `link-scope.ts` `linkOrg` (M4)                                                                          | resolves a public link token (or careers-page requisition id) to its organisation; the handler then runs in `withOrg` (`linkScope` middleware, 28 functions) |
+| `claimInvite`, `createOrganization`, the invitation lookup in `myOrg`                                   | joining or creating another organisation                                                                                                                     |
+| shared-pool reads (`pool-list.server.ts`, `queries.functions.ts`)                                       | consortium shares; the share's scope stays enforced in the app                                                                                               |
+| cron routes not yet narrowed (CV processing, distribution, syncs, screening prep, board polling, inbox) | inside `/api/public`; agent runs and the email outbox already run each item in `withOrg(row.orgId)` (M4)                                                     |
+| voice worker process                                                                                    | claims due calls across organisations                                                                                                                        |
 
 Sign-in-only functions (organisation, collaboration, notifications, catalogue,
 ontology, ROI) use `requireIdentityInOrg`: scoped to the caller's own
 organisation when they have one, no scope otherwise.
 
-Follow-up (M4): narrow worker and token paths from system scope to
-`withOrg(row.orgId)` once each has resolved its record, and lint that
-`withSystem` appears only at these sites.
+M4 (as built): public link functions run in the link's organisation; each
+agent run and each outbox email runs in `withOrg(row.orgId)`;
+`scripts/check-system-scope.ts` (CI) fails when `withSystem(` appears outside
+this table or `systemDb` outside `db.ts`. Follow-up: narrow the remaining
+cron loops the same way.
 
 ### 3. Policies
 

@@ -14,6 +14,7 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import { emailVerified } from "../server/claims";
 import { db } from "../server/db";
+import { linkOrg, type LinkKind } from "../server/link-scope";
 import { withOrg, withSystem } from "../server/org-scope";
 import { orgMembers, platformAdmins, userRoles } from "@db/schema";
 
@@ -154,13 +155,15 @@ export const requireIdentity = createMiddleware({ type: "function" }).server(asy
 });
 
 /**
- * Token-gated public pages (candidate, panelist and offer links): the token,
- * not a session, names the record, so they run as system work and each
- * handler keeps its own token and expiry checks.
+ * Public link functions: run inside the organisation the link's token (or the
+ * careers-page requisition id) belongs to. An unknown token runs with no
+ * scope, so the handler finds nothing and refuses as before.
  */
-export const systemScope = createMiddleware({ type: "function" }).server(({ next }) =>
-  withSystem(() => next()),
-);
+export const linkScope = (kind: LinkKind) =>
+  createMiddleware({ type: "function" }).server(async ({ next, data }) => {
+    const orgId = await linkOrg(kind, data);
+    return orgId ? withOrg(orgId, () => next()) : next();
+  });
 
 /**
  * Authn, scoped to the caller's own organisation when they have one, without
