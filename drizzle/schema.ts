@@ -32,7 +32,39 @@ import {
   uuid,
   real,
   vector,
+  customType,
 } from "drizzle-orm/pg-core";
+import { decryptField, encryptField, isEncryptedField } from "../src/server/crypto";
+
+/**
+ * Sensitive personal columns, AES-256-GCM encrypted at rest (DPDP Act s.8(5);
+ * src/server/crypto.ts). The database column keeps its type — an encrypted
+ * JSON value is stored as a JSON string — and drizzle encrypts on write and
+ * decrypts on read, so callers see plain values. Never filter or index on
+ * these in SQL; legacy plaintext rows read as before.
+ */
+const encryptedText = customType<{ data: string; driverData: string }>({
+  dataType: () => "text",
+  toDriver: (v) => encryptField(v),
+  fromDriver: (v) => decryptField(v) ?? "",
+});
+const encryptedJson = customType<{ data: unknown; driverData: unknown }>({
+  dataType: () => "jsonb",
+  toDriver: (v) => JSON.stringify(encryptField(JSON.stringify(v))),
+  fromDriver: (v) => {
+    let raw: unknown = v;
+    if (typeof v === "string" && !isEncryptedField(v)) {
+      try {
+        raw = JSON.parse(v) as unknown;
+      } catch {
+        raw = v;
+      }
+    }
+    if (!isEncryptedField(raw)) return raw;
+    const plain = decryptField(raw);
+    return plain == null ? null : (JSON.parse(plain) as unknown);
+  },
+});
 
 /* ------------------------------------------------------------------ enums */
 
@@ -3026,8 +3058,8 @@ export const onboardingDocuments = pgTable(
     source: text("source").notNull().default("upload"),
     inboxMessageId: uuid("inbox_message_id"),
     /** Text the agent read out of the file, kept for reviewer transparency. */
-    extractedText: text("extracted_text"),
-    extracted: jsonb("extracted"),
+    extractedText: encryptedText("extracted_text"),
+    extracted: encryptedJson("extracted"),
     /** pending | extracted | failed */
     extractionStatus: text("extraction_status").notNull().default("pending"),
     extractionNote: text("extraction_note"),
@@ -3039,7 +3071,7 @@ export const onboardingDocuments = pgTable(
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     uploadedBy: uuid("uploaded_by"),
     /** What the candidate typed with the upload (0135); ID numbers masked to the last four. */
-    declared: jsonb("declared"),
+    declared: encryptedJson("declared"),
     /** Typed vs document vs our records (src/lib/document-checks.ts). */
     checks: jsonb("checks"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -3072,12 +3104,12 @@ export const onboardingDeclarations = pgTable(
       .references(() => candidates.id, { onDelete: "cascade" }),
     consentAt: timestamp("consent_at", { withTimezone: true }),
     consentVersion: text("consent_version"),
-    experience: jsonb("experience"),
-    pay: jsonb("pay"),
+    experience: encryptedJson("experience"),
+    pay: encryptedJson("pay"),
     checks: jsonb("checks"),
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
     /** Highest education as typed (level, degree, field, institution, years). */
-    education: jsonb("education"),
+    education: encryptedJson("education"),
     /** Signed declaration that everything given is true (0137). */
     attestedAt: timestamp("attested_at", { withTimezone: true }),
     attestationVersion: text("attestation_version"),

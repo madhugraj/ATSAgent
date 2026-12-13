@@ -899,8 +899,8 @@ erDiagram
     text content_type "nullable"
     text source
     uuid inbox_message_id "nullable"
-    text extracted_text "nullable"
-    jsonb extracted "nullable"
+    encryptedText extracted_text "nullable"
+    encryptedJson extracted "nullable"
     text extraction_status
     text extraction_note "nullable"
     text model "nullable"
@@ -909,7 +909,7 @@ erDiagram
     uuid reviewed_by "nullable"
     timestamptz reviewed_at "nullable"
     uuid uploaded_by "nullable"
-    jsonb declared "nullable"
+    encryptedJson declared "nullable"
     jsonb checks "nullable"
     timestamptz created_at
   }
