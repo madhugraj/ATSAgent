@@ -13,6 +13,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { db } from "../server/db";
+import { withSystem } from "../server/org-scope";
 import {
   aiInterviews,
   candidateNotes,
@@ -276,27 +277,33 @@ export const globalSearch = createServerFn({ method: "POST" })
       .orderBy(desc(candidates.createdAt))
       .limit(8);
     const fullRows = fullOwners.length
-      ? await db
-          .select(slim)
-          .from(candidates)
-          .where(and(sharedFrom(fullOwners), or(visibleMatch, emailMatch)))
-          .orderBy(desc(candidates.createdAt))
-          .limit(8)
+      ? // Consortium pool: another organisation's rows, scope enforced above.
+        await withSystem(() =>
+          db
+            .select(slim)
+            .from(candidates)
+            .where(and(sharedFrom(fullOwners), or(visibleMatch, emailMatch)))
+            .orderBy(desc(candidates.createdAt))
+            .limit(8),
+        )
       : [];
     // Redacted partners: match on name/location only — never email.
     const redactedRows = redactedOwners.length
-      ? await db
-          .select({
-            id: candidates.id,
-            fullName: candidates.fullName,
-            email: sql<string | null>`null`,
-            location: candidates.location,
-            experienceYears: candidates.experienceYears,
-          })
-          .from(candidates)
-          .where(and(sharedFrom(redactedOwners), visibleMatch))
-          .orderBy(desc(candidates.createdAt))
-          .limit(8)
+      ? // Consortium pool: another organisation's rows, scope enforced above.
+        await withSystem(() =>
+          db
+            .select({
+              id: candidates.id,
+              fullName: candidates.fullName,
+              email: sql<string | null>`null`,
+              location: candidates.location,
+              experienceYears: candidates.experienceYears,
+            })
+            .from(candidates)
+            .where(and(sharedFrom(redactedOwners), visibleMatch))
+            .orderBy(desc(candidates.createdAt))
+            .limit(8),
+        )
       : [];
 
     const rank = (r: { fullName: string | null; own: boolean }) => {

@@ -28,8 +28,19 @@ We credit reporters in release notes on request.
   account menu hides the option and the change/reset endpoints refuse it.
 - Authorization contract: every tenant-scoped server function uses `requireOrg`, `requireRole`,
   `requireOrgOwner` or `requirePlatformAdmin`, and every query carries an explicit `orgId`
-  predicate. There is no database row-level-security fallback; server middleware and query scope
-  are the mandatory tenant boundary.
+  predicate. Server middleware and query scope are the mandatory tenant boundary. Row-level
+  security is being added as a fail-closed backstop (`docs/security/rls-design.md`): the tenant
+  middleware runs each handler inside `withOrg` (`src/server/org-scope.ts`), and every statement
+  then runs in a short transaction that sets the transaction-local `app.org_id`. Database roles
+  `atsiq_app` (tenant, subject to RLS), `atsiq_system` (cross-organisation workers, bypasses RLS,
+  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` exist from migration 0138. Policies are generated
+  from the schema (`scripts/gen-rls-policies.ts` → `drizzle/rls/enforce.sql`) and CI proves they
+  isolate tenants for `atsiq_app`, and every entry point runs inside `withOrg` or an allow-listed `withSystem` scope
+  (`docs/security/rls-design.md` §2b, enforced in CI by `scripts/check-system-scope.ts`); public
+  link functions, agent runs and outbound email run inside the one organisation they belong to. Migration 0139 enables RLS (not forced) on every tenant table, and CI
+  fails when a tenant table lacks it (`scripts/check-rls-coverage.ts`). Postgres enforces isolation once
+  `DATABASE_URL` connects as `atsiq_app` (`docs/security/rls-cutover.md`); the table owner, used for
+  migrations and `DATABASE_URL_SYSTEM`, is not filtered.
 - Roles are stored in a separate membership-role table. Platform administration is a separate,
   server-validated allowlist and is never inferred from browser storage.
 - Candidate merges (candidate identity, `src/server/candidates/identity.server.ts`) are

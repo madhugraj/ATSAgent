@@ -15,6 +15,7 @@ process.env["AGENT_INLINE_KICK"] = "0";
 
 import { env, sipConfigured } from "../env";
 import { log } from "../log";
+import { withSystem } from "../org-scope";
 import { runScreeningCall } from "./call-session.server";
 import { claimDueCalls, recoverStuckCalls } from "./dispatcher.server";
 import { beat } from "./settings.server";
@@ -84,4 +85,6 @@ async function main() {
   process.on("SIGINT", () => void stop("SIGINT"));
 }
 
-void main();
+// The worker claims due calls across organisations: system work under row-level
+// security (docs/security/rls-design.md). Its timers inherit the scope.
+void withSystem(() => main());

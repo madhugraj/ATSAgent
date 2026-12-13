@@ -2,7 +2,8 @@ import { and, eq, ilike, isNull, sql } from "drizzle-orm";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { assertNotPanelOnly, requireIdentity, type AppRole } from "@/lib/auth.middleware";
+import { withSystem } from "@/server/org-scope";
+import { assertNotPanelOnly, type AppRole, requireIdentityInOrg } from "@/lib/auth.middleware";
 import { db } from "../server/db";
 import { emailVerified } from "../server/claims";
 import { departments, masterItems, orgMembers, organizations, userRoles } from "@db/schema";
@@ -152,7 +153,7 @@ function orgRowToOrganization(o: typeof organizations.$inferSelect): Organizatio
  * never mutates state.
  */
 export const myOrg = createServerFn({ method: "GET" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .handler(async ({ context }): Promise<MyOrg> => {
     const [member] = await db
       .select({
@@ -171,19 +172,22 @@ export const myOrg = createServerFn({ method: "GET" })
       const verified = emailVerified(context.claims as Record<string, unknown> | undefined);
       const [inv] =
         email && verified
-          ? await db
-              .select({ orgName: organizations.name, role: orgMembers.invitedRole })
-              .from(orgMembers)
-              .innerJoin(organizations, eq(organizations.id, orgMembers.orgId))
-              .where(
-                and(
-                  ilike(orgMembers.email, email),
-                  isNull(orgMembers.userId),
-                  eq(organizations.status, "active"),
-                ),
-              )
-              .orderBy(orgMembers.createdAt)
-              .limit(1)
+          ? // Another organisation's invitation: read as system work.
+            await withSystem(() =>
+              db
+                .select({ orgName: organizations.name, role: orgMembers.invitedRole })
+                .from(orgMembers)
+                .innerJoin(organizations, eq(organizations.id, orgMembers.orgId))
+                .where(
+                  and(
+                    ilike(orgMembers.email, email),
+                    isNull(orgMembers.userId),
+                    eq(organizations.status, "active"),
+                  ),
+                )
+                .orderBy(orgMembers.createdAt)
+                .limit(1),
+            )
           : [];
       return {
         org: null,
@@ -223,55 +227,58 @@ export const myOrg = createServerFn({ method: "GET" })
  * cannot ride a session.)
  */
 export const claimInvite = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
-  .handler(async ({ context }) => {
-    const email = (context.claims?.email as string | undefined)?.toLowerCase();
-    if (!email) throw new Error("Your account has no email address.");
-    if (!emailVerified(context.claims as Record<string, unknown> | undefined))
-      throw new Error("Confirm your email address first.");
+  .middleware([requireIdentityInOrg])
+  .handler(({ context }) =>
+    // Joins or creates another organisation: no tenant scope applies yet.
+    withSystem(async () => {
+      const email = (context.claims?.email as string | undefined)?.toLowerCase();
+      if (!email) throw new Error("Your account has no email address.");
+      if (!emailVerified(context.claims as Record<string, unknown> | undefined))
+        throw new Error("Confirm your email address first.");
 
-    const [invite] = await db
-      .select({ id: orgMembers.id, orgId: orgMembers.orgId, invitedRole: orgMembers.invitedRole })
-      .from(orgMembers)
-      .where(and(ilike(orgMembers.email, email), isNull(orgMembers.userId)))
-      .orderBy(orgMembers.createdAt)
-      .limit(1);
-    if (!invite) throw new Error("No pending invitation was found for your email address.");
+      const [invite] = await db
+        .select({ id: orgMembers.id, orgId: orgMembers.orgId, invitedRole: orgMembers.invitedRole })
+        .from(orgMembers)
+        .where(and(ilike(orgMembers.email, email), isNull(orgMembers.userId)))
+        .orderBy(orgMembers.createdAt)
+        .limit(1);
+      if (!invite) throw new Error("No pending invitation was found for your email address.");
 
-    const [inviteOrg] = await db
-      .select({ status: organizations.status })
-      .from(organizations)
-      .where(eq(organizations.id, invite.orgId))
-      .limit(1);
-    if ((inviteOrg?.status ?? "active") !== "active") {
-      throw new Error("This organisation is not approved yet — try again once it is live.");
-    }
+      const [inviteOrg] = await db
+        .select({ status: organizations.status })
+        .from(organizations)
+        .where(eq(organizations.id, invite.orgId))
+        .limit(1);
+      if ((inviteOrg?.status ?? "active") !== "active") {
+        throw new Error("This organisation is not approved yet — try again once it is live.");
+      }
 
-    // `user_id is null` guard makes the claim single-use under races.
-    const claimed = await db
-      .update(orgMembers)
-      .set({ userId: context.userId, status: "active", joinedAt: new Date() })
-      .where(and(eq(orgMembers.id, invite.id), isNull(orgMembers.userId)))
-      .returning({ id: orgMembers.id });
-    if (!claimed.length) throw new Error("That invitation has already been claimed.");
+      // `user_id is null` guard makes the claim single-use under races.
+      const claimed = await db
+        .update(orgMembers)
+        .set({ userId: context.userId, status: "active", joinedAt: new Date() })
+        .where(and(eq(orgMembers.id, invite.id), isNull(orgMembers.userId)))
+        .returning({ id: orgMembers.id });
+      if (!claimed.length) throw new Error("That invitation has already been claimed.");
 
-    if (invite.invitedRole) {
-      await db
-        .insert(userRoles)
-        .values({ userId: context.userId, role: invite.invitedRole, orgId: invite.orgId });
-    }
-    const { writeAudit } = await import("../server/audit");
-    await writeAudit({
-      actor: email,
-      actorUserId: context.userId,
-      orgId: invite.orgId,
-      action: "member.joined",
-      entityType: "org_member",
-      entityId: invite.id,
-      detail: { role: invite.invitedRole },
-    });
-    return { ok: true, orgId: invite.orgId };
-  });
+      if (invite.invitedRole) {
+        await db
+          .insert(userRoles)
+          .values({ userId: context.userId, role: invite.invitedRole, orgId: invite.orgId });
+      }
+      const { writeAudit } = await import("../server/audit");
+      await writeAudit({
+        actor: email,
+        actorUserId: context.userId,
+        orgId: invite.orgId,
+        action: "member.joined",
+        entityType: "org_member",
+        entityId: invite.id,
+        detail: { role: invite.invitedRole },
+      });
+      return { ok: true, orgId: invite.orgId };
+    }),
+  );
 
 export const CreateInput = z.object({
   name: z.string().trim().min(2).max(120),
@@ -312,164 +319,167 @@ export const CreateInput = z.object({
  * departments and locations are seeded, and colleagues are invited by email.
  */
 export const createOrganization = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((data: unknown) => CreateInput.parse(data))
-  .handler(async ({ data, context }) => {
-    const email = (context.claims?.email as string | undefined) ?? `${context.userId}@user`;
+  .handler(({ data, context }) =>
+    // Joins or creates another organisation: no tenant scope applies yet.
+    withSystem(async () => {
+      const email = (context.claims?.email as string | undefined) ?? `${context.userId}@user`;
 
-    // Only a verified corporate mailbox can register a tenant: the address must be
-    // confirmed by the auth service and must not be a personal or disposable domain.
-    // Fail closed when neither marker is present — absence is not verification.
-    if (!emailVerified(context.claims as Record<string, unknown> | undefined))
-      throw new Error("Confirm your work email address before registering an organisation.");
-    const problem = workEmailProblem(email);
-    if (problem) throw new Error(problem);
+      // Only a verified corporate mailbox can register a tenant: the address must be
+      // confirmed by the auth service and must not be a personal or disposable domain.
+      // Fail closed when neither marker is present — absence is not verification.
+      if (!emailVerified(context.claims as Record<string, unknown> | undefined))
+        throw new Error("Confirm your work email address before registering an organisation.");
+      const problem = workEmailProblem(email);
+      if (problem) throw new Error(problem);
 
-    // The agreement must be the current version before anything is created.
-    const agreements = await import("../server/org-agreements.server");
-    agreements.assertCurrentVersions(data.agreement.versions);
+      // The agreement must be the current version before anything is created.
+      const agreements = await import("../server/org-agreements.server");
+      agreements.assertCurrentVersions(data.agreement.versions);
 
-    const [existing] = await db
-      .select({ orgId: orgMembers.orgId })
-      .from(orgMembers)
-      .where(and(eq(orgMembers.userId, context.userId), eq(orgMembers.status, "active")))
-      .limit(1);
-    if (existing) throw new Error("You already belong to an organisation.");
+      const [existing] = await db
+        .select({ orgId: orgMembers.orgId })
+        .from(orgMembers)
+        .where(and(eq(orgMembers.userId, context.userId), eq(orgMembers.status, "active")))
+        .limit(1);
+      if (existing) throw new Error("You already belong to an organisation.");
 
-    // One company domain = one tenant. Every subdomain of the same company
-    // (abc.as.com, sdf.as.com) collapses to the same registrable domain, so a
-    // second registration is refused and the person must be invited instead.
-    const companyDomain = registrableDomain(email);
-    const [claimed] = await db
-      .select({ id: organizations.id, name: organizations.name, status: organizations.status })
-      .from(organizations)
-      .where(
-        and(
-          eq(organizations.emailDomain, companyDomain),
-          sql`${organizations.status} in ('pending', 'active')`,
-        ),
-      )
-      .limit(1);
-    if (claimed)
-      throw new Error(
-        claimed.status === "pending"
-          ? `${companyDomain} is already registered as "${claimed.name}" and is awaiting platform approval. Ask that organisation's owner to invite you instead.`
-          : `${companyDomain} already has an organisation on ATSIQ ("${claimed.name}"). Ask its owner to invite you from Users, roles & access control.`,
-      );
-
-    // The tenant's own careers address: yavar.ai -> yavar@careers.atsiq.yavar.ai
-    const { uniqueInboxSlug } = await import("../server/org-setup.server");
-    const inboxSlug = await uniqueInboxSlug(companyDomain, data.name);
-
-    const [org] = await db
-      .insert(organizations)
-      .values({
-        emailDomain: companyDomain,
-        name: data.name.trim(),
-        slug: slugify(data.name),
-        inboxSlug,
-        legalName: data.legalName.trim() || null,
-        industry: data.industry.trim() || null,
-        hqCountry: data.hqCountry.trim() || null,
-        hqCity: data.hqCity.trim() || null,
-        employeeBand: data.employeeBand.trim() || null,
-        currency: data.currency.trim() || "INR",
-        fiscalYearStartMonth: data.fiscalYearStartMonth,
-        careersEmail: data.careersEmail.trim() || null,
-        onboardingStep: "pending_approval",
-        onboardedAt: null,
-        // Every new tenant waits for a platform super admin to approve it.
-        status: "pending",
-        createdBy: context.userId,
-      })
-      .returning({ id: organizations.id, name: organizations.name });
-    if (!org) throw new Error("The organisation could not be created.");
-    // Agents are locked until the platform grants them (approval grants the standard set).
-    // If that fails the organisation must not exist unenforced: remove it.
-    try {
-      await (await import("../server/agents/grants.server")).startEnforcing(org.id);
-    } catch (e) {
-      await db.delete(organizations).where(eq(organizations.id, org.id));
-      throw e;
-    }
-
-    // The Integrations page reads this org's own provider rows — seed them
-    // now so a new tenant never opens an empty page. Best-effort by design.
-    void (await import("../server/integration-seeds.server")).seedSourceIntegrations(org.id);
-
-    await db.insert(orgMembers).values({
-      orgId: org.id,
-      userId: context.userId,
-      email,
-      fullName: data.agreement.signatoryName.trim(),
-      title: data.agreement.signatoryTitle.trim(),
-      status: "active",
-      isOwner: true,
-      joinedAt: new Date(),
-    });
-    await db
-      .insert(userRoles)
-      .values({ userId: context.userId, role: "president_cbo", orgId: org.id });
-
-    const { getRequest } = await import("@tanstack/react-start/server");
-    const { clientIp } = await import("../server/client-ip");
-    const request = getRequest();
-    await agreements.recordAgreementAcceptance({
-      orgId: org.id,
-      userId: context.userId,
-      email,
-      acceptance: data.agreement,
-      ipHash: agreements.hashIp(request ? clientIp(request) : null),
-    });
-
-    const departmentsToCreate = data.departments.filter((d) => d.name.trim());
-    if (departmentsToCreate.length) {
-      await db.insert(departments).values(
-        departmentsToCreate.map((d) => ({
-          orgId: org.id,
-          name: d.name.trim(),
-          headName: d.headName.trim() || null,
-        })),
-      );
-    }
-
-    const locations = data.locations.map((l) => l.trim()).filter(Boolean);
-    if (locations.length) {
-      await db
-        .insert(masterItems)
-        .values(
-          locations.map((name, i) => ({ orgId: org.id, kind: "location", name, sortOrder: i })),
+      // One company domain = one tenant. Every subdomain of the same company
+      // (abc.as.com, sdf.as.com) collapses to the same registrable domain, so a
+      // second registration is refused and the person must be invited instead.
+      const companyDomain = registrableDomain(email);
+      const [claimed] = await db
+        .select({ id: organizations.id, name: organizations.name, status: organizations.status })
+        .from(organizations)
+        .where(
+          and(
+            eq(organizations.emailDomain, companyDomain),
+            sql`${organizations.status} in ('pending', 'active')`,
+          ),
+        )
+        .limit(1);
+      if (claimed)
+        throw new Error(
+          claimed.status === "pending"
+            ? `${companyDomain} is already registered as "${claimed.name}" and is awaiting platform approval. Ask that organisation's owner to invite you instead.`
+            : `${companyDomain} already has an organisation on ATSIQ ("${claimed.name}"). Ask its owner to invite you from Users, roles & access control.`,
         );
-    }
 
-    for (const invite of data.invites) {
-      if (invite.email.toLowerCase() === email.toLowerCase()) continue;
-      // Internal users only: colleagues must be on the organisation's own domain.
-      if (registrableDomain(invite.email) !== registrableDomain(email))
-        throw new Error(`${invite.email} is not on the ${registrableDomain(email)} domain.`);
-      const [row] = await db
-        .insert(orgMembers)
+      // The tenant's own careers address: yavar.ai -> yavar@careers.atsiq.yavar.ai
+      const { uniqueInboxSlug } = await import("../server/org-setup.server");
+      const inboxSlug = await uniqueInboxSlug(companyDomain, data.name);
+
+      const [org] = await db
+        .insert(organizations)
         .values({
+          emailDomain: companyDomain,
+          name: data.name.trim(),
+          slug: slugify(data.name),
+          inboxSlug,
+          legalName: data.legalName.trim() || null,
+          industry: data.industry.trim() || null,
+          hqCountry: data.hqCountry.trim() || null,
+          hqCity: data.hqCity.trim() || null,
+          employeeBand: data.employeeBand.trim() || null,
+          currency: data.currency.trim() || "INR",
+          fiscalYearStartMonth: data.fiscalYearStartMonth,
+          careersEmail: data.careersEmail.trim() || null,
+          onboardingStep: "pending_approval",
+          onboardedAt: null,
+          // Every new tenant waits for a platform super admin to approve it.
+          status: "pending",
+          createdBy: context.userId,
+        })
+        .returning({ id: organizations.id, name: organizations.name });
+      if (!org) throw new Error("The organisation could not be created.");
+      // Agents are locked until the platform grants them (approval grants the standard set).
+      // If that fails the organisation must not exist unenforced: remove it.
+      try {
+        await (await import("../server/agents/grants.server")).startEnforcing(org.id);
+      } catch (e) {
+        await db.delete(organizations).where(eq(organizations.id, org.id));
+        throw e;
+      }
+
+      // The Integrations page reads this org's own provider rows — seed them
+      // now so a new tenant never opens an empty page. Best-effort by design.
+      void (await import("../server/integration-seeds.server")).seedSourceIntegrations(org.id);
+
+      await db.insert(orgMembers).values({
+        orgId: org.id,
+        userId: context.userId,
+        email,
+        fullName: data.agreement.signatoryName.trim(),
+        title: data.agreement.signatoryTitle.trim(),
+        status: "active",
+        isOwner: true,
+        joinedAt: new Date(),
+      });
+      await db
+        .insert(userRoles)
+        .values({ userId: context.userId, role: "president_cbo", orgId: org.id });
+
+      const { getRequest } = await import("@tanstack/react-start/server");
+      const { clientIp } = await import("../server/client-ip");
+      const request = getRequest();
+      await agreements.recordAgreementAcceptance({
+        orgId: org.id,
+        userId: context.userId,
+        email,
+        acceptance: data.agreement,
+        ipHash: agreements.hashIp(request ? clientIp(request) : null),
+      });
+
+      const departmentsToCreate = data.departments.filter((d) => d.name.trim());
+      if (departmentsToCreate.length) {
+        await db.insert(departments).values(
+          departmentsToCreate.map((d) => ({
+            orgId: org.id,
+            name: d.name.trim(),
+            headName: d.headName.trim() || null,
+          })),
+        );
+      }
+
+      const locations = data.locations.map((l) => l.trim()).filter(Boolean);
+      if (locations.length) {
+        await db
+          .insert(masterItems)
+          .values(
+            locations.map((name, i) => ({ orgId: org.id, kind: "location", name, sortOrder: i })),
+          );
+      }
+
+      for (const invite of data.invites) {
+        if (invite.email.toLowerCase() === email.toLowerCase()) continue;
+        // Internal users only: colleagues must be on the organisation's own domain.
+        if (registrableDomain(invite.email) !== registrableDomain(email))
+          throw new Error(`${invite.email} is not on the ${registrableDomain(email)} domain.`);
+        const [row] = await db
+          .insert(orgMembers)
+          .values({
+            orgId: org.id,
+            email: invite.email.toLowerCase(),
+            title: invite.title.trim() || null,
+            invitedRole: invite.role,
+            invitedBy: context.userId,
+            status: "invited",
+          })
+          .returning({ id: orgMembers.id });
+        await notifyInvitedMember({
           orgId: org.id,
           email: invite.email.toLowerCase(),
+          orgName: org.name,
+          role: invite.role,
           title: invite.title.trim() || null,
-          invitedRole: invite.role,
-          invitedBy: context.userId,
-          status: "invited",
-        })
-        .returning({ id: orgMembers.id });
-      await notifyInvitedMember({
-        orgId: org.id,
-        email: invite.email.toLowerCase(),
-        orgName: org.name,
-        role: invite.role,
-        title: invite.title.trim() || null,
-        memberId: row?.id ?? null,
-      });
-    }
+          memberId: row?.id ?? null,
+        });
+      }
 
-    return { ok: true, orgId: org.id };
-  });
+      return { ok: true, orgId: org.id };
+    }),
+  );
 
 const assertOwner = createServerOnlyFn(async function assertOwner(userId: string) {
   const [membership] = await db
@@ -525,7 +535,7 @@ const orgOf = createServerOnlyFn(async function orgOf(userId: string) {
 });
 
 export const updateOrganization = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((data: unknown) =>
     z
       .object({
@@ -604,7 +614,7 @@ export const updateOrganization = createServerFn({ method: "POST" })
 
 /** Everyone in the organisation, invited or active, with their granted roles. */
 export const listMembers = createServerFn({ method: "GET" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .handler(async ({ context }): Promise<OrgMember[]> => {
     const orgId = await orgOf(context.userId);
     const [members, roles] = await Promise.all([
@@ -646,7 +656,7 @@ export const listMembers = createServerFn({ method: "GET" })
   });
 
 export const inviteMember = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((data: unknown) =>
     z
       .object({
@@ -751,7 +761,7 @@ export const inviteMemberCore = createServerOnlyFn(async function inviteMemberCo
 });
 
 export const setMemberRole = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((data: unknown) =>
     z.object({ memberId: z.string().uuid(), role: z.enum(ROLES), grant: z.boolean() }).parse(data),
   )
@@ -822,7 +832,7 @@ export const setMemberRole = createServerFn({ method: "POST" })
   });
 
 export const setMemberStatus = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((data: unknown) =>
     z.object({ memberId: z.string().uuid(), status: z.enum(["active", "disabled"]) }).parse(data),
   )
@@ -842,7 +852,7 @@ export const setMemberStatus = createServerFn({ method: "POST" })
   });
 
 export const removeMember = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((data: unknown) => z.object({ memberId: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }) => {
     const orgId = await assertOwner(context.userId);
@@ -866,7 +876,7 @@ export const removeMember = createServerFn({ method: "POST" })
 
 /** The owner can correct a member's display name, title and (pre-signup) email. */
 export const updateMember = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((data: unknown) =>
     z
       .object({
@@ -905,7 +915,7 @@ export const updateMember = createServerFn({ method: "POST" })
 
 /** An owner can archive their own organisation: everyone loses access, records are kept. */
 export const archiveOwnOrganization = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((data: unknown) => z.object({ reason: z.string().max(300).default("") }).parse(data))
   .handler(async ({ data, context }) => {
     const orgId = await assertOwner(context.userId);

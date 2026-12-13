@@ -267,3 +267,10 @@ see the SLOs on **Platform → Service health**. Support can find any request fr
 - Reference documents in the repo: `infra/SELF-HOSTING.md` (exit plan),
   `DEPLOYMENT-GCP.md` (older GKE-variant reference, env-var details §4,
   OAuth redirect URIs §5).
+
+## Row-level security cutover
+
+Migration 0139 turns on Postgres row-level security for every tenant table.
+Nothing changes until the app connects as `atsiq_app`. The steps (secret,
+`postgres.appRole.enabled`, migrate, switch `DATABASE_URL`, verify) and the
+one-line rollback are in `docs/security/rls-cutover.md`.

@@ -14,6 +14,7 @@
  *  - third-party text in tool output is fenced with untrusted();
  *  - every write/external action and every human decision is audited.
  */
+import { withOrg, withSystem } from "../org-scope";
 import { money } from "@/lib/money";
 import { candidateVisible, diffSections } from "@/lib/org-profile";
 import type { OrgProfileItemRow } from "@db/schema";
@@ -1911,7 +1912,8 @@ export async function runAgentTick(
       const outcome = await withRequestContext(runTraceContext(scoped.traceId), () =>
         agentRunScope.run(
           { runId: scoped.id, orgId: scoped.orgId, agentType: scoped.agentType },
-          () => driveRun(scoped),
+          // Row-level security: the run sees only its own organisation.
+          () => withOrg(scoped.orgId, () => driveRun(scoped)),
         ),
       ).catch(async (e: unknown) => {
         runLog.error("agent.run.crashed", { error: e instanceof Error ? e : String(e) });
@@ -1973,11 +1975,14 @@ let shutdownHooked = false;
  */
 export async function releaseDrivenRuns(): Promise<number> {
   if (!driving.size) return 0;
-  const released = await db
-    .update(agentRuns)
-    .set({ status: "queued", leaseUntil: null, updatedAt: new Date() })
-    .where(and(inArray(agentRuns.id, [...driving]), eq(agentRuns.status, "running")))
-    .returning({ id: agentRuns.id });
+  // Runs of several organisations, at shutdown outside any request: system scope.
+  const released = await withSystem(() =>
+    db
+      .update(agentRuns)
+      .set({ status: "queued", leaseUntil: null, updatedAt: new Date() })
+      .where(and(inArray(agentRuns.id, [...driving]), eq(agentRuns.status, "running")))
+      .returning({ id: agentRuns.id }),
+  );
   driving.clear();
   return released.length;
 }

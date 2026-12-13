@@ -11,7 +11,7 @@ import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { and, eq, ilike, inArray } from "drizzle-orm";
 import { z } from "zod";
 
-import { requireIdentity } from "@/lib/auth.middleware";
+import { requireIdentityInOrg } from "@/lib/auth.middleware";
 import { db } from "../server/db";
 import {
   applications,
@@ -262,7 +262,7 @@ const loadCapabilities = createServerOnlyFn(async function loadCapabilities(
 
 /** The CHRO's answer to "what return on individual have we got?" */
 export const readReturnOnIndividual = createServerFn({ method: "POST" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .validator((input: unknown) =>
     z.object({ orgId: z.string().uuid().optional() }).parse(input ?? {}),
   )

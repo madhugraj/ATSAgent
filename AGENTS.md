@@ -5,7 +5,17 @@
 - Every tenant-scoped server function uses `requireOrg` / `requireRole` /
   `requireOrgOwner` / `requirePlatformAdmin` (src/lib/auth.middleware.ts), and every
   query it issues carries an explicit `eq(table.orgId, context.orgId)` predicate.
-  There is no row-level security — this middleware is the only boundary.
+  Row-level security is being rolled out behind it (docs/security/rls-design.md):
+  the middleware runs handlers inside `withOrg` (src/server/org-scope.ts) so
+  `db` statements carry `app.org_id`; cross-organisation work runs as the system role
+  (`withSystem`, allow-listed in docs/security/rls-design.md §2b and
+  scripts/check-system-scope.ts — CI fails on a new call site; prefer
+  `withOrg(row.orgId)`, and `linkScope(kind)` for public token functions). Policies are generated from the schema — after adding an `org_id`
+  table run `bun run rls:gen` (CI fails on stale policies) and add a migration
+  enabling RLS + its `tenant_isolation` policy (block from drizzle/rls/policies.sql;
+  CI runs scripts/check-rls-coverage.ts). Postgres enforces it only where
+  `DATABASE_URL` is `atsiq_app` (docs/security/rls-cutover.md); elsewhere this
+  middleware is the only boundary.
 - Client-supplied `requisitionId`s must pass `assertRequisitionInOrg`
   (src/server/guards.ts) before any insert that references them.
 - Server-side fetches of user-supplied URLs go through `safeFetch` /
