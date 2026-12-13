@@ -57,6 +57,16 @@ We credit reporters in release notes on request.
   limit to the careers mailbox with an Exchange application access policy. The poller is
   read-only, calls fixed Microsoft hosts, validates the tenant and mailbox before they enter a
   URL path, and files mail under the connection's organisation — never by the recipient address.
+- Personal data at rest (DPDP Act s.8(5) safeguards): every stored file — CVs and the
+  candidate's pre-onboarding documents (ID, photo, payslips, letters, certificates) — is
+  AES-256-GCM encrypted before it reaches object storage, bound to its storage path so a copied
+  file will not open. What was read from those documents (full ID numbers, pay) and the
+  candidate's typed education, experience and pay are encrypted column-by-column
+  (`onboarding_documents.extracted_text/extracted/declared`,
+  `onboarding_declarations.pay/experience/education`). Keys are HKDF sub-keys of
+  `SECRET_ENCRYPTION_KEY`, one per purpose. Data saved before this was re-written by
+  `scripts/encrypt-at-rest.ts`. Erasing a candidate deletes their whole
+  `<org>/onboarding/<candidate>/` folder as well as their CVs.
 - Secrets: `SECRET_ENCRYPTION_KEY` encrypts stored credentials (AES-256-GCM); OAuth state
   is HMAC-signed with required secrets; no secret values are committed. Every organisation supplies
   its own AI provider key, and no deployment-level AI key is used as a fallback (sole exception: the

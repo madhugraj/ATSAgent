@@ -1,16 +1,17 @@
 /**
  * Permanently erasing candidates: applications, match scores, interviews,
  * evaluations, offers, assessments, verifications and social profiles (all
- * cascade), plus the stored CV files. capture_events has a restrictive FK, so
+ * cascade), plus the stored CV files and every pre-onboarding document file
+ * (ID, photo, payslips, letters, certificates) in the candidate's folder. capture_events has a restrictive FK, so
  * its candidate link is cleared first. Storage deletions must actually happen
  * — a failed delete aborts instead of silently orphaning a CV. Callers check
  * who may erase; every id is org-scoped here.
  */
 import { and, eq, inArray } from "drizzle-orm";
 
-import { candidateCvVersions, candidates, captureEvents } from "@db/schema";
+import { candidateCvVersions, candidates, captureEvents, onboardingDocuments } from "@db/schema";
 import { db } from "./db";
-import { deleteObject } from "./storage";
+import { deleteObject, deletePrefix } from "./storage";
 
 export async function eraseCandidatesCore(
   orgId: string,
@@ -55,7 +56,17 @@ export async function eraseCandidatesCore(
     );
   const paths = new Set(versionFiles.map((v) => v.filePath).filter((p): p is string => Boolean(p)));
   for (const f of found) if (f.resumeFilePath) paths.delete(f.resumeFilePath);
+  // Pre-onboarding documents: every filed path, then the whole candidate folder
+  // so nothing outlives its row (a ZIP's leftovers, a row already removed).
+  const docFiles = await db
+    .select({ filePath: onboardingDocuments.filePath })
+    .from(onboardingDocuments)
+    .where(
+      and(eq(onboardingDocuments.orgId, orgId), inArray(onboardingDocuments.candidateId, ids)),
+    );
+  for (const d of docFiles) if (d.filePath) paths.add(d.filePath);
   for (const p of paths) await deleteObject(p);
+  for (const id of ids) await deletePrefix(`${orgId}/onboarding/${id}/`);
   await db
     .update(captureEvents)
     .set({ candidateId: null })
