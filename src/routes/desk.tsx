@@ -66,6 +66,15 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { AGENT_READY_STATUSES } from "@/lib/desk-agent-ready";
+import { requisitionsQuery } from "@/lib/data";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -124,6 +133,7 @@ import {
   addDeskPoolCandidates,
   sendDeskMessage,
   startDeskConversation,
+  startDeskFromRequisition,
   type DeskCardView,
   type DeskConversationSummary,
   type DeskConversationView,
@@ -1400,6 +1410,20 @@ function NewThread({ onStarted }: { onStarted: (id: string) => void }) {
       setBusy(false);
     }
   }
+  const reqs = useQuery(requisitionsQuery);
+  const openReqs = (reqs.data ?? []).filter((r) => AGENT_READY_STATUSES.includes(r.status));
+  async function fromRequisition(requisitionId: string) {
+    setBusy(true);
+    try {
+      const { id } = await startDeskFromRequisition({ data: { requisitionId } });
+      qc.invalidateQueries({ queryKey: ["desk_list"] });
+      onStarted(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not hand the role to the agents.");
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section className="panel flex flex-col items-center justify-center gap-4 p-8 text-center">
       <Sparkles className="size-8 text-primary" aria-hidden />
@@ -1417,6 +1441,20 @@ function NewThread({ onStarted }: { onStarted: (id: string) => void }) {
         ))}
       </div>
       <Composer value={text} onChange={setText} busy={busy} onSend={() => start(text)} />
+      {openReqs.length > 0 && (
+        <Select value="" onValueChange={(v) => void fromRequisition(v)} disabled={busy}>
+          <SelectTrigger className="w-full max-w-md">
+            <SelectValue placeholder="Or start from an existing requisition" />
+          </SelectTrigger>
+          <SelectContent>
+            {openReqs.map((r) => (
+              <SelectItem key={r.id} value={r.id}>
+                {r.code} · {r.title} · {r.location}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
     </section>
   );
 }

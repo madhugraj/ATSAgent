@@ -563,6 +563,58 @@ export const chooseDeskRole = createServerFn({ method: "POST" })
   });
 
 /**
+ * Hand an existing requisition to the agents without describing it in chat:
+ * reopens the person's live thread for that role when there is one,
+ * otherwise starts a thread attached to it and continues from the role's
+ * current step (approval, JD, then intake & matching).
+ */
+export const startDeskFromRequisition = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((d: unknown) => z.object({ requisitionId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    await refuseWhenWorkflowsOnly(context.orgId);
+    const { assertRequisitionInOrg } = await import("../server/guards");
+    await assertRequisitionInOrg(data.requisitionId, context.orgId);
+    const [live] = await db
+      .select({ id: hiringConversations.id })
+      .from(hiringConversations)
+      .where(
+        and(
+          eq(hiringConversations.orgId, context.orgId),
+          eq(hiringConversations.createdBy, context.userId),
+          eq(hiringConversations.requisitionId, data.requisitionId),
+          eq(hiringConversations.kind, "hiring"),
+          eq(hiringConversations.status, "active"),
+          isNull(hiringConversations.deletedAt),
+        ),
+      )
+      .orderBy(desc(hiringConversations.updatedAt))
+      .limit(1);
+    if (live) return { id: live.id, existing: true as const };
+
+    await needsAiKey(context.orgId);
+    await registered();
+    const desk = await import("../server/desk/desk.server");
+    const [conv] = await db
+      .insert(hiringConversations)
+      .values({ orgId: context.orgId, createdBy: context.userId, status: "confirming" })
+      .returning();
+    try {
+      await echoClick(conv!, `Continue with ${await codeOf(context.orgId, data.requisitionId)}`);
+      await desk.continueWithRole(conv!, context.userId, data.requisitionId);
+    } catch (e) {
+      // A closed or filled role cannot be reused: leave no empty thread behind.
+      await db
+        .delete(hiringConversations)
+        .where(
+          and(eq(hiringConversations.id, conv!.id), eq(hiringConversations.orgId, context.orgId)),
+        );
+      throw e;
+    }
+    return { id: conv!.id, existing: false as const };
+  });
+
+/**
  * A team member tapped as the hiring manager on the desk's options card:
  * the member is verified against the organisation, recorded as the system
  * would resolve a typed name (no guessing), and gathering continues.

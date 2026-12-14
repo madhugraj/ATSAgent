@@ -52,6 +52,7 @@ import { WEIGHT_NAMES, WeightGrid } from "@/components/WeightGrid";
 import { balanceWeights, extractResumeText } from "@/lib/cv-extract";
 import { InterviewPlanCard } from "@/components/InterviewPlanCard";
 import { HiringManagerPicker } from "@/components/HiringManagerPicker";
+import { HandToAgentsButton } from "@/components/HandToAgentsButton";
 import { RequisitionPayTermsCard } from "@/components/RequisitionPayTermsCard";
 import { RoleCostCard } from "@/components/HiringCost";
 import { CvUpload } from "@/components/CvUpload";
@@ -805,6 +806,7 @@ function RequisitionDetail() {
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={r.status} />
+            <HandToAgentsButton requisitionId={r.id} status={r.status} />
             {step && (
               <div className="text-right">
                 <div className="flex items-center gap-2">
