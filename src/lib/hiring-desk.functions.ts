@@ -563,10 +563,11 @@ export const chooseDeskRole = createServerFn({ method: "POST" })
   });
 
 /**
- * Hand an existing requisition to the agents without describing it in chat:
- * reopens the person's live thread for that role when there is one,
- * otherwise starts a thread attached to it and continues from the role's
- * current step (approval, JD, then intake & matching).
+ * Hand an existing requisition to the agents without describing it in chat.
+ * A role has one live desk thread: if anyone already has one, that thread is
+ * opened (for its owner or HR leadership) instead of a second one taking over
+ * the role's updates. Otherwise a thread is started on the role and carries
+ * on from its current step (approval, JD, then intake & matching).
  */
 export const startDeskFromRequisition = createServerFn({ method: "POST" })
   .middleware([requireOrg])
@@ -575,22 +576,49 @@ export const startDeskFromRequisition = createServerFn({ method: "POST" })
     await refuseWhenWorkflowsOnly(context.orgId);
     const { assertRequisitionInOrg } = await import("../server/guards");
     await assertRequisitionInOrg(data.requisitionId, context.orgId);
+
     const [live] = await db
-      .select({ id: hiringConversations.id })
+      .select({ id: hiringConversations.id, createdBy: hiringConversations.createdBy })
       .from(hiringConversations)
       .where(
         and(
           eq(hiringConversations.orgId, context.orgId),
-          eq(hiringConversations.createdBy, context.userId),
           eq(hiringConversations.requisitionId, data.requisitionId),
           eq(hiringConversations.kind, "hiring"),
-          eq(hiringConversations.status, "active"),
+          inArray(hiringConversations.status, ["gathering", "confirming", "active"]),
           isNull(hiringConversations.deletedAt),
         ),
       )
       .orderBy(desc(hiringConversations.updatedAt))
       .limit(1);
-    if (live) return { id: live.id, existing: true as const };
+    if (live) {
+      if (
+        live.createdBy === context.userId ||
+        (await isLeadership(context.userId, context.orgId, context.isOwner))
+      )
+        return { id: live.id, existing: true as const };
+      const [owner] = await db
+        .select({ name: orgMembers.fullName, email: orgMembers.email })
+        .from(orgMembers)
+        .where(and(eq(orgMembers.orgId, context.orgId), eq(orgMembers.userId, live.createdBy)))
+        .limit(1);
+      throw new Error(
+        `${owner?.name || owner?.email || "A colleague"} is already running this role on the Hiring desk.`,
+      );
+    }
+
+    // Refuse a closed or filled role before any thread exists, so nothing has
+    // to be removed once an agent may have started.
+    const [req] = await db
+      .select({ code: requisitions.code, status: requisitions.status })
+      .from(requisitions)
+      .where(and(eq(requisitions.id, data.requisitionId), eq(requisitions.orgId, context.orgId)))
+      .limit(1);
+    const { AGENT_READY_STATUSES } = await import("./desk-agent-ready");
+    if (!req || !AGENT_READY_STATUSES.includes(req.status))
+      throw new Error(
+        `${req?.code ?? "This role"} is ${req?.status ?? "unavailable"} and cannot be handed to the agents.`,
+      );
 
     await needsAiKey(context.orgId);
     await registered();
@@ -599,18 +627,8 @@ export const startDeskFromRequisition = createServerFn({ method: "POST" })
       .insert(hiringConversations)
       .values({ orgId: context.orgId, createdBy: context.userId, status: "confirming" })
       .returning();
-    try {
-      await echoClick(conv!, `Continue with ${await codeOf(context.orgId, data.requisitionId)}`);
-      await desk.continueWithRole(conv!, context.userId, data.requisitionId);
-    } catch (e) {
-      // A closed or filled role cannot be reused: leave no empty thread behind.
-      await db
-        .delete(hiringConversations)
-        .where(
-          and(eq(hiringConversations.id, conv!.id), eq(hiringConversations.orgId, context.orgId)),
-        );
-      throw e;
-    }
+    await echoClick(conv!, `Continue with ${req.code}`);
+    await desk.continueWithRole(conv!, context.userId, data.requisitionId);
     return { id: conv!.id, existing: false as const };
   });
 

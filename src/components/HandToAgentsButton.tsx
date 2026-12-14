@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Bot, Loader2 } from "lucide-react";
@@ -20,6 +21,7 @@ export function HandToAgentsButton({
 }) {
   const start = useServerFn(startDeskFromRequisition);
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   if (!AGENT_READY_STATUSES.includes(status)) return null;
 
@@ -27,6 +29,7 @@ export function HandToAgentsButton({
     setBusy(true);
     try {
       const { id } = await start({ data: { requisitionId } });
+      void qc.invalidateQueries({ queryKey: ["desk_list"] });
       await navigate({ to: "/desk", search: { c: id } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not hand the role to the agents.");
