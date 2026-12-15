@@ -994,7 +994,8 @@ describe("hiring need, waits and reports", () => {
       const msgs = await db
         .select()
         .from(hiringMessages)
-        .where(eq(hiringMessages.conversationId, thread!.id));
+        .where(eq(hiringMessages.conversationId, thread!.id))
+        .orderBy(hiringMessages.createdAt);
       expect(msgs.map((m) => m.role)).toEqual(["user", "desk"]);
       expect(msgs[1]!.body).toBe("Which location is this role based in?");
 
