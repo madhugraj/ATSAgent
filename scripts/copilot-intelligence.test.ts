@@ -194,6 +194,7 @@ describe("Aditi answer grounding and links", () => {
       "Never construct an ID, route, query URL, absolute URL or external host",
     );
     expect(isAllowedExternalUrl("https://www.yavar.ai/help")).toBe(true);
+    expect(isAllowedExternalUrl("https://labour.gov.in/policy")).toBe(true);
     expect(isAllowedExternalUrl("https://www.yavar.ai/help", true)).toBe(false);
     expect(isAllowedExternalUrl("https://www.scouts.yavar.ai/candidates/123", true)).toBe(false);
     expect(isAllowedCopilotPath("/candidates/afde120a-26f5-46a7-9d24-af75bf4c0d6f")).toBe(true);

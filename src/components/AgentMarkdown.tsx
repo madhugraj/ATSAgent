@@ -22,7 +22,6 @@ export function AgentMarkdown({
 /* ------------------------------------------------------------ inline */
 
 const SAFE_URL = /^https?:\/\/[^\s<>"']+$/i;
-const SAFE_EXTERNAL_HOSTS = new Set(["yavar.ai", "www.yavar.ai"]);
 /** An app path: one leading slash (never `//host`), plain path and query characters. */
 const APP_PATH = /^\/(?![/\\])[\w\-./?=&%]*$/;
 const ADITI_PAGES = NAV_GROUPS.flatMap((group) => group.items);
@@ -42,13 +41,7 @@ export function isAllowedCopilotPath(value: string): boolean {
 
 export function isAllowedExternalUrl(value: string, internalLinksOnly = false): boolean {
   if (internalLinksOnly) return false;
-  if (!SAFE_URL.test(value)) return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && SAFE_EXTERNAL_HOSTS.has(url.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
+  return SAFE_URL.test(value);
 }
 
 function appLink(href: string, label: ReactNode, key: string, internalLinksOnly = false) {
