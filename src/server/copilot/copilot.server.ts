@@ -344,12 +344,12 @@ export function collectRecordPages(out: unknown, found: RecordPages = recordPage
       for (const item of v) walk(item, depth + 1);
       return;
     }
-    const o = v as Record<string, unknown>;
-    if (typeof o.page === "string" && RECORD_PAGE.test(o.page)) {
-      if (o.page.startsWith("/candidates/")) addPage(found, o.name, o.page);
-      else addPage(found, o.code, o.page);
+    const { page, name, code } = v as { page?: unknown; name?: unknown; code?: unknown };
+    if (typeof page === "string" && RECORD_PAGE.test(page)) {
+      if (page.startsWith("/candidates/")) addPage(found, name, page);
+      else addPage(found, code, page);
     }
-    for (const child of Object.values(o)) walk(child, depth + 1);
+    for (const child of Object.values(v)) walk(child, depth + 1);
   };
   walk(out, 0);
   return found;
