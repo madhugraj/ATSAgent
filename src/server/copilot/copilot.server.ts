@@ -84,7 +84,7 @@ export const COPILOT_TOOLS: CopilotTool[] = [
   {
     name: "requisition_status",
     description:
-      "One requisition by its code: status, who it is waiting on and for how many days, the full approval trail (who decided what and when, with comments) and its pipeline by stage.",
+      "One requisition by its code: status, who it is waiting on and for how many days, the full approval trail (who decided what and when, with comments) and its pipeline by stage. Returns its canonical page path.",
     input: z.object({ code: z.string().min(1).max(40) }),
     allowed: always,
     run: (ctx, i: { code: string }) => requisitionStatus(ctx, i.code),
@@ -92,7 +92,7 @@ export const COPILOT_TOOLS: CopilotTool[] = [
   {
     name: "ranked_shortlist",
     description:
-      "A role's ranked shortlist from talent-pool matching (the Shortlists page), by requisition code: pool size, then the top candidates (default 10, at most 25) with score out of 100, whether the evidence was reviewed, the person's decision, knock-outs, and each requirement's verdict (met, partial, missing) with one cited CV passage. Optional decision filter: all, shortlisted, rejected, open. Use it for 'who are the best candidates for …', 'why is X ranked first', 'how many are shortlisted'.",
+      "A role's ranked shortlist from talent-pool matching (the Shortlists page), by requisition code: pool size, then the top candidates (default 10, at most 25) with canonical candidate page path, score out of 100, experience, location, whether the evidence was reviewed, the person's decision, knock-outs, and each requirement's verdict (met, partial, missing) with one cited CV passage. Optional decision filter: all, shortlisted, rejected, open. Use it for 'who are the best candidates for …', 'why is X ranked first', 'how many are shortlisted'.",
     input: z.object({
       code: z.string().min(1).max(40),
       limit: z.number().int().min(1).max(25).optional(),
@@ -290,7 +290,8 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
     "- To compare or describe specific candidates, call candidate_profiles once with all of them and answer with a small table (candidate, experience, location, key skills).",
     "- For how many CVs mention a skill or term, use cv_keyword_search (it already covers abbreviations and full names; never search them separately) and say in a few words what it searched as, e.g. RAN (Radio Access Network). Use cv_document_language only when the person asks about the language a CV is written in.",
     "- Same question, same answer. Pass the person's own terms as the keywords — never add, swap or drop terms by your own reading (\"3G\" stays 3G; the glossary expands it). Years of experience and location always go into the tool's filters, never judged from the names shown. Report the tool's count exactly and say which test it is: every keyword (match all), most of them (strong + partial), or any.",
-    "- A follow-up narrows the previous search: repeat its keywords and filters and add the new one, so the count can only stay or shrink. Never mix counts from cv_keyword_search and talent_availability in one answer unless you say what each measures.",
+    "- A follow-up about a candidate set already discussed (including exact experience, location or shortlist criteria) must continue from that same tool result: retain its requisition, search terms and every prior filter, then apply the new filter to those returned rows and count them. State the result-set size (for example, '7 of the top 10 shortlist rows'). If the tool result did not include enough rows or fields, call the same tool again with a larger limit where supported; otherwise say you cannot verify a total. Never present a count from a partial result as a count of the whole pool, or invent a person or wider-pool result.",
+    "- Keep result sets distinct. A requisition's saved shortlist, talent_availability skill-coverage results, and cv_keyword_search CV term results are different populations. Never combine their counts or names. Label which population each answer describes; for an exact count across all candidates, run one search that actually applies all requested filters.",
     "- When the person wants to see everyone, list them from cv_keyword_search page by page (offset = nextOffset) with the same keywords, match and filters; never run a different search to show 'the rest'.",
     "- A CV 'written in' a language is about the document, not the candidate's spoken languages: use cv_document_language. talent_availability matches spoken languages and keywords only — never present its results as CVs written in a language. If cv_document_language finds none, say so plainly.",
     "- When the person wants work done, describe what you would hand over and call propose_agent_handoff; never claim the work has started.",
@@ -301,7 +302,7 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
     "- When comparing several items (requisitions, roles, agents, months), use a small markdown table (up to 5 rows and 4 columns) instead of bullets.",
     "- Never write HTML tags (no <br>, <b>, <p>): the chat renders markdown only. In a table, keep each cell on one line; separate items with commas or a middle dot.",
     "- Markdown allowed: **bold** for the key number or action, `-` bullets, numbered steps, tables, and links to pages as [Page name](/path) using only the page list. No headings, no code blocks.",
-    "- Link to the exact record, never a generic page: a candidate to the `page` a tool returned, else as [MGCV 1156](/candidates?q=MGCV%201156); a count of CVs or candidates for a term to the pool search, e.g. [12 CVs](/candidates?q=RAN); a requisition to its page when a tool gave it.",
+    "- Links: use only canonical `page` paths returned by a tool for candidate and requisition records. Never construct an ID, route, query URL, absolute URL or external host yourself. If a tool did not return a page path, name the record without linking it. For aggregate counts, link only to a page path explicitly returned by a tool; otherwise name the page without a link.",
     "- One list only: when the bullets already say what to do, do not repeat them as a separate recommendations list. At most 3 actions, most important first, each one line: the action and the page — no background explanation.",
     "- Name only settings the USER MANUAL or a tool result names; if you are unsure a setting exists, name just the page.",
   ].join("\n");

@@ -175,7 +175,32 @@ const { db } = await import("../src/server/db");
 const { organizations, users, orgMembers, requisitions, offers, applications, candidates } =
   await import("../drizzle/schema");
 const data = await import("../src/server/copilot/data.server");
-const { toolsFor } = await import("../src/server/copilot/copilot.server");
+const { toolsFor, copilotSystem } = await import("../src/server/copilot/copilot.server");
+const { isAllowedExternalUrl, isAllowedCopilotPath } =
+  await import("../src/components/AgentMarkdown");
+
+describe("Aditi answer grounding and links", () => {
+  test("follow-up counts stay within the referenced result set and filters", () => {
+    const prompt = copilotSystem("base", "injection", scopeFor(["recruiter"], false));
+    expect(prompt).toContain("continue from that same tool result");
+    expect(prompt).toContain("Keep result sets distinct");
+    expect(prompt).toContain("or invent a person or wider-pool result");
+  });
+
+  test("candidate and requisition links must come from tool-returned canonical paths", () => {
+    const prompt = copilotSystem("base", "injection", scopeFor(["recruiter"], false));
+    expect(prompt).toContain("canonical `page` paths returned by a tool");
+    expect(prompt).toContain(
+      "Never construct an ID, route, query URL, absolute URL or external host",
+    );
+    expect(isAllowedExternalUrl("https://www.yavar.ai/help")).toBe(true);
+    expect(isAllowedExternalUrl("https://www.yavar.ai/help", true)).toBe(false);
+    expect(isAllowedExternalUrl("https://www.scouts.yavar.ai/candidates/123", true)).toBe(false);
+    expect(isAllowedCopilotPath("/candidates/afde120a-26f5-46a7-9d24-af75bf4c0d6f")).toBe(true);
+    expect(isAllowedCopilotPath("/requisitions/not-a-real-id")).toBe(false);
+    expect(isAllowedCopilotPath("/candidates?q=Abhinav")).toBe(false);
+  });
+});
 
 let orgId: string;
 let managerId: string;
