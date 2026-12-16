@@ -14,8 +14,7 @@ export type SearchNode =
   | { kind: "and" | "or"; nodes: SearchNode[] };
 
 type Token =
-  | { t: "op"; v: "AND" | "OR" | "NOT" | "(" | ")" }
-  | { t: "word"; v: string; quoted?: boolean };
+  { t: "op"; v: "AND" | "OR" | "NOT" | "(" | ")" } | { t: "word"; v: string; quoted?: boolean };
 
 const OPS = new Set(["AND", "OR", "NOT"]);
 
