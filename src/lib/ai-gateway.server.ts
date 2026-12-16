@@ -63,7 +63,7 @@ export type AiProvider = "openai" | "anthropic" | "google";
 export const DEFAULT_MODEL: Record<AiProvider, string> = {
   openai: "gpt-5.5",
   anthropic: "claude-sonnet-4-5",
-  google: "gemini-2.5-flash",
+  google: "gemini-3.8-flash",
 };
 
 export type AiConfig = {
