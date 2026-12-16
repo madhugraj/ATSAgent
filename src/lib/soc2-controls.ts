@@ -149,10 +149,9 @@ function splitAt(text: string, level: number): { lead: string; blocks: [string, 
   return { lead: lead.join("\n"), blocks: blocks.map(([h, b]) => [h, b.join("\n")]) };
 }
 
-const FIELD_KEYS: Record<
-  string,
-  "criteria" | "statement" | "implementation" | "evidence" | "owner" | "status"
-> = {
+type FieldKey = "criteria" | "statement" | "implementation" | "evidence" | "owner" | "status";
+
+const FIELD_KEYS: Record<string, FieldKey> = {
   Criteria: "criteria",
   Control: "statement",
   Implementation: "implementation",
@@ -164,8 +163,8 @@ const FIELD_KEYS: Record<
 function parseControl(heading: string, body: string): Soc2Control {
   const h = /^([A-Z]+\d+-\d+)\s+(.+)$/.exec(heading);
   if (!h) throw new Error(`SOC 2 control heading "${heading}" has no control ID`);
-  const fields: Partial<Record<string, string>> = {};
-  let current: string | null = null;
+  const fields: Partial<Record<FieldKey, string>> = {};
+  let current: FieldKey | null = null;
   for (const line of body.split("\n")) {
     const f = /^-\s+\*\*([A-Za-z]+):\*\*\s*(.*)$/.exec(line);
     if (f) {
@@ -180,7 +179,7 @@ function parseControl(heading: string, body: string): Soc2Control {
     }
   }
   const id = h[1]!;
-  for (const key of ["criteria", "statement", "implementation", "evidence", "status"]) {
+  for (const key of ["criteria", "statement", "implementation", "evidence", "status"] as const) {
     if (!fields[key]) throw new Error(`SOC 2 control ${id} is missing ${key}`);
   }
   const status = fields.status as Soc2ControlStatus;
