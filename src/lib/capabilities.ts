@@ -203,6 +203,7 @@ export const NAV_EXEMPT_PREFIXES = [
   "/platform-agent-studio",
   "/platform-agent-workflows",
   "/platform-health",
+  "/platform-soc2",
   "/catalogue",
   "/help",
   // Workflow desk access is already gated per tenant by agent_workflow_grants

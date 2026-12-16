@@ -493,6 +493,7 @@ const SECTIONS: ManualSection[] = [
       "AI usage (/platform-ai-usage): every AI request across the platform — tokens per organisation, module and model — with a request log you can search and filter by status, model, latency and retries, error-rate and p50/p95 latency stats, a succeeded-vs-failed timeline and a latency histogram.",
       "Agents (/platform-agents): hiring agents across every organisation — throughput, failures, latency and spend. Aggregates only: no goals, prompts or candidate content leave an organisation.",
       "Service health (/platform-health): availability and latency against their objectives, error budget left and burn rates; fast burns alert platform admins by e-mail.",
+      "SOC 2 status (/platform-soc2): security, privacy and data storage readiness for SOC 2 — what is protected and live, what is installed but not yet enforced, what is open, and the deployment plan — shown from the security status document as it shipped in the running release. Only platform super admins can open it.",
       "Open Product catalogue (/catalogue) to govern platform-level product and commercial definitions. Organisation members cannot access this page.",
     ],
   },
