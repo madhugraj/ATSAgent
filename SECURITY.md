@@ -33,7 +33,7 @@ We credit reporters in release notes on request.
   middleware runs each handler inside `withOrg` (`src/server/org-scope.ts`), and every statement
   then runs in a short transaction that sets the transaction-local `app.org_id`. Database roles
   `atsiq_app` (tenant, subject to RLS), `atsiq_system` (cross-organisation workers, bypasses RLS,
-  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` are created by migration 0138 where the migrating role has CREATEROLE; in production they do not exist yet (checked 2026-12-16), and `atsiq_app` is created by the database operator at the cutover. Policies are generated
+  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` are created by migration 0138 where the migrating role has CREATEROLE; in production 0138 ran on 2026-12-14 as `scouts`, which has no CREATEROLE, so they do not exist yet (checked 2026-12-16), and `atsiq_app` is created by the database operator at the cutover. Policies are generated
   from the schema (`scripts/gen-rls-policies.ts` → `drizzle/rls/enforce.sql`) and CI proves they
   isolate tenants for `atsiq_app`, and every entry point runs inside `withOrg` or an allow-listed `withSystem` scope
   (`docs/security/rls-design.md` §2b, enforced in CI by `scripts/check-system-scope.ts`); public
