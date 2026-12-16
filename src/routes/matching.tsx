@@ -27,6 +27,7 @@ import {
   saveRecruiterOverride,
   type MatchWire,
 } from "@/lib/matching.functions";
+import { OVERRIDE_REASON_MIN } from "@/lib/scoring-rules";
 import { addApplicationsToRequisition } from "@/lib/requisitions.functions";
 import { getCandidate } from "@/lib/queries.functions";
 import { moveStage } from "@/lib/lifecycle.functions";
@@ -531,6 +532,8 @@ function Matching() {
             workAuthorization: row.candidate.work_authorization,
           },
           weights: effWeights,
+          // The server refuses a second run on this application while this one runs.
+          applicationId,
           // The server loads the dimensions' text itself (org-scoped); only weights travel.
           requisitionId: requisition.id,
           customWeights: Object.fromEntries(customDimensions.map((d) => [d.key, d.weight])),
@@ -729,7 +732,7 @@ function Matching() {
     if (!stored) return;
     try {
       await saveRecruiterOverride({
-        data: { id: stored.id, verdict, reason: overrideReason || null },
+        data: { id: stored.id, verdict, reason: overrideReason.trim() },
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not record the override");
@@ -753,7 +756,7 @@ function Matching() {
             data: {
               applicationId,
               toStage: "shortlisted",
-              reason: overrideReason.trim() || "Recruiter override — returned to scheduling",
+              reason: overrideReason.trim(),
             },
           });
           returned = true;
@@ -1525,6 +1528,7 @@ function Matching() {
                                   key={v}
                                   size="sm"
                                   variant="outline"
+                                  disabled={overrideReason.trim().length < OVERRIDE_REASON_MIN}
                                   onClick={() => saveOverride(app.id, v)}
                                 >
                                   Override: {v}
@@ -1535,10 +1539,16 @@ function Matching() {
                           <Textarea
                             className="mt-3"
                             rows={2}
-                            placeholder="Reason for override (kept on the audit trail)"
+                            placeholder="Reason for override (required, kept on the audit trail)"
                             value={overrideReason}
                             onChange={(e) => setOverrideReason(e.target.value)}
                           />
+                          {overrideReason.trim().length < OVERRIDE_REASON_MIN ? (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Write a reason of at least {OVERRIDE_REASON_MIN} characters to
+                              override.
+                            </p>
+                          ) : null}
                         </div>
                       </div>
                     )}

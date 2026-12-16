@@ -177,7 +177,8 @@ We credit reporters in release notes on request.
   with `propose_panel`, a proposal tool that always opens a person's decision), stand-ins for one
   candidate's round (`round_substitute.approved`, same deciders, proposed with `propose_substitute`)
   and interviewers saying they cannot make a round (`interview.interviewer_unavailable`, only
-  someone on that round, before it starts).
+  someone on that round, before it starts), and recruiter overrides of a match score
+  (`match_score.override`, a reason of at least 10 characters required by the server).
 - Observability data: request logs, metrics and SLO tables hold ids, route templates (ids replaced
   by `:id`), status, durations and counts only — never request bodies, candidate content, prompts,
   tokens from URLs or vendor/model names. Metric labels are a fixed low-cardinality set

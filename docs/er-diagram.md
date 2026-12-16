@@ -455,6 +455,7 @@ erDiagram
     timestamptz last_activity_at
     text stage_reason "nullable"
     text stage_note "nullable"
+    timestamptz scoring_started_at "nullable"
   }
   stage_events {
     uuid id PK
@@ -1625,7 +1626,7 @@ erDiagram
 | `ai_redteam_checks` | — | 8 | — |
 | `ai_settings` | Communications & AI settings | 13 | (org_id) |
 | `ai_usage_events` | Communications & AI settings | 20 | — |
-| `applications` | Candidates & pipeline | 11 | (requisitionId+candidateId) |
+| `applications` | Candidates & pipeline | 12 | (requisitionId+candidateId) |
 | `assessment_settings` | — | 8 | — |
 | `audit_log` | Identity & access | 10 | — |
 | `board_sync_state` | — | 11 | (integration_id) |
