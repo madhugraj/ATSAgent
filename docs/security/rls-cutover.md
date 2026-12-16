@@ -43,10 +43,11 @@ weekends. Announce the deploy to the other sessions first.
 3. **Migrate**: run the manual migrate Job as usual. Migration 0139 grants the
    tables to `atsiq_app` and enables the policies.
 
-   **Production (2026-12-16):** 0139 has already run (144 tables have RLS)
-   and is recorded in `pg_migrations`. It ran before `atsiq_app` existed, so
-   its grants skipped the role, and the Job will not run it again. After
-   step 2, run the grant block once by hand as the owner (`scouts`):
+   **Production (2026-12-16):** 0138 and 0139 are recorded in `pg_migrations`
+   as applied on 2026-12-14 at 02:38 UTC. `scouts` has no CREATEROLE, so 0138
+   created no roles, and 0139's grants skipped `atsiq_app` because it did not
+   exist. The Job will not run either again. After step 2, run the grant block
+   once by hand as the owner (`scouts`):
 
    ```sql
    grant usage on schema public to atsiq_app;
