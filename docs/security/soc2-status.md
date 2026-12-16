@@ -4,6 +4,8 @@
 (SECURITY.md, docs/security/rls-design.md, rls-cutover.md); this page says
 what is protected, what is proven, what is still open, and who owns it.
 Update it in the same change as any control.
+Platform super admins also see this page in the app, at Platform → SOC 2
+status (/platform-soc2), as it shipped in the running release.
 
 Last checked: 2026-12-16. Prod runs `8a853c9d` (dev/combined; Helm release `ats-agent` revision 110, deployed 2026-12-15). Checked on the production database on 2026-12-16: the app connects as `scouts`, the table owner; RLS is enabled (not forced) on 144 of 162 tables; none of the `atsiq_app`, `atsiq_system` or `atsiq_readonly` roles exist. So RLS is installed but filters nothing the app does: the database-role switch (§8 step 7) is not done. Migrations 0138 and 0139 are recorded as applied on 2026-12-14 at 02:38 UTC; 0138 created no roles because `scouts` has no CREATEROLE.
 

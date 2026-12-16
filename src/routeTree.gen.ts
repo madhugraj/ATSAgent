@@ -35,6 +35,7 @@ import { Route as PlatformAgentWorkflowsRouteImport } from './routes/platform-ag
 import { Route as PlatformAgentsRouteImport } from './routes/platform-agents'
 import { Route as PlatformAiUsageRouteImport } from './routes/platform-ai-usage'
 import { Route as PlatformHealthRouteImport } from './routes/platform-health'
+import { Route as PlatformSoc2RouteImport } from './routes/platform-soc2'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as RoiRouteImport } from './routes/roi'
@@ -227,6 +228,11 @@ const PlatformAiUsageRoute = PlatformAiUsageRouteImport.update({
 const PlatformHealthRoute = PlatformHealthRouteImport.update({
   id: '/platform-health',
   path: '/platform-health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlatformSoc2Route = PlatformSoc2RouteImport.update({
+  id: '/platform-soc2',
+  path: '/platform-soc2',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyRoute = PrivacyRouteImport.update({
@@ -580,6 +586,7 @@ export interface FileRoutesByFullPath {
   '/platform-agents': typeof PlatformAgentsRoute
   '/platform-ai-usage': typeof PlatformAiUsageRoute
   '/platform-health': typeof PlatformHealthRoute
+  '/platform-soc2': typeof PlatformSoc2Route
   '/privacy': typeof PrivacyRoute
   '/reports': typeof ReportsRoute
   '/roi': typeof RoiRoute
@@ -671,6 +678,7 @@ export interface FileRoutesByTo {
   '/platform-agents': typeof PlatformAgentsRoute
   '/platform-ai-usage': typeof PlatformAiUsageRoute
   '/platform-health': typeof PlatformHealthRoute
+  '/platform-soc2': typeof PlatformSoc2Route
   '/privacy': typeof PrivacyRoute
   '/reports': typeof ReportsRoute
   '/roi': typeof RoiRoute
@@ -763,6 +771,7 @@ export interface FileRoutesById {
   '/platform-agents': typeof PlatformAgentsRoute
   '/platform-ai-usage': typeof PlatformAiUsageRoute
   '/platform-health': typeof PlatformHealthRoute
+  '/platform-soc2': typeof PlatformSoc2Route
   '/privacy': typeof PrivacyRoute
   '/reports': typeof ReportsRoute
   '/roi': typeof RoiRoute
@@ -856,6 +865,7 @@ export interface FileRouteTypes {
     | '/platform-agents'
     | '/platform-ai-usage'
     | '/platform-health'
+    | '/platform-soc2'
     | '/privacy'
     | '/reports'
     | '/roi'
@@ -947,6 +957,7 @@ export interface FileRouteTypes {
     | '/platform-agents'
     | '/platform-ai-usage'
     | '/platform-health'
+    | '/platform-soc2'
     | '/privacy'
     | '/reports'
     | '/roi'
@@ -1038,6 +1049,7 @@ export interface FileRouteTypes {
     | '/platform-agents'
     | '/platform-ai-usage'
     | '/platform-health'
+    | '/platform-soc2'
     | '/privacy'
     | '/reports'
     | '/roi'
@@ -1130,6 +1142,7 @@ export interface RootRouteChildren {
   PlatformAgentsRoute: typeof PlatformAgentsRoute
   PlatformAiUsageRoute: typeof PlatformAiUsageRoute
   PlatformHealthRoute: typeof PlatformHealthRoute
+  PlatformSoc2Route: typeof PlatformSoc2Route
   PrivacyRoute: typeof PrivacyRoute
   ReportsRoute: typeof ReportsRoute
   RoiRoute: typeof RoiRoute
@@ -1377,6 +1390,13 @@ declare module '@tanstack/react-router' {
       path: '/platform-health'
       fullPath: '/platform-health'
       preLoaderRoute: typeof PlatformHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/platform-soc2': {
+      id: '/platform-soc2'
+      path: '/platform-soc2'
+      fullPath: '/platform-soc2'
+      preLoaderRoute: typeof PlatformSoc2RouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy': {
@@ -1850,6 +1870,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlatformAgentsRoute: PlatformAgentsRoute,
   PlatformAiUsageRoute: PlatformAiUsageRoute,
   PlatformHealthRoute: PlatformHealthRoute,
+  PlatformSoc2Route: PlatformSoc2Route,
   PrivacyRoute: PrivacyRoute,
   ReportsRoute: ReportsRoute,
   RoiRoute: RoiRoute,

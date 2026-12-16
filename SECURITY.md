@@ -186,6 +186,10 @@ We credit reporters in release notes on request.
   The Service health page and its server function are platform-admin only; SLO alert webhooks are
   HMAC-signed and sent through `safeFetch`; SLO alert notifications are audited. Incoming
   `traceparent` headers are validated and only their ids are reused.
+- SOC 2 readiness is tracked in `docs/security/soc2-status.md`. Platform → SOC 2 status
+  (`/platform-soc2`) shows that document, as built into the running release, to platform super
+  admins only: it is bundled on the server and returned by a `requirePlatformAdmin` server
+  function, never shipped in the browser bundle.
 - AI safety (full reference: `docs/guardrails.md`): untrusted CV, JD, profile and mail text is
   fenced with `untrusted()` before prompting, and every fence look-alike (any case, spacing,
   attributes, full-width brackets, invisible characters) is stripped so the fence cannot be closed
