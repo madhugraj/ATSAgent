@@ -147,6 +147,14 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
         "Internal job posting and apply links",
         "Approved roles can be opened to internal candidates (IJP) and shared through public apply links tagged by channel.",
       ),
+      c(
+        "Pay in the organisation's currency",
+        "Budgets, bands, pay zones and offers are all in the organisation's currency; a pay zone sets how pay is quoted and its rules, so every role's figures compare directly.",
+      ),
+      c(
+        "One live pipeline per candidate",
+        "Closing a role moves its open applications to Kept for later and cancels waiting screening calls; agents never pull someone who is interviewing or holding an offer elsewhere, and a second open role with the same title, department and location is refused.",
+      ),
     ],
     defaultTier: "Included",
   },
@@ -188,6 +196,18 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
       c(
         "Recruiter overrides",
         "Any recommendation can be overridden with a reason; the original score and the override are both retained for audit.",
+      ),
+      c(
+        "Search by meaning and your glossary",
+        "Pool search reads the organisation's glossary and the meaning of the words, so an abbreviation finds its full form and a phrase finds CVs that say the same thing differently; AND, OR, NOT and brackets combine conditions.",
+      ),
+      c(
+        "Facts worked out from the CV",
+        "Years in a field, languages and shift work are computed from the CV and checked by rule rather than by AI.",
+      ),
+      c(
+        "Find in CV",
+        "The original CV opens in place with every match of a word or phrase highlighted; an exact name or CV number opens that one candidate.",
       ),
     ],
     defaultTier: "Included",
@@ -310,6 +330,10 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
       c(
         "Private CV vault",
         "Original files are stored privately and opened only through short-lived signed links.",
+      ),
+      c(
+        "Microsoft 365 careers mailbox",
+        "A careers mailbox on Microsoft 365 that cannot forward mail is read directly every few minutes, without changing anything in it; the HR head connects it once by signing in as the mailbox.",
       ),
     ],
     defaultTier: "Growth",
@@ -461,6 +485,14 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
         "Reasoned decisions",
         "Reschedule and cancel need a reason; select, hold and reject decisions carry reasons specific to the destination.",
       ),
+      c(
+        "Live negotiation record per round",
+        "Every round that needs a time has one record of where it stands, the next step and its deadline; overdue steps are retried, then escalated to the deciders by e-mail and on the hiring desk, so no round sits without a time.",
+      ),
+      c(
+        "Manage rounds from the hiring desk",
+        "Ask when a round is, move or cancel it, check whether a panellist is free, or record that it did not happen, in plain words in the hiring desk chat.",
+      ),
     ],
     defaultTier: "Included",
   },
@@ -498,6 +530,14 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
       c(
         "Candidate notifications",
         "Acknowledgement, stage update, interview invitation and offer emails, each switchable per organisation.",
+      ),
+      c(
+        "Private document upload link",
+        "Candidates upload each pre-onboarding document against its own slot from a private link, see what is accepted or needed again, and every file lands on their offer; HR can issue a fresh link or close it.",
+      ),
+      c(
+        "Consent, declarations and Submit to HR",
+        "The candidate accepts a consent statement, declares work history, pay and education, uploads a photo and signs a declaration; each upload is checked at once and the released letter prints the photo and the ID's last four characters.",
       ),
     ],
     defaultTier: "Included",
@@ -605,6 +645,14 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
       c(
         "Spend and safety caps",
         "Injection-flagged text pauses a run for a person; run limits and a monthly token budget cap spend.",
+      ),
+      c(
+        "Hand an existing requisition to the agents",
+        "Press Hand to agents on a requisition, or start a desk thread from it, and the agents carry on from where the role stands.",
+      ),
+      c(
+        "Hiring decisions in the chat",
+        "Select, add a round, hold or reject a candidate in the desk chat; hold and reject need a reason, and every decision is on the audit trail.",
       ),
     ],
     defaultTier: "Enterprise",
@@ -959,6 +1007,10 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
         "Spend limits",
         "Monthly AI token limits and daily scoring limits per role keep costs predictable.",
       ),
+      c(
+        "Third AI fallback",
+        "A platform super admin can give an organisation one more try on a third provider when its main and fallback models both fail; off by default and audited.",
+      ),
     ],
     defaultTier: "Included",
   },
@@ -993,6 +1045,14 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
         "Model safety check",
         "Attacks are run against the organisation's own model before any agent may work autonomously.",
       ),
+      c(
+        "Candidate email limits",
+        "At most 3 automated e-mails a candidate in 24 hours and 6 in 7 days, plus a fixed e-mail and call budget per interview round; anything over is never sent and the hiring desk is told why.",
+      ),
+      c(
+        "Daily email report",
+        "Each evening every role's hiring desk gets a table of the e-mails candidates were sent in the last 24 hours, by which agent or job, and what was blocked.",
+      ),
     ],
     defaultTier: "Included",
   },
@@ -1002,9 +1062,9 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
     category: "Platform",
     audience: "Product owner, organisation owner",
     summary:
-      "Tenant isolation, private file storage, encrypted credentials and audit trails across the workflow, plus a product-owner console.",
+      "Tenant isolation, encrypted private file storage, encrypted credentials and audit trails across the workflow, plus a product-owner console.",
     overview:
-      "Isolation is enforced on the server for every request, files live in private vaults behind short-lived links, and credentials are encrypted at rest. Privileged actions — role grants, tenant operations, credential changes — are written to an audit log, and public endpoints are rate-limited. The product owner has a console covering every organisation, its lifecycle, its AI usage and its agent activity.",
+      "Isolation is enforced on the server for every request, files and sensitive onboarding fields are encrypted at rest in private vaults behind short-lived links, and credentials are encrypted at rest. Privileged actions — role grants, tenant operations, credential changes — are written to an audit log, and public endpoints are rate-limited. The product owner has a console covering every organisation, its lifecycle, its AI usage and its agent activity.",
     outcome: "The product stands up to enterprise security review.",
     capabilities: [
       c(
@@ -1012,8 +1072,8 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
         "Organisation and role checks on every request, with every query scoped to the organisation.",
       ),
       c(
-        "Private vaults",
-        "CV files, documents and call audio in private storage with signed, short-lived links.",
+        "Private, encrypted vaults",
+        "CV files, documents and call audio are encrypted at rest (AES-256-GCM) in private storage and opened through signed, short-lived links; sensitive onboarding fields are encrypted in the database too.",
       ),
       c(
         "Encrypted credentials",
@@ -1030,6 +1090,10 @@ export const CATALOGUE_MODULES: CatalogueModule[] = [
       c(
         "Product-owner console",
         "Every organisation with its lifecycle, AI usage (requests, tokens, latency) and agent activity (runs, failures, spend).",
+      ),
+      c(
+        "Database row-level security",
+        "Isolation policies are installed on every tenant table as a second boundary behind the application's own checks; the database enforces them once the application connects with its tenant role.",
       ),
     ],
     defaultTier: "Included",

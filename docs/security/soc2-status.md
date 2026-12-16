@@ -5,7 +5,7 @@
 what is protected, what is proven, what is still open, and who owns it.
 Update it in the same change as any control.
 
-Last checked: 2026-12-13. Prod runs `dfe66c7` (dev/combined), migrations to 0137.
+Last checked: 2026-12-16. Prod runs `8a853c9d` (dev/combined; Helm release `ats-agent` revision 110, deployed 2026-12-15). Checked on the production database on 2026-12-16: the app connects as `scouts`, the table owner; RLS is enabled (not forced) on 144 of 162 tables; none of the `atsiq_app`, `atsiq_system` or `atsiq_readonly` roles exist. So RLS is installed but filters nothing the app does: the database-role switch (§8 step 7) is not done. Migrations 0138 and 0139 are recorded as applied on 2026-12-14 at 02:38 UTC; 0138 created no roles because `scouts` has no CREATEROLE.
 
 SOC 2 is an audit by an independent CPA firm, not something software can
 claim on its own. This page tracks readiness for the Security, Confidentiality
@@ -24,26 +24,26 @@ and Privacy criteria. "Done" means built and tested; "In prod" means live.
 
 ## 2. Tenant isolation (who can see which organisation's data)
 
-| Control                                                                                                     | Status                                                     | Evidence                                                                              |
-| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Every tenant query filters on `org_id` in app code                                                          | In prod                                                    | AGENTS.md invariant, `src/lib/auth.middleware.ts`                                     |
-| Postgres row-level security on 143 tenant tables + pool shares                                              | **Done, not in prod** (PRs #255–#258, #260)                | migration 0139, `scripts/rls-enforce.test.ts`, live runs on 2026-12-12 and 2026-12-13 |
-| App connects as `atsiq_app` (filtered); migrations and cross-org jobs as owner                              | **Not in prod**: the cutover step in the deploy plan below | `docs/security/rls-cutover.md`                                                        |
-| Public links, agent runs, outbox email scoped to one organisation                                           | **Done, not in prod** (#260)                               | `src/server/link-scope.ts`                                                            |
-| CI blocks new tenant tables without RLS, and new cross-org code                                             | **Done, not in prod**                                      | `scripts/check-rls-coverage.ts`, `scripts/check-system-scope.ts`                      |
-| Remaining cron jobs (CV processing, syncs, distribution, screening prep, boards, inbox) narrowed to one org | Open: follow-up                                            | rls-design.md §2b                                                                     |
+| Control                                                                                                     | Status                                                                                                                                                                                       | Evidence                                                                              |
+| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Every tenant query filters on `org_id` in app code                                                          | In prod                                                                                                                                                                                      | AGENTS.md invariant, `src/lib/auth.middleware.ts`                                     |
+| Postgres row-level security on 143 tenant tables + pool shares                                              | **Installed, not enforced**: enabled, not forced, on 144 of 162 tables (checked 2026-12-16; PRs #255–#258, #260, released in #261). The app connects as the owner, so RLS does not filter it | migration 0139, `scripts/rls-enforce.test.ts`, live runs on 2026-12-12 and 2026-12-13 |
+| App connects as `atsiq_app` (filtered); migrations and cross-org jobs as owner                              | **Not in prod**: the app connects as `scouts`, the owner (checked 2026-12-16); this is the cutover step in the deploy plan below                                                             | `docs/security/rls-cutover.md`                                                        |
+| Public links, agent runs, outbox email scoped to one organisation                                           | In prod (#260, released in #261, live 2026-12-15)                                                                                                                                            | `src/server/link-scope.ts`                                                            |
+| CI blocks new tenant tables without RLS, and new cross-org code                                             | In CI on dev/combined since #261                                                                                                                                                             | `scripts/check-rls-coverage.ts`, `scripts/check-system-scope.ts`                      |
+| Remaining cron jobs (CV processing, syncs, distribution, screening prep, boards, inbox) narrowed to one org | Open: follow-up                                                                                                                                                                              | rls-design.md §2b                                                                     |
 
 ## 3. Access, accounts and audit
 
-| Control                                                             | Status                                      | Evidence              |
-| ------------------------------------------------------------------- | ------------------------------------------- | --------------------- |
-| Sessions in the database, Secure/HttpOnly cookies, scrypt passwords | In prod                                     | SECURITY.md           |
-| Step-up re-authentication for offer release and bulk reject         | In prod                                     | SECURITY.md           |
-| Privileged actions written to `audit_log`                           | In prod                                     | `src/server/audit.ts` |
-| Rate limits on public routes and RPCs                               | In prod                                     | `src/server.ts`       |
-| Separate database roles (app / system / read-only)                  | Built (0138); roles not yet created in prod | rls-cutover.md        |
-| Database-level audit log (pgaudit)                                  | **Open**                                    | —                     |
-| Who has prod database / cluster access, reviewed quarterly          | **Open (organisational)**                   | —                     |
+| Control                                                             | Status                                                                                                                                                                                                                                                                                                                                 | Evidence              |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Sessions in the database, Secure/HttpOnly cookies, scrypt passwords | In prod                                                                                                                                                                                                                                                                                                                                | SECURITY.md           |
+| Step-up re-authentication for offer release and bulk reject         | In prod                                                                                                                                                                                                                                                                                                                                | SECURITY.md           |
+| Privileged actions written to `audit_log`                           | In prod                                                                                                                                                                                                                                                                                                                                | `src/server/audit.ts` |
+| Rate limits on public routes and RPCs                               | In prod                                                                                                                                                                                                                                                                                                                                | `src/server.ts`       |
+| Separate database roles (app / system / read-only)                  | **Not in prod**: none of the three roles exist (checked 2026-12-16). 0138 is recorded in `pg_migrations` as applied on 2026-12-14 at 02:38 UTC, but it skipped creating the roles because the owner `scouts` has neither superuser nor CREATEROLE (checked 2026-12-16); `atsiq_app` is created by the database operator at the cutover | rls-cutover.md        |
+| Database-level audit log (pgaudit)                                  | **Open**                                                                                                                                                                                                                                                                                                                               | —                     |
+| Who has prod database / cluster access, reviewed quarterly          | **Open (organisational)**                                                                                                                                                                                                                                                                                                              | —                     |
 
 ## 4. Data in transit
 
@@ -77,6 +77,8 @@ and Privacy criteria. "Done" means built and tested; "In prod" means live.
 - Employee security training and background checks.
 
 ## 8. One-shot deployment plan
+
+Status on 2026-12-16: steps 1–6 are done (merged as #261 on 2026-12-13, deployed at `8a853c9d` on 2026-12-15; 0138 and 0139 are recorded in the migration ledger, `public.pg_migrations`, as applied on 2026-12-14 at 02:38 UTC). Steps 7 and 8, the cutover and its checks, are still to do. Because 0139 is already recorded there, the migrate Job will not run its grants again once `atsiq_app` exists: grant the tables by hand at the cutover (rls-cutover.md, step 3).
 
 Everything code-side ships together from one tested branch.
 
