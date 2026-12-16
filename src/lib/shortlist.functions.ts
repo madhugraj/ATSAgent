@@ -181,8 +181,10 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
       status: r.status,
       ranked: r.runStatus != null && r.lastRunAt != null,
       runStatus: r.runStatus,
+      // No run yet (left join): nothing was scored, so nothing is stale.
       weightsStale:
         r.runStatus != null &&
+        r.weightsStamp != null &&
         weightsStale({ status: r.runStatus, weightsStamp: r.weightsStamp }, r),
       lastRunAt: r.lastRunAt?.toISOString() ?? null,
       funnel: funnels.get(r.id) ?? { ...EMPTY_FUNNEL, scanned: r.pool ?? 0 },
