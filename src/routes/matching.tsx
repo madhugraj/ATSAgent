@@ -35,7 +35,7 @@ import { addApplicationsToRequisition, saveRequisitionWeights } from "@/lib/requ
 import { getCandidate } from "@/lib/queries.functions";
 import { moveStage } from "@/lib/lifecycle.functions";
 import { importCandidates } from "@/lib/integrations.functions";
-import { rankPool, type PoolRank } from "@/lib/shortlist";
+import { failureReasonNote, rankPool, type PoolRank } from "@/lib/shortlist";
 import { getShortlistFn } from "@/lib/shortlist.functions";
 import {
   DropdownMenu,
@@ -412,8 +412,10 @@ function Matching() {
     const floor = Number(minFit) || 0;
     const [lo, hi] = expBand;
     return pipeline.filter((row) => {
-      if (floor && (row.live?.overall_score ?? row.stored?.overall_score ?? -1) < floor)
-        return false;
+      // Not scored yet: there is no score to hold against the floor, so the
+      // applicant stays listed (with Score) rather than vanishing.
+      const shown = row.live?.overall_score ?? row.stored?.overall_score;
+      if (floor && shown != null && shown < floor) return false;
       if (lo === 0 && hi === Infinity) return true;
       const years = Number(row.candidate?.experience_years) || 0;
       return years >= lo && years <= hi;
@@ -708,6 +710,7 @@ function Matching() {
     let saved = 0;
     let kept = 0;
     let failures = 0;
+    const failReasons: string[] = [];
     let busy = 0;
     let overridesKept = 0;
     let stopped: "auth" | "network" | null = null;
@@ -761,7 +764,10 @@ function Matching() {
         for (const row of rows) {
           if (!row.ok) {
             if (row.busy) busy += 1;
-            else failures += 1;
+            else {
+              failures += 1;
+              failReasons.push(row.message);
+            }
             continue;
           }
           saved += 1;
@@ -793,7 +799,7 @@ function Matching() {
         toast.error(message);
       } else if (failures)
         toast.warning(
-          `Scored and saved ${saved} of ${total} — ${failures} failed.${busyNote}${overrideNote}`,
+          `Scored and saved ${saved} of ${total} — ${failures} failed.${failureReasonNote(failReasons)}${busyNote}${overrideNote}`,
         );
       else if (busy) toast.info(`Scored and saved ${saved} of ${total}.${busyNote}${overrideNote}`);
       else
@@ -1035,7 +1041,9 @@ function Matching() {
               <p className="mt-3 rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">
                 {requisition?.status === "approved"
                   ? "Not ranked yet: the pool ranking for this role has not run, so its counters are empty."
-                  : "Not ranked yet: the pool ranking runs once this role is approved, so its counters are empty."}{" "}
+                  : requisition?.status === "closed" || requisition?.status === "rejected"
+                    ? "Not ranked: this role is closed, so the pool is not ranked for it."
+                    : "Not ranked yet: the pool ranking runs once this role is approved, so its counters are empty."}{" "}
                 Applicants scored here are counted under In pipeline.
               </p>
             ) : evidence.data ? (
