@@ -329,3 +329,105 @@ describe("trial and real import", () => {
     await archive.finaliseImport(orgA, imp.id, "cancelled");
   });
 });
+
+describe("unreadable files (TC-58)", () => {
+  test("an empty or tiny file is refused at staging with a plain reason", async () => {
+    const imp = await mkImport(true, 10);
+    const staged = await archive.stageArchiveFile({
+      orgId: orgA,
+      importId: imp.id,
+      fileName: "qa-auto-notzip.txt",
+      bytes: new TextEncoder().encode("hello"),
+    });
+    expect(staged.status).toBe("rejected");
+    expect(staged.reason).toBe(archive.ARCHIVE_REASON.tooSmall);
+    await archive.finaliseImport(orgA, imp.id, "cancelled");
+  });
+
+  test("a staged text file with too little text fails on the first pass and the import completes", async () => {
+    const { putObject } = await import("../src/server/storage");
+    const imp = await mkImport(true, 10);
+    const bytes = new TextEncoder().encode(" ".repeat(100) + "hello");
+    const path = `${archive.stagedPrefix(orgA, imp.id)}short.txt`;
+    await putObject(path, bytes, "text/plain");
+    await db.insert(candidateArchiveItems).values({
+      orgId: orgA,
+      importId: imp.id,
+      fileName: "short.txt",
+      fileHash: `short-${stamp}`,
+      fileSize: bytes.byteLength,
+      stagedPath: path,
+    });
+    await db
+      .update(candidateArchiveImports)
+      .set({ status: "running", startedAt: new Date() })
+      .where(eq(candidateArchiveImports.id, imp.id));
+    // Even at the spend cap: an unreadable file needs no AI read, so it never waits.
+    capOn = true;
+    await archive.drainArchiveImports({ limit: 5 });
+    capOn = false;
+    const [item] = await db
+      .select()
+      .from(candidateArchiveItems)
+      .where(eq(candidateArchiveItems.importId, imp.id));
+    expect(item!.status).toBe("failed");
+    expect(item!.attempts).toBe(1);
+    expect(item!.detail).toBe(archive.ARCHIVE_REASON.unreadable);
+    expect(await getObject(path)).toBeNull();
+    const [view] = (await archive.listArchiveImports(orgA)).filter((v) => v.id === imp.id);
+    expect(view!.status).toBe("done");
+  });
+});
+
+describe("removing a finished import (TC-65)", () => {
+  test("removing an import that brought candidates in keeps the candidates", async () => {
+    const imp = await mkImport(false);
+    await archive.stageArchiveFile({
+      orgId: orgA,
+      importId: imp.id,
+      fileName: "cv70.txt",
+      bytes: cv(70),
+    });
+    await run(imp.id);
+    const [item] = await db
+      .select()
+      .from(candidateArchiveItems)
+      .where(eq(candidateArchiveItems.importId, imp.id));
+    expect(item!.candidateId).toBeTruthy();
+    expect(await archive.importCandidateCount(orgA, imp.id)).toBe(1);
+    // A second import of the same file only finds the person already held: it
+    // brought nobody in, so it counts zero.
+    const again = await mkImport(false);
+    await archive.stageArchiveFile({
+      orgId: orgA,
+      importId: again.id,
+      fileName: "cv70-again.txt",
+      bytes: cv(70),
+    });
+    await run(again.id);
+    const [dup] = await db
+      .select()
+      .from(candidateArchiveItems)
+      .where(eq(candidateArchiveItems.importId, again.id));
+    expect(dup!.status).toBe("skipped");
+    expect(await archive.importCandidateCount(orgA, again.id)).toBe(0);
+    // Another organisation's id never matches.
+    await archive.removeArchiveImport(crypto.randomUUID(), imp.id);
+    expect(
+      await db.select().from(candidateArchiveImports).where(eq(candidateArchiveImports.id, imp.id)),
+    ).toHaveLength(1);
+    await archive.removeArchiveImport(orgA, imp.id);
+    expect(
+      await db.select().from(candidateArchiveImports).where(eq(candidateArchiveImports.id, imp.id)),
+    ).toHaveLength(0);
+    expect(
+      await db
+        .select()
+        .from(candidateArchiveItems)
+        .where(eq(candidateArchiveItems.importId, imp.id)),
+    ).toHaveLength(0);
+    expect(
+      await db.select().from(candidates).where(eq(candidates.id, item!.candidateId!)),
+    ).toHaveLength(1);
+  });
+});
