@@ -106,6 +106,7 @@ import { RejectionBatch } from "@/components/agents/RejectionBatch";
 import { ShortlistBatch } from "@/components/agents/ShortlistBatch";
 import { CandidatePick, pickedArgs } from "@/components/agents/CandidatePick";
 import { extractResumeText } from "@/lib/cv-extract";
+import { metaLine } from "@/lib/meta-line";
 import {
   acceptDeskProposal,
   attachDeskJd,
@@ -2920,8 +2921,11 @@ function RankedCard({
                   <td className="px-2 py-2">
                     <p className="font-medium">{r.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      {r.experienceYears} yrs{r.location ? ` · ${r.location}` : ""} ·{" "}
-                      {r.stage.replace(/_/g, " ")}
+                      {metaLine([
+                        `${r.experienceYears} yrs`,
+                        r.location,
+                        r.stage.replace(/_/g, " "),
+                      ])}
                     </p>
                   </td>
                   <td className="num px-2 py-2 text-right font-semibold">{r.score ?? "—"}</td>
