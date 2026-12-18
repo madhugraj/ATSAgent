@@ -1,5 +1,4 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { CV_PARSE_TIMEOUT_MS } from "./ai-timeouts";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
@@ -747,35 +746,25 @@ export const parseResume = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => ParseInput.parse(data))
   .handler(async ({ data, context }) => {
-    const result = await aiJson<{
-      full_name: string;
-      email: string;
-      phone: string | null;
-      location: string | null;
-      experience_years: number;
-      education: string | null;
-      skills: string[];
-      linkedin_url: string | null;
-      github_url: string | null;
-      website_url: string | null;
-    }>({
-      orgId: context.orgId,
-      feature: "resume_parse",
-      timeoutMs: CV_PARSE_TIMEOUT_MS,
-      system:
-        "Extract structured candidate data from a resume. Return ONLY JSON with keys: full_name, email, phone, " +
-        "location, experience_years (number), education, skills (string array), linkedin_url, github_url, website_url. " +
-        "education: every degree or diploma the resume states, each with degree, field, institution and year where " +
-        "given, joined into one string with '; '. Read the whole resume before answering — an EDUCATION section is " +
-        "usually near the end. Use null for education ONLY when the resume states no degree, diploma or certification " +
-        "at all. location: the city (with state or country) the candidate is based in, kept short — never a full " +
-        "street address. Prefer an explicit address or contact-city line; otherwise use the city of the newest " +
-        "employer or, failing that, of their most recent institution. Return null only when the resume names no city " +
-        "anywhere. Use null when a field is genuinely absent. Never invent values.",
-      prompt: data.resumeText.slice(0, 20000),
-    });
-    if (!result.ok) throw new Error(result.message);
-    return result.data;
+    // The shared intake parser: the CV is fenced with untrusted() under
+    // INJECTION_RULES, the answer is zod-validated, and years of experience are
+    // recomputed from the job dates instead of trusting the model's total.
+    const { parseCv } = await import("./intake.server");
+    const p = await parseCv(data.resumeText, context.orgId);
+    if (!p) throw new Error("The CV could not be read. Try again, or fill the fields in by hand.");
+    // Only the fields the form uses; nothing about the engine reaches the client.
+    return {
+      full_name: p.full_name,
+      email: p.email,
+      phone: p.phone,
+      location: p.location,
+      experience_years: p.experience_years,
+      education: p.education,
+      skills: p.skills ?? [],
+      linkedin_url: p.linkedin_url,
+      github_url: p.github_url,
+      website_url: p.website_url,
+    };
   });
 
 /* ---------------------------------------------- AI screening interview */
@@ -900,7 +889,6 @@ export const persistMatchResult = createServerFn({ method: "POST" })
         requisitionId: applications.requisitionId,
         requisitionStatus: requisitions.status,
         requisitionMustHave: requisitions.mustHaveSkills,
-        candidateSkills: candidates.skills,
       })
       .from(applications)
       .innerJoin(
@@ -947,7 +935,7 @@ export const persistMatchResult = createServerFn({ method: "POST" })
     const gaps = missingMustHaves(mustHave, {
       missing: s.missingSkills,
       matched: s.matchedSkills,
-      candidateSkills: application.candidateSkills,
+      skillsScore: s.skillsScore,
     });
     const riskFlags = [
       ...s.riskFlags.filter((f) => !hasMissingMustHaveFlag([f])),

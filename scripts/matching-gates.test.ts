@@ -114,10 +114,13 @@ describe("gatedRecommendation", () => {
     );
   });
 
-  test("injection and sub-threshold scores behave as before", () => {
+  test("injection and sub-threshold scores", () => {
     expect(gatedRecommendation(90, gate({ injectionSuspected: true }))).toBe("hold");
     expect(gatedRecommendation(70, gate())).toBe("hold");
-    expect(gatedRecommendation(40, gate({ experienceScore: 0 }))).toBe("reject");
+    // Changed deliberately (TC-32): far outside the band is a gate, and a gate
+    // holds for a person at any score — it used to read "reject" here.
+    expect(gatedRecommendation(40, gate({ experienceScore: 0 }))).toBe("hold");
+    expect(gatedRecommendation(40, gate())).toBe("reject");
   });
 });
 

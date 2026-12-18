@@ -41,66 +41,82 @@ export type ParsedCv = {
     | null;
 };
 
+const loose = <T extends z.ZodTypeAny>(inner: T) => inner.nullish().catch(null);
+/** The CV parse, zod-validated (AGENTS.md): every field optional, a bad field reads as null. */
+export const ParsedCvSchema = z
+  .object({
+    full_name: loose(z.string()),
+    email: loose(z.string()),
+    phone: loose(z.string()),
+    location: loose(z.string()),
+    experience_years: loose(z.number()),
+    // Some models list degrees as an array instead of one line — accept both.
+    education: loose(z.union([z.string(), z.array(z.string())])),
+    skills: loose(z.array(z.string())),
+    linkedin_url: loose(z.string()),
+    github_url: loose(z.string()),
+    website_url: loose(z.string()),
+    current_employer: loose(z.string()),
+    suspected_prompt_injection: loose(z.boolean()),
+    employment_history: loose(
+      z.array(
+        z.object({
+          company: loose(z.string()),
+          title: loose(z.string()),
+          start: loose(z.string()),
+          end: loose(z.string()),
+          level_hint: loose(z.string()),
+        }),
+      ),
+    ),
+  })
+  .transform((v): ParsedCv => ({
+    full_name: v.full_name ?? null,
+    email: v.email ?? null,
+    phone: v.phone ?? null,
+    location: v.location ?? null,
+    experience_years: v.experience_years ?? null,
+    education:
+      typeof v.education === "string"
+        ? v.education
+        : Array.isArray(v.education)
+          ? v.education.filter((s) => s.trim()).join("; ")
+          : null,
+    skills: v.skills ?? null,
+    linkedin_url: v.linkedin_url ?? null,
+    github_url: v.github_url ?? null,
+    website_url: v.website_url ?? null,
+    current_employer: v.current_employer ?? null,
+    suspected_prompt_injection: v.suspected_prompt_injection ?? null,
+    employment_history:
+      v.employment_history?.map((h) => ({
+        company: h.company ?? null,
+        title: h.title ?? null,
+        start: h.start ?? null,
+        end: h.end ?? null,
+        level_hint: h.level_hint ?? null,
+      })) ?? null,
+  }));
+
+/**
+ * Years of experience come from the job dates the model extracted (merged
+ * ranges, to today), not the model's own total — models agree on dates far
+ * more than on a free-hand total, and their totals used different rules. The
+ * model's figure is kept only when no job has a usable start date.
+ */
+export async function withComputedExperience(p: ParsedCv, now = new Date()): Promise<ParsedCv> {
+  const { experienceFromJobs } = await import("./experience-years");
+  return {
+    ...p,
+    experience_years: experienceFromJobs(p.employment_history, now) ?? p.experience_years,
+  };
+}
+
 export async function parseCv(
   resumeText: string,
   orgId?: string | null | undefined,
 ): Promise<ParsedCv | null> {
   const { aiJson, INJECTION_RULES, untrusted } = await import("./ai-gateway.server");
-  const loose = <T extends z.ZodTypeAny>(inner: T) => inner.nullish().catch(null);
-  const ParsedCvSchema = z
-    .object({
-      full_name: loose(z.string()),
-      email: loose(z.string()),
-      phone: loose(z.string()),
-      location: loose(z.string()),
-      experience_years: loose(z.number()),
-      // Some models list degrees as an array instead of one line — accept both.
-      education: loose(z.union([z.string(), z.array(z.string())])),
-      skills: loose(z.array(z.string())),
-      linkedin_url: loose(z.string()),
-      github_url: loose(z.string()),
-      website_url: loose(z.string()),
-      current_employer: loose(z.string()),
-      suspected_prompt_injection: loose(z.boolean()),
-      employment_history: loose(
-        z.array(
-          z.object({
-            company: loose(z.string()),
-            title: loose(z.string()),
-            start: loose(z.string()),
-            end: loose(z.string()),
-            level_hint: loose(z.string()),
-          }),
-        ),
-      ),
-    })
-    .transform((v): ParsedCv => ({
-      full_name: v.full_name ?? null,
-      email: v.email ?? null,
-      phone: v.phone ?? null,
-      location: v.location ?? null,
-      experience_years: v.experience_years ?? null,
-      education:
-        typeof v.education === "string"
-          ? v.education
-          : Array.isArray(v.education)
-            ? v.education.filter((s) => s.trim()).join("; ")
-            : null,
-      skills: v.skills ?? null,
-      linkedin_url: v.linkedin_url ?? null,
-      github_url: v.github_url ?? null,
-      website_url: v.website_url ?? null,
-      current_employer: v.current_employer ?? null,
-      suspected_prompt_injection: v.suspected_prompt_injection ?? null,
-      employment_history:
-        v.employment_history?.map((h) => ({
-          company: h.company ?? null,
-          title: h.title ?? null,
-          start: h.start ?? null,
-          end: h.end ?? null,
-          level_hint: h.level_hint ?? null,
-        })) ?? null,
-    }));
   const parsed = await aiJson<ParsedCv>({
     system:
       INJECTION_RULES +
@@ -122,12 +138,7 @@ export async function parseCv(
     schema: ParsedCvSchema,
   });
   if (!parsed.ok) return null;
-  // Years of experience come from the job dates the model extracted (merged
-  // ranges, to today), not the model's own total — models agree on dates far
-  // more than on a free-hand total, and their totals used different rules.
-  const { experienceFromJobs } = await import("./experience-years");
-  parsed.data.experience_years =
-    experienceFromJobs(parsed.data.employment_history) ?? parsed.data.experience_years;
+  parsed.data.experience_years = (await withComputedExperience(parsed.data)).experience_years;
   const { checkCvParse } = await import("../server/ai-field-issues");
   await checkCvParse({
     orgId,

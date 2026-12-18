@@ -372,7 +372,9 @@ function stubProvider(scoreReply?: Record<string, unknown>) {
 const STRONG_SCORE = {
   skills_score: 95,
   education_score: 90,
-  matched_skills: ["Kubernetes"],
+  // Both of reqA's must-haves evidenced: only the scorer's matched skills
+  // clear the must-have hold (a skill only listed on the CV does not).
+  matched_skills: ["Kubernetes", "Terraform"],
   missing_skills: [],
   transferable_skills: [],
   risk_flags: [],
