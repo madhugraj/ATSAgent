@@ -196,8 +196,16 @@ function Requisitions() {
     [requisitions, listQuery, statusFilter, deptFilter, sort, page],
   );
   const statuses = useMemo(
-    () => [...new Set(requisitions.map((r) => r.status))].sort(),
-    [requisitions],
+    // The chosen status stays listed even when no requisition has it any more
+    // (e.g. the last one was approved), so the filter never shows a blank value.
+    () =>
+      [
+        ...new Set([
+          ...requisitions.map((r) => r.status),
+          ...(statusFilter !== "all" ? [statusFilter] : []),
+        ]),
+      ].sort(),
+    [requisitions, statusFilter],
   );
   const departments = depts.data ?? [];
   const skills = byKind(masters.data, "skill");

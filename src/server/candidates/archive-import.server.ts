@@ -256,6 +256,10 @@ async function processItem(
     await finishItem(it, "failed", { detail: ARCHIVE_REASON.unreadable });
     return "failed";
   }
+  // At the spend cap nothing below can run (every path reads the CV with AI), so
+  // defer before asking the parser service to extract text: otherwise a capped
+  // organisation's items re-send their files to the parser on every cycle.
+  if (capped) return deferItem(it);
   const { attachmentText } = await import("@/lib/cv-text.server");
   const text = (await attachmentText(it.file_name, staged.bytes)).trim();
   if (text.length < MIN_TEXT) {
@@ -270,8 +274,6 @@ async function processItem(
     await finishItem(it, "failed", { detail: ARCHIVE_REASON.unreadable });
     return "failed";
   }
-
-  if (capped) return deferItem(it);
 
   if (it.trial_run) {
     const { parseCv } = await import("@/lib/intake.server");
@@ -463,6 +465,9 @@ export async function importCandidateCount(orgId: string, importId: string): Pro
         eq(candidateArchiveItems.orgId, orgId),
         eq(candidateArchiveItems.importId, importId),
         isNotNull(candidateArchiveItems.candidateId),
+        // "Already in the talent pool" items point at a person the import did
+        // not bring in; only created or merged people count.
+        inArray(candidateArchiveItems.status, ["done", "merged", "needs_review"]),
       ),
     );
   return row?.n ?? 0;

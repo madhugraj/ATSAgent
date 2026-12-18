@@ -395,6 +395,22 @@ describe("removing a finished import (TC-65)", () => {
       .where(eq(candidateArchiveItems.importId, imp.id));
     expect(item!.candidateId).toBeTruthy();
     expect(await archive.importCandidateCount(orgA, imp.id)).toBe(1);
+    // A second import of the same file only finds the person already held: it
+    // brought nobody in, so it counts zero.
+    const again = await mkImport(false);
+    await archive.stageArchiveFile({
+      orgId: orgA,
+      importId: again.id,
+      fileName: "cv70-again.txt",
+      bytes: cv(70),
+    });
+    await run(again.id);
+    const [dup] = await db
+      .select()
+      .from(candidateArchiveItems)
+      .where(eq(candidateArchiveItems.importId, again.id));
+    expect(dup!.status).toBe("skipped");
+    expect(await archive.importCandidateCount(orgA, again.id)).toBe(0);
     // Another organisation's id never matches.
     await archive.removeArchiveImport(crypto.randomUUID(), imp.id);
     expect(
