@@ -60,6 +60,7 @@ const rows = buildPoolRows({
   verifications: [
     { candidate_id: "b", authenticity_score: 40, red_flags: [], summary: null },
   ] as unknown as CandidateVerification[],
+  roles: [{ id: "r2", title: "Java Engineer", code: "R-2" }],
 });
 const ids = (filters = f(), userId = "u1") =>
   filterPoolRows(rows, filters, { userId }).map((r) => r.candidate.id);
@@ -69,6 +70,9 @@ describe("pool table", () => {
     const a = rows.find((r) => r.candidate.id === "a")!;
     expect(a.primary?.id).toBe("x2");
     expect(a.score).toBe(81);
+    // The pool is not role-specific: the best match score names its role.
+    expect(a.scoreRole).toBe("Java Engineer (R-2)");
+    expect(rows.find((r) => r.candidate.id === "c")!.scoreRole).toBeNull();
   });
 
   test("work history counts from the slim list, not the missing array", () => {

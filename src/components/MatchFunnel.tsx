@@ -66,6 +66,7 @@ export function MatchFunnelStats({
     ["Probable 60+", funnel.probable],
     ["Strong 75+", funnel.strong],
     ["Shortlisted", funnel.shortlisted],
+    ["On hold", funnel.held],
     ["Best", funnel.best ?? "–"],
   ];
   if (compact)
@@ -84,7 +85,7 @@ export function MatchFunnelStats({
       </dl>
     );
   return (
-    <dl className="grid grid-cols-7 gap-5 text-right text-sm">
+    <dl className="grid grid-cols-4 gap-x-5 gap-y-2 text-right text-sm sm:grid-cols-8">
       {cells.map(([label, n]) => (
         <div key={label}>
           <dt className="whitespace-nowrap text-xs text-muted-foreground">{label}</dt>
