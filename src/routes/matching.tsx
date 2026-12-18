@@ -544,19 +544,27 @@ function Matching() {
       setResults((prev) => ({ ...prev, [applicationId]: result }));
       setExpanded(applicationId);
 
-      await persistMatchResult({
-        data: {
-          applicationId,
-          autoShortlist: result.recommendation === "select" && row.app.stage === "applied",
-          socialSignals: socialInput(result),
-          score: scoreInput(result),
-        },
-      });
+      // A kept score that is already the one on record has nothing new to save
+      // (saving would also drop a recruiter override on it).
+      if (!result.current)
+        await persistMatchResult({
+          data: {
+            applicationId,
+            inputHash: result.fingerprint,
+            autoShortlist: result.recommendation === "select" && row.app.stage === "applied",
+            socialSignals: socialInput(result),
+            score: scoreInput(result),
+          },
+        });
 
       qc.invalidateQueries({ queryKey: ["match_scores"] });
       qc.invalidateQueries({ queryKey: ["social_profiles"] });
       qc.invalidateQueries({ queryKey: ["applications"] });
-      toast.success(`${row.candidate.full_name} scored ${result.overall_score}/100`);
+      toast.success(
+        result.reused
+          ? `${row.candidate.full_name}: nothing changed since the last score — kept ${result.overall_score}/100`
+          : `${row.candidate.full_name} scored ${result.overall_score}/100`,
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Matching failed");
     } finally {
@@ -606,10 +614,16 @@ function Matching() {
       }));
   }
 
-  async function persistResult(applicationId: string, stage: string, result: MatchWire) {
+  async function persistResult(
+    applicationId: string,
+    stage: string,
+    result: MatchWire,
+    inputHash: string,
+  ) {
     await persistMatchResult({
       data: {
         applicationId,
+        inputHash,
         autoShortlist: result.recommendation === "select" && stage === "applied",
         socialSignals: result.social.cached ? undefined : socialInput(result),
         score: scoreInput(result),
@@ -696,15 +710,19 @@ function Matching() {
       });
 
       let failures = 0;
+      let kept = 0;
       for (const row of rows) {
         const target = targets.find((t) => t.app.id === row.applicationId);
         if (!row.ok || !target?.candidate) {
           failures += 1;
           continue;
         }
+        if (row.reused) kept += 1;
         setResults((prev) => ({ ...prev, [row.applicationId]: row.result }));
         try {
-          await persistResult(row.applicationId, target.app.stage, row.result);
+          // Unchanged and already on record: nothing new to save.
+          if (!row.current)
+            await persistResult(row.applicationId, target.app.stage, row.result, row.fingerprint);
         } catch {
           failures += 1;
         }
@@ -718,7 +736,10 @@ function Matching() {
         toast.warning(`Scored ${rows.length - failures} of ${rows.length} — ${failures} failed.`);
       else
         toast.success(
-          `Scored ${rows.length} candidate${rows.length === 1 ? "" : "s"} against this JD.`,
+          `Scored ${rows.length} candidate${rows.length === 1 ? "" : "s"} against this JD.` +
+            (kept
+              ? ` ${kept} had nothing changed since their last score and kept it (same JD, CV and weights).`
+              : ""),
         );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Pipeline run failed");

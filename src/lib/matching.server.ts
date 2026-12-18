@@ -310,6 +310,14 @@ export const DIRECTION_MISMATCH_FLAG =
  * Score one CV against one JD. Shared by the single-candidate server fn and the
  * bulk pipeline run so both produce byte-identical, auditable numbers.
  */
+/**
+ * Version of scoreCandidate's prompt and arithmetic. Part of every score's
+ * reuse fingerprint (src/lib/score-reuse.server.ts): bump it whenever the
+ * prompt, the schema or the way parts combine changes, so stored scores are
+ * not reused for a scorer that would now answer differently.
+ */
+export const SCORER_VERSION = "2026-12-18.1";
+
 export async function scoreCandidate(opts: {
   jd: JdInputShape;
   candidate: CandidateInputShape;

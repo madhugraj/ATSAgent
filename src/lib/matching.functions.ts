@@ -606,11 +606,33 @@ export const matchJdToCv = createServerFn({ method: "POST" })
       });
       return wire;
     };
-    if (!data.applicationId) return score();
-    await assertApplicationInOrg(context.orgId, data.applicationId);
-    const run = await withScoringClaim(context.orgId, data.applicationId, score);
+    if (!data.applicationId)
+      return { ...(await score()), reused: false, current: false, fingerprint: null };
+    const applicationId = data.applicationId;
+    await assertApplicationInOrg(context.orgId, applicationId);
+    // Nothing changed since a kept score: return it instead of asking the model again.
+    const { withScoreReuse } = await import("./score-reuse.server");
+    const run = await withScoringClaim(context.orgId, applicationId, () =>
+      withScoreReuse(
+        context.orgId,
+        applicationId,
+        {
+          jd: data.jd,
+          candidate: data.candidate,
+          weights: data.weights,
+          customDimensions,
+          includeSocial: data.includeSocial,
+        },
+        score,
+      ),
+    );
     if (run.busy) throw new Error(SCORING_IN_FLIGHT_MESSAGE);
-    return run.value;
+    return {
+      ...run.value.value,
+      reused: run.value.reused,
+      current: run.value.current,
+      fingerprint: run.value.fingerprint as string | null,
+    };
   });
 
 /* ------------------------------------------- one JD vs many CVs (bulk run) */
@@ -635,7 +657,17 @@ const PipelineInput = z.object({
 });
 
 export type PipelineRowResult =
-  | { applicationId: string; ok: true; result: Omit<MatchResult, "model"> }
+  | {
+      applicationId: string;
+      ok: true;
+      result: Omit<MatchResult, "model">;
+      /** The kept score for unchanged inputs was returned; the model was not called. */
+      reused: boolean;
+      /** …and it is the score the application already has saved, so there is nothing to save. */
+      current: boolean;
+      /** Fingerprint of the inputs, saved with the score (persistMatchResult inputHash). */
+      fingerprint: string;
+    }
   | { applicationId: string; ok: false; message: string };
 
 /**
@@ -658,24 +690,45 @@ export const matchPipeline = createServerFn({ method: "POST" })
         // A row that is not one of this organisation's applications, or that
         // another run is scoring right now, is refused on its own.
         await assertApplicationInOrg(context.orgId, row.applicationId);
-        const run = await withScoringClaim(context.orgId, row.applicationId, async () => {
-          const { model: _model, ...wire } = await scoreCandidate({
-            orgId: context.orgId,
-            jd: data.jd,
-            candidate: row.candidate as never,
-            weights: data.weights,
-            customDimensions,
-            includeSocial: data.includeSocial,
-          });
-          return wire;
-        });
+        const { withScoreReuse } = await import("./score-reuse.server");
+        const run = await withScoringClaim(context.orgId, row.applicationId, () =>
+          withScoreReuse(
+            context.orgId,
+            row.applicationId,
+            {
+              jd: data.jd,
+              candidate: row.candidate,
+              weights: data.weights,
+              customDimensions,
+              includeSocial: data.includeSocial,
+            },
+            async () => {
+              const { model: _model, ...wire } = await scoreCandidate({
+                orgId: context.orgId,
+                jd: data.jd,
+                candidate: row.candidate as never,
+                weights: data.weights,
+                customDimensions,
+                includeSocial: data.includeSocial,
+              });
+              return wire;
+            },
+          ),
+        );
         if (run.busy)
           return {
             applicationId: row.applicationId,
             ok: false as const,
             message: SCORING_IN_FLIGHT_MESSAGE,
           };
-        return { applicationId: row.applicationId, ok: true as const, result: run.value };
+        return {
+          applicationId: row.applicationId,
+          ok: true as const,
+          result: run.value.value,
+          reused: run.value.reused,
+          current: run.value.current,
+          fingerprint: run.value.fingerprint,
+        };
       } catch (e) {
         return {
           applicationId: row.applicationId,
@@ -782,6 +835,11 @@ export const listEnabledJobBoards = createServerFn({ method: "POST" })
 
 const PersistInput = z.object({
   applicationId: z.string().uuid(),
+  /** Fingerprint of the inputs the score came from (matchJdToCv / matchPipeline). */
+  inputHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullish(),
   /** Caller decides: overall ≥ 75 and the application sat on "applied". */
   autoShortlist: z.boolean().default(false),
   /** Fresh social signals to persist — omitted when they were served from cache. */
@@ -912,6 +970,7 @@ export const persistMatchResult = createServerFn({ method: "POST" })
     await db.insert(matchScores).values({
       applicationId: application.id,
       orgId: context.orgId,
+      inputHash: data.inputHash ?? null,
       skillsScore: s.skillsScore,
       experienceScore: s.experienceScore,
       careerScore: s.careerScore,
