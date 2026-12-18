@@ -18,6 +18,7 @@ import { OfferLetterDialog } from "@/components/OfferLetterDialog";
 import { PreOnboardingDialog } from "@/components/PreOnboardingDialog";
 import { listOnboardingReadiness } from "@/lib/onboarding.functions";
 import { Button } from "@/components/ui/button";
+import { payHidden } from "@/lib/pay-visibility";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -100,7 +101,7 @@ function Offers() {
     }
     const app = (apps.data ?? []).find((a) => a.id === appId);
     const req = (reqs.data ?? []).find((r) => r.id === app?.requisition_id);
-    if (req && Number(ctc) > Number(req.budget_ctc)) {
+    if (req && !payHidden(req) && Number(ctc) > Number(req.budget_ctc)) {
       toast.warning(
         "Offered CTC exceeds the approved requisition budget — CBO approval will be mandatory",
       );
@@ -194,7 +195,8 @@ function Offers() {
                 const c = (cands.data ?? []).find((x) => x.id === app?.candidate_id);
                 const r = (reqs.data ?? []).find((x) => x.id === app?.requisition_id);
                 const step = FLOW[o.status];
-                const overBudget = r ? Number(o.offered_ctc) > Number(r.budget_ctc) : false;
+                const overBudget =
+                  r && !payHidden(r) ? Number(o.offered_ctc) > Number(r.budget_ctc) : false;
                 const ready = (readiness.data ?? []).find(
                   (x) => x.applicationId === o.application_id,
                 );

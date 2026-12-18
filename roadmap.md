@@ -46,6 +46,14 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## Requisition access fixes (2026-12-18, recruiter test findings)
+
+- [x] TC-43: budget and pay band reach only the requisition's creator, its hiring manager, department heads, HR heads, the CBO and owners; others get nulls and `pay_hidden` from the server and see "Pay band visible to the role's owner and approvers". Follow-ups: the Matching page still sends the band in the scoring request (`jd.constraints`), so scoring should read it from the database by `requisitionId`; agent tools and the screening kit still read the band server-side for whoever runs them.
+- [x] NEW-R18: Users & roles and Integrations are owner, HR head and CBO only, on the server and the page.
+- [x] TC-29: the creator corrects a requisition while it waits for the department head, before any approval (audited).
+- [x] TC-30: JD import takes pasted text through the same import path as a file.
+- [x] TC-40: role title checked in the desk correction form; server validation errors shown as one plain sentence.
+
 ## Row-level security (2026-12-12, docs/security/rls-design.md)
 
 - [x] M0 design: role split, per-statement org context, `systemDb` allow-list

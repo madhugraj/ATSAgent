@@ -19,7 +19,14 @@ import {
   listSectorTerms,
   saveSectorTerms,
 } from "@/lib/jd-import.functions";
-import { profileRows, type RequirementProfile, type Verdict } from "@/lib/jd-requirements";
+import {
+  JD_TEXT_MAX,
+  PASTED_JD_FILE,
+  profileRows,
+  type RequirementProfile,
+  type Verdict,
+} from "@/lib/jd-requirements";
+import { errorToastMessage } from "@/lib/errors";
 import type { ImportItemView } from "@/lib/jd-import.server";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { mapWithLimit } from "@/lib/shortlist";
@@ -62,6 +69,7 @@ function JdImportPage() {
   // Files refused in the browser never reach the import list, so they are
   // listed here as well as toasted (recruiter test TC-47: a toast was missed).
   const [refused, setRefused] = useState<{ name: string; reason: string }[]>([]);
+  const [pasted, setPasted] = useState("");
 
   const items = useQuery({
     queryKey: ["jd_import", session],
@@ -108,6 +116,34 @@ function JdImportPage() {
     setBusy(null);
   }
 
+  /** A JD pasted as text goes through the same import as a file (TC-30). */
+  async function importPasted() {
+    const text = pasted.trim();
+    if (text.length < 80) {
+      toast.error("Paste the role's full job description — this text is too short.");
+      return;
+    }
+    if (text.length > JD_TEXT_MAX) {
+      toast.error("This text is too long for one JD. Paste a single job description.");
+      return;
+    }
+    setRefused([]);
+    const importId = session ?? crypto.randomUUID();
+    if (!session) await navigate({ to: "/jd-import", search: { session: importId } });
+    setBusy({ done: 0, total: 1 });
+    try {
+      await importFile({ data: { importId, fileName: PASTED_JD_FILE, text } });
+      setPasted("");
+    } catch (e) {
+      const reason = errorToastMessage(e, "Import failed. Try again.");
+      setRefused([{ name: "Pasted text", reason }]);
+      toast.error(`Pasted text: ${reason}`);
+    } finally {
+      setBusy(null);
+      await qc.invalidateQueries({ queryKey: ["jd_import", importId] });
+    }
+  }
+
   async function finish() {
     if (!session) return;
     await close({ data: { importId: session } });
@@ -144,6 +180,27 @@ function JdImportPage() {
           }}
         />
         <p className="text-xs text-muted-foreground">Accepted: {JD_TYPES_LABEL}.</p>
+        <div className="space-y-2">
+          <label htmlFor="jd-paste" className="text-sm font-medium">
+            Or paste JD text
+          </label>
+          <Textarea
+            id="jd-paste"
+            rows={6}
+            value={pasted}
+            disabled={Boolean(busy)}
+            onChange={(e) => setPasted(e.target.value)}
+            placeholder="Paste one job description here. It is checked for duplicates like an uploaded file."
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={Boolean(busy) || !pasted.trim()}
+            onClick={() => void importPasted()}
+          >
+            Import pasted text
+          </Button>
+        </div>
         {busy && (
           <p className="num text-xs text-muted-foreground">
             {busy.done} / {busy.total}
@@ -205,7 +262,9 @@ function ImportRow({ row, session }: { row: ImportItemView; session: string }) {
   return (
     <section className="panel space-y-3 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">{row.fileName}</span>
+        <span className="font-medium">
+          {row.fileName === PASTED_JD_FILE ? "Pasted JD text" : row.fileName}
+        </span>
         {row.status === "created" && row.requisitionId && (
           <Link
             to="/requisitions/$id"

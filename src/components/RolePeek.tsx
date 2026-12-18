@@ -3,6 +3,7 @@ import { ArrowUpRight, FileText } from "lucide-react";
 
 import type { Requisition } from "@/lib/data";
 import { Button } from "@/components/ui/button";
+import { PAY_HIDDEN_NOTE, payHidden } from "@/lib/pay-visibility";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
@@ -55,9 +56,11 @@ export function RolePeek({ requisition }: { requisition: Requisition }) {
           <Fact
             label="Budget"
             value={
-              r.budget_ctc
-                ? money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)
-                : "Not set"
+              payHidden(r)
+                ? PAY_HIDDEN_NOTE
+                : r.budget_ctc
+                  ? money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)
+                  : "Not set"
             }
           />
           <Fact label="Hiring manager" value={r.hiring_manager || "Not assigned"} />

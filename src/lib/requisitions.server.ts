@@ -947,14 +947,19 @@ export async function editRequisitionInApprovalCore(
   const returned = from === "draft" || from === "rejected" || from === "on_hold";
   if (!IN_APPROVAL.includes(from) && !returned)
     throw new Error("Only a requisition in approval or sent back can be corrected here.");
-  if (IN_APPROVAL.includes(from))
-    await assertRole(
-      actor.userId,
-      actor.orgId,
-      APPROVER_ROLE[from]!,
-      "Only the approver at this step can correct it.",
-    );
-  else if (current.createdBy !== actor.userId)
+  // The person who raised it may still fix it while it waits for the
+  // department head and nobody has approved it yet (e.g. a JD import).
+  const { creatorMayCorrect } = await import("./requisition-correction");
+  const byCreator = IN_APPROVAL.includes(from) && creatorMayCorrect(current, actor.userId);
+  if (IN_APPROVAL.includes(from)) {
+    if (!byCreator)
+      await assertRole(
+        actor.userId,
+        actor.orgId,
+        APPROVER_ROLE[from]!,
+        "Only the approver at this step can correct it (or the person who raised it, before anyone approves it).",
+      );
+  } else if (current.createdBy !== actor.userId)
     await assertRole(
       actor.userId,
       actor.orgId,
@@ -965,6 +970,12 @@ export async function editRequisitionInApprovalCore(
     (patch.experienceMin ?? current.experienceMin) > (patch.experienceMax ?? current.experienceMax)
   )
     throw new Error("Minimum experience is above the maximum.");
+  if (patch.ctcBandMin !== undefined || patch.ctcBandMax !== undefined) {
+    const { canSeePay, payViewerOf } = await import("../server/pay-visibility.server");
+    const viewer = await payViewerOf({ orgId: actor.orgId, userId: actor.userId });
+    if (!canSeePay(viewer, current))
+      throw new Error("Only the role's owner and its approvers can change its pay band.");
+  }
   const set: Record<string, unknown> = {};
   const changed: string[] = [];
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -1001,6 +1012,7 @@ export async function editRequisitionInApprovalCore(
       to: from,
       actor: actor.memberEmail,
       decision: "edited",
+      ...(byCreator ? { by: "creator" } : {}),
       comment: `Corrected ${words.join(", ")}.`,
       at: new Date().toISOString(),
     },
@@ -1025,7 +1037,7 @@ export async function editRequisitionInApprovalCore(
     action: "requisition.edited_in_approval",
     entityType: "requisition",
     entityId: id,
-    detail: { code: current.code, at: from, fields: words },
+    detail: { code: current.code, at: from, fields: words, byCreator },
   });
   return { changed: words };
 }

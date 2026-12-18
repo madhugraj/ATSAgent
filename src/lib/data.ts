@@ -50,7 +50,14 @@ import { listTemplates, type TemplateWire } from "./templates.functions";
 import type { Json, Tables } from "@/lib/database.types";
 
 export type Department = Tables<"departments">;
-export type Requisition = Tables<"requisitions"> & { job_card_overrides: Json | null };
+/** A requisition as the server sends it: pay is null with `pay_hidden` for members who may not see it. */
+export type Requisition = Omit<Tables<"requisitions">, "budget_ctc"> & {
+  job_card_overrides: Json | null;
+  budget_ctc: number | null;
+  pay_hidden?: boolean;
+  /** Detail only: the caller raised it and may still correct it before anyone approves. */
+  creator_can_correct?: boolean;
+};
 export type JobDescription = Tables<"job_descriptions"> & { template_name: string | null };
 export type Candidate = Tables<"candidates">;
 export type Application = Tables<"applications">;

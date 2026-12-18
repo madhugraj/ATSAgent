@@ -66,6 +66,7 @@ import { orgInbox } from "@/lib/local-inbox.functions";
 import { collectApplicants, type CollectSummary } from "@/lib/collect.functions";
 import { captureSetup, rotateCaptureToken } from "@/lib/capture.functions";
 import { PageHeader, StatusPill as SharedStatusPill, type PillTone } from "@/components/ats";
+import { useOrg } from "@/hooks/useOrg";
 import { BoardConnectPanel } from "@/components/board-connect-panel";
 import { BoardEnterprisePanel } from "@/components/board-enterprise-panel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -2294,7 +2295,28 @@ function VoiceCredentialBlock({ voice }: { voice: { serviceAccount: boolean; api
   );
 }
 
+/** Settings and credentials for the owner, HR head and CBO only; the server checks it too. */
 function Integrations() {
+  const { isOwner, roles, isLoading } = useOrg();
+  if (isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (!(isOwner || roles.includes("hr_head") || roles.includes("president_cbo")))
+    return (
+      <>
+        <PageHeader
+          eyebrow="Organisation"
+          title="Integrations"
+          description="Connections to job boards, mail, calendars and other tools."
+        />
+        <p className="panel p-4 text-sm text-muted-foreground">
+          Only the organisation owner, the HR head or the CBO can open the integration settings. Ask
+          one of them to connect or change a tool.
+        </p>
+      </>
+    );
+  return <IntegrationsBody />;
+}
+
+function IntegrationsBody() {
   const qc = useQueryClient();
   const rows = useQuery(integrationsQuery);
   const hrmsRows = useQuery(hrmsQuery);

@@ -25,6 +25,7 @@ import { DEFAULT_PROFILE_SETTINGS, type WorkflowProfileSettings } from "./capabi
 import {
   DEFAULT_SECTORS,
   LIVE_REQ_STATUSES,
+  PASTED_JD_FILE,
   RequirementProfileSchema,
   hardDifferences,
   mapSector,
@@ -617,9 +618,12 @@ export async function importJdFileCore(
       .returning({ id: jdImportItems.id });
     return { itemId: it!.id, status: "error", error };
   };
+  const pasted = fileName === PASTED_JD_FILE;
   if (input.text.trim().length < 80)
     return fail(
-      "No readable text in this file. Upload a PDF, DOCX, TXT or MD file with the JD text.",
+      pasted
+        ? "The pasted text is too short to be a job description. Paste the role's full JD."
+        : "No readable text in this file. Upload a PDF, DOCX, TXT or MD file with the JD text.",
     );
 
   const profile = await extractRequirementProfile(actor.orgId, input.text);
@@ -627,7 +631,7 @@ export async function importJdFileCore(
   // Same gate as every other JD path: a document that is not a JD files nothing.
   if (!profile.isJobDescription)
     return fail(
-      `This is not a job description${profile.notJobDescriptionReason ? ` — ${profile.notJobDescriptionReason}` : ""}. Upload the role's JD.`,
+      `This is not a job description${profile.notJobDescriptionReason ? ` — ${profile.notJobDescriptionReason}` : ""}. ${pasted ? "Paste" : "Upload"} the role's JD.`,
     );
 
   const [prof] = await db

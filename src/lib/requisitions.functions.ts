@@ -242,6 +242,12 @@ export const updateRequisitionCompensation = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data, context }) => {
+    // Pay is set only by those who may see it (TC-43): never written blind.
+    const { canSeePayFor } = await import("../server/pay-visibility.server");
+    if (!(await canSeePayFor(context, data.id)))
+      throw new Error(
+        "Only the role's owner and its approvers can change its budget and pay band.",
+      );
     const { updateRequisitionCompensationCore } = await import("./requisitions.server");
     await updateRequisitionCompensationCore(
       { orgId: context.orgId, userId: context.userId, memberEmail: context.memberEmail },

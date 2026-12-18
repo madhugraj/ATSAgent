@@ -504,6 +504,12 @@ drafted JD. Such versions carry `requires_review`, so a later one-level requisit
 sweeps them up. The approver's edited text passes the same internal-line check. Only bulk import
 under the organisation's explicit, audited auto-approve policy skips the review.
 
+## Requisition pay visibility and roster access
+
+- Budget CTC and the CTC band of a requisition leave the server only for its creator (`created_by`), its hiring manager (`hiring_manager_member_id`), department heads, HR heads, the CBO and owners. `listRequisitions` / `getRequisition` (`src/lib/queries.functions.ts`) pass every row through `redactPay` (`src/server/pay-visibility.server.ts`), which nulls those fields and sets `pay_hidden`. `updateRequisitionCompensation` and band edits in `editRequisitionInApprovalCore` refuse anyone who may not see the role's pay. Server-side logic keeps reading the band from the database.
+- The team roster (`listMembers`, names, e-mails and roles) is for the owner, HR head and CBO only (`assertRole`). The same holds for the Integrations page's reads: `listSourceIntegrations`, `getAiSettings` and `captureSetup` (which returns the organisation's capture token).
+- The creator of a requisition may correct it while it is `pending_dh` and no approval was recorded since it was last sent back (`creatorMayCorrect`, `src/lib/requisition-correction.ts`); the trail entry is built server-side (`by: "creator"`) and audited as `requisition.edited_in_approval` with the changed fields. Approval transitions are unchanged.
+
 ## Bulk JD import
 
 `/jd-import` (`src/lib/jd-import.functions.ts`, every function `requireOrg` + `requireCapability("pipeline.requisitions")`;
