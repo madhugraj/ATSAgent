@@ -846,7 +846,7 @@ export const getCandidateRecords = createServerFn({ method: "POST" })
         .select()
         .from(matchScores)
         .where(and(eq(matchScores.orgId, orgId), inArray(matchScores.applicationId, appIds)))
-        .orderBy(desc(matchScores.computedAt));
+        .orderBy(desc(matchScores.computedAt), desc(matchScores.id));
       return snakeRows(rows);
     }
     if (data.kind === "evaluations") {
