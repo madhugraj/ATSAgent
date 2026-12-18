@@ -618,8 +618,8 @@ function Requisitions() {
                     : duplicates.length && !dupAck
                       ? "Check duplicates"
                       : duplicates.length
-                        ? "Raise anyway & send for approval"
-                        : "Raise & send for approval"}
+                        ? "Raise anyway as a draft"
+                        : "Raise as a draft"}
                 </Button>
               </DialogFooter>
             </DialogContent>

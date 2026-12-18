@@ -113,7 +113,15 @@ export const Route = createFileRoute("/requisitions/$id")({
   component: RequisitionDetail,
 });
 
-type TrailEntry = { from?: string; to?: string; at?: string; comment?: string | null };
+type TrailEntry = {
+  from?: string;
+  to?: string;
+  at?: string;
+  comment?: string | null;
+  /** Approver e-mail, written server-side by advanceRequisitionCore. */
+  actor?: string | null;
+  via?: string | null;
+};
 
 const APPROVALS: Record<string, { next: string; label: string }> = {
   draft: { next: "pending_dh", label: "Send to Department Head" },
@@ -131,7 +139,7 @@ function RequisitionDetail() {
   const apps = useQuery(applicationsQuery);
   const cands = useQuery(candidatesQuery);
   const scores = useQuery(matchScoresQuery);
-  const { roles, canApprove, requiredRoleFor, isAdmin } = useRoles();
+  const { roles, canApprove, canReviewJd, requiredRoleFor, isAdmin } = useRoles();
 
   const [busy, setBusy] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
@@ -374,21 +382,11 @@ function RequisitionDetail() {
       return;
     }
     setBusy(true);
-    const trail = [
-      ...(Array.isArray(r!.approval_trail) ? (r!.approval_trail as unknown[]) : []),
-      {
-        from: r!.status,
-        to: step.next,
-        comment: comment || null,
-        at: new Date().toISOString(),
-        by_role: roles[0] ?? null,
-      },
-    ];
     let landed: string = step.next;
     try {
       landed = (
         await advanceRequisition({
-          data: { id: r!.id, status: step.next, approvalTrail: trail },
+          data: { id: r!.id, status: step.next, comment: comment || null },
         })
       ).to;
     } catch (e) {
@@ -988,16 +986,20 @@ function RequisitionDetail() {
                 {latestJd.status !== "approved" && jdIncompleteReason(latestJd) ? (
                   <p className="text-sm text-destructive">{jdIncompleteReason(latestJd)}</p>
                 ) : null}
+                {latestJd.status !== "approved" && !canReviewJd ? (
+                  <p className="text-xs text-muted-foreground">
+                    A Department Head, HR Head or the President / CBO approves this JD.
+                  </p>
+                ) : null}
                 <div className="flex gap-2">
-                  <Button
-                    onClick={approveJd}
-                    disabled={
-                      latestJd.status === "approved" || Boolean(jdIncompleteReason(latestJd))
-                    }
-                  >
-                    {latestJd.status === "approved" ? "JD approved" : "Approve JD"}
-                  </Button>
-                  {latestJd.status === "pending_dh" ? (
+                  {latestJd.status === "approved" ? (
+                    <Button disabled>JD approved</Button>
+                  ) : canReviewJd ? (
+                    <Button onClick={approveJd} disabled={Boolean(jdIncompleteReason(latestJd))}>
+                      Approve JD
+                    </Button>
+                  ) : null}
+                  {latestJd.status === "pending_dh" && canReviewJd ? (
                     <Button variant="outline" onClick={requestChanges}>
                       Request changes
                     </Button>
@@ -1719,6 +1721,8 @@ function RequisitionDetail() {
                   </div>
                   <div className="num text-xs text-muted-foreground">
                     {t.at ? new Date(t.at).toLocaleString() : ""}
+                    {t.actor ? ` · by ${t.actor}` : ""}
+                    {t.via ? ` (via ${t.via})` : ""}
                   </div>
                   {t.comment ? <p className="mt-1 text-xs">{t.comment}</p> : null}
                 </li>

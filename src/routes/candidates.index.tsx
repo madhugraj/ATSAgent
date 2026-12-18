@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { candidateEmailProblem } from "@/lib/candidates/email";
 import { CvPreviewButton } from "@/components/CvPreview";
 import {
   keepPreviousData,
@@ -495,6 +496,11 @@ function Candidates() {
   async function save() {
     if (!form.full_name.trim() || !form.email.trim()) {
       toast.error("Name and email are required");
+      return;
+    }
+    const emailProblem = candidateEmailProblem(form.email);
+    if (emailProblem) {
+      toast.error(emailProblem);
       return;
     }
     setBusy(true);

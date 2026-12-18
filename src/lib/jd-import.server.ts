@@ -617,7 +617,10 @@ export async function importJdFileCore(
       .returning({ id: jdImportItems.id });
     return { itemId: it!.id, status: "error", error };
   };
-  if (input.text.trim().length < 80) return fail("No readable text in this file.");
+  if (input.text.trim().length < 80)
+    return fail(
+      "No readable text in this file. Upload a PDF, DOCX, TXT or MD file with the JD text.",
+    );
 
   const profile = await extractRequirementProfile(actor.orgId, input.text);
   if (!profile) return fail("The job description could not be read. Try again.");
