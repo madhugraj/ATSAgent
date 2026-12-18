@@ -26,6 +26,7 @@ import {
 } from "@/lib/shortlist.functions";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { ShortlistCvExport } from "@/components/ShortlistCvExport";
+import { rerankRefusal } from "@/lib/shortlist";
 import { MatchFunnelStats, MatchFunnelStatus } from "@/components/MatchFunnel";
 
 export const Route = createFileRoute("/shortlists/$requisitionId")({
@@ -121,7 +122,14 @@ function ShortlistPage() {
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
   });
   async function exportCsv() {
-    const { csv: text } = await csv({ data: { requisitionId } });
+    // The file holds the rows on screen: same tab, score floor and length.
+    const { csv: text } = await csv({
+      data: {
+        requisitionId,
+        filter,
+        ...(floor > 0 ? { minScore: floor, limit: 5000 } : { limit: 150 }),
+      },
+    });
     // BOM: Excel opens the evidence quotes as UTF-8.
     const url = URL.createObjectURL(new Blob(["\ufeff", text], { type: "text/csv" }));
     const a = document.createElement("a");
@@ -144,6 +152,8 @@ function ShortlistPage() {
   }));
 
   const busy = q.data?.run?.status === "queued" || q.data?.run?.status === "running";
+  /** Why this role cannot be ranked now (not approved), or null. */
+  const refusal = q.data ? rerankRefusal(q.data.requisition.status) : null;
   return (
     <div className="space-y-6">
       <PageHeader
@@ -153,7 +163,8 @@ function ShortlistPage() {
             <Button
               variant="outline"
               size="sm"
-              disabled={busy || rerankM.isPending}
+              disabled={busy || rerankM.isPending || refusal != null}
+              title={refusal ?? undefined}
               onClick={() => rerankM.mutate()}
             >
               <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /> Re-rank
@@ -176,6 +187,9 @@ function ShortlistPage() {
         <span className="text-muted-foreground">/</span>
         <span className="num">{q.data?.requisition.code}</span>
       </div>
+      {refusal && !q.data?.run?.lastRunAt ? (
+        <p className="panel p-4 text-sm text-muted-foreground">Not ranked yet. {refusal}</p>
+      ) : null}
       {q.data ? (
         <div className="panel flex flex-wrap items-center justify-end gap-3 p-4">
           <MatchFunnelStatus
