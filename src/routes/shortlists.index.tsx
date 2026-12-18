@@ -1,6 +1,7 @@
 /**
  * Shortlists (C2): every requisition ranked by profile matching, as a funnel —
  * CVs scanned, likely matches, AI-checked, strong fits, shortlisted, best score.
+ * A draft or a role waiting for approval is listed as "not ranked yet".
  */
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -8,6 +9,8 @@ import { useServerFn } from "@tanstack/react-start";
 
 import { EmptyState, PageHeader } from "@/components/ats";
 import { MatchFunnelStats, MatchFunnelStatus } from "@/components/MatchFunnel";
+import { Badge } from "@/components/ui/badge";
+import { notRankedLabel, rerankRefusal } from "@/lib/shortlist";
 import { listRankedRequisitionsFn } from "@/lib/shortlist.functions";
 import { requireRouteCapability } from "@/lib/route-guard";
 
@@ -43,18 +46,30 @@ function ShortlistsPage() {
                 <div className="truncate font-medium">{r.title}</div>
                 <div className="num text-xs text-muted-foreground">{r.code}</div>
               </div>
-              <MatchFunnelStatus
-                funnel={r.funnel}
-                runStatus={r.runStatus}
-                weightsStale={r.weightsStale}
-                lastRunAt={r.lastRunAt}
-              />
-              <MatchFunnelStats funnel={r.funnel} />
+              {!r.ranked && r.runStatus !== "queued" && r.runStatus !== "running" ? (
+                <Badge
+                  variant="outline"
+                  className="text-muted-foreground"
+                  title={rerankRefusal(r.status) ?? undefined}
+                >
+                  {notRankedLabel(r.status)}
+                </Badge>
+              ) : (
+                <>
+                  <MatchFunnelStatus
+                    funnel={r.funnel}
+                    runStatus={r.runStatus}
+                    weightsStale={r.weightsStale}
+                    lastRunAt={r.lastRunAt}
+                  />
+                  <MatchFunnelStats funnel={r.funnel} />
+                </>
+              )}
             </Link>
           ))}
         </div>
       ) : q.isLoading ? null : (
-        <EmptyState title="No ranked roles yet" />
+        <EmptyState title="No roles to rank yet" />
       )}
     </div>
   );

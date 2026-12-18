@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-160 tables across 9 domains.
+161 tables across 9 domains.
 
 ## Identity & access
 
@@ -455,6 +455,7 @@ erDiagram
     timestamptz last_activity_at
     text stage_reason "nullable"
     text stage_note "nullable"
+    timestamptz scoring_started_at "nullable"
   }
   stage_events {
     uuid id PK
@@ -479,6 +480,7 @@ erDiagram
     integer education_score
     integer social_score
     integer overall_score
+    text input_hash "nullable"
     jsonb weights
     jsonb custom_scores
     text matched_skills
@@ -1389,6 +1391,8 @@ erDiagram
 | `job_index_notifications` | `org_id` | `organizations` | cascade |
 | `job_index_notifications` | `requisition_id` | `requisitions` | no action |
 | `master_items` | `org_id` | `organizations` | cascade |
+| `match_score_cache` | `application_id` | `applications` | cascade |
+| `match_score_cache` | `org_id` | `organizations` | cascade |
 | `match_scores` | `application_id` | `applications` | cascade |
 | `match_scores` | `org_id` | `organizations` | cascade |
 | `member_interviewer_profiles` | `member_id` | `org_members` | cascade |
@@ -1625,7 +1629,7 @@ erDiagram
 | `ai_redteam_checks` | — | 8 | — |
 | `ai_settings` | Communications & AI settings | 13 | (org_id) |
 | `ai_usage_events` | Communications & AI settings | 20 | — |
-| `applications` | Candidates & pipeline | 11 | (requisitionId+candidateId) |
+| `applications` | Candidates & pipeline | 12 | (requisitionId+candidateId) |
 | `assessment_settings` | — | 8 | — |
 | `audit_log` | Identity & access | 10 | — |
 | `board_sync_state` | — | 11 | (integration_id) |
@@ -1683,7 +1687,8 @@ erDiagram
 | `job_descriptions` | Requisitions & job content | 18 | — |
 | `job_index_notifications` | — | 10 | — |
 | `master_items` | Organisations & masters | 8 | — |
-| `match_scores` | Candidates & pipeline | 27 | — |
+| `match_score_cache` | — | 6 | — |
+| `match_scores` | Candidates & pipeline | 28 | — |
 | `member_interviewer_profiles` | — | 9 | (member_id) |
 | `notification_states` | — | 7 | — |
 | `offer_negotiations` | — | 24 | — |

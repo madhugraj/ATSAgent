@@ -406,3 +406,34 @@
     opacity: 0.6;
   }
 }
+
+/*
+ * Printing a page that marks its content with data-print-document (for
+ * example Platform → SOC 2 controls) prints that content alone: the app's
+ * menu, top bar and tabs, and anything marked data-print-hide, are left out.
+ */
+@media print {
+  body:has([data-print-document]) * {
+    visibility: hidden;
+  }
+
+  [data-print-document],
+  [data-print-document] * {
+    visibility: visible;
+  }
+
+  [data-print-document] {
+    position: absolute;
+    inset: 0 0 auto 0;
+    padding: 0;
+  }
+
+  [data-print-document] [data-print-hide] {
+    display: none !important;
+  }
+
+  [data-print-document] .panel {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+}

@@ -16,6 +16,12 @@
 namespace:
   create: false
 
+env:
+  plain:
+    VERTEX_PROJECT: ai-project-514409
+    VERTEX_LOCATION: us-central1
+    VERTEX_GENERATE_LOCATION: global
+
 migrate:
   enabled: false
 

@@ -6,7 +6,7 @@
  * organisation consented) — they never contact anyone. Org-scoped throughout.
  */
 import { createServerFn } from "@tanstack/react-start";
-import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -24,6 +24,7 @@ import { db } from "../server/db";
 import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 import { evaluateRanking, type EvaluationResult } from "./shortlist-eval";
+import { rerankRefusal } from "./shortlist";
 import { PROBABLE_FIT, STRONG_FIT } from "../server/candidates/profile-match.server";
 
 export type { EvaluationResult };
@@ -110,6 +111,8 @@ export type RankedRequisition = {
   title: string;
   code: string;
   status: string;
+  /** False for a role with no ranking (a draft or one waiting for approval): "not ranked yet". */
+  ranked: boolean;
   runStatus: string | null;
   /** Scores predate the role's current weights. */
   weightsStale: boolean;
@@ -138,9 +141,32 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
         social: requisitions.weightSocial,
         custom: requisitions.customWeights,
       })
-      .from(profileMatchRuns)
-      .innerJoin(requisitions, eq(requisitions.id, profileMatchRuns.requisitionId))
-      .where(and(eq(profileMatchRuns.orgId, context.orgId), eq(requisitions.orgId, context.orgId)))
+      .from(requisitions)
+      .leftJoin(
+        profileMatchRuns,
+        and(
+          eq(profileMatchRuns.requisitionId, requisitions.id),
+          eq(profileMatchRuns.orgId, context.orgId),
+        ),
+      )
+      .where(
+        and(
+          eq(requisitions.orgId, context.orgId),
+          // Every ranked role, plus roles on their way to being ranked (a draft,
+          // one waiting for approval, or approved but not ranked yet), so a
+          // person sees them as "not ranked yet" instead of missing.
+          or(
+            isNotNull(profileMatchRuns.requisitionId),
+            inArray(requisitions.status, [
+              "draft",
+              "pending_dh",
+              "pending_hr",
+              "pending_cbo",
+              "approved",
+            ]),
+          ),
+        ),
+      )
       .orderBy(desc(requisitions.createdAt));
     if (!rows.length) return [];
     const funnels = await matchFunnels(
@@ -153,10 +179,15 @@ export const listRankedRequisitionsFn = createServerFn({ method: "GET" })
       title: r.title,
       code: r.code,
       status: r.status,
+      ranked: r.runStatus != null && r.lastRunAt != null,
       runStatus: r.runStatus,
-      weightsStale: weightsStale({ status: r.runStatus, weightsStamp: r.weightsStamp }, r),
+      // No run yet (left join): nothing was scored, so nothing is stale.
+      weightsStale:
+        r.runStatus != null &&
+        r.weightsStamp != null &&
+        weightsStale({ status: r.runStatus, weightsStamp: r.weightsStamp }, r),
       lastRunAt: r.lastRunAt?.toISOString() ?? null,
-      funnel: funnels.get(r.id) ?? { ...EMPTY_FUNNEL, scanned: r.pool },
+      funnel: funnels.get(r.id) ?? { ...EMPTY_FUNNEL, scanned: r.pool ?? 0 },
     }));
   });
 
@@ -195,6 +226,7 @@ export async function loadShortlist(
       id: requisitions.id,
       title: requisitions.title,
       code: requisitions.code,
+      status: requisitions.status,
       skills: requisitions.weightSkills,
       experience: requisitions.weightExperience,
       career: requisitions.weightCareer,
@@ -297,18 +329,17 @@ export async function loadShortlist(
   };
 }
 
+/** Which rows of a shortlist: the page and its CSV read the same ones. */
+const ShortlistView = z.object({
+  requisitionId: z.string().uuid(),
+  filter: z.enum(["all", "shortlisted", "rejected", "open"]).default("all"),
+  limit: z.number().int().min(10).max(5000).default(100),
+  minScore: z.number().int().min(0).max(100).optional(),
+});
+
 export const getShortlistFn = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.shortlist")])
-  .validator((d: unknown) =>
-    z
-      .object({
-        requisitionId: z.string().uuid(),
-        filter: z.enum(["all", "shortlisted", "rejected", "open"]).default("all"),
-        limit: z.number().int().min(10).max(5000).default(100),
-        minScore: z.number().int().min(0).max(100).optional(),
-      })
-      .parse(d),
-  )
+  .validator((d: unknown) => ShortlistView.parse(d))
   .handler(async ({ data, context }) => {
     const { assertRequisitionInOrg } = await import("../server/guards");
     await assertRequisitionInOrg(data.requisitionId, context.orgId);
@@ -404,43 +435,63 @@ export const rerankFn = createServerFn({ method: "POST" })
     await assertRole(context.userId, context.orgId, RECRUITER_SIDE);
     const { assertRequisitionInOrg } = await import("../server/guards");
     await assertRequisitionInOrg(data.requisitionId, context.orgId);
+    // Only an approved requisition is ranked: refuse the rest with a reason the
+    // person can act on, instead of queueing a run the ranker will skip.
+    const [req] = await db
+      .select({ status: requisitions.status })
+      .from(requisitions)
+      .where(and(eq(requisitions.id, data.requisitionId), eq(requisitions.orgId, context.orgId)))
+      .limit(1);
+    const refusal = rerankRefusal(req?.status);
+    if (refusal) throw new Error(refusal);
     const { requestRequisitionMatch } = await import("../server/candidates/profile-match.server");
     await requestRequisitionMatch(context.orgId, data.requisitionId);
     return { ok: true as const };
   });
 
-/** CSV of the ranked list with decisions, for sharing outside the app. */
+/**
+ * CSV of the ranked list with decisions, for sharing outside the app. It reads
+ * the same rows, in the same order, as the page it was downloaded from
+ * (loadShortlist with the page's filter, score floor and length), so the file
+ * and the screen never disagree.
+ */
 export const shortlistCsvFn = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.shortlist")])
-  .validator((d: unknown) => z.object({ requisitionId: z.string().uuid() }).parse(d))
+  .validator((d: unknown) => ShortlistView.parse(d))
   .handler(async ({ data, context }) => {
     const { assertRequisitionInOrg } = await import("../server/guards");
     await assertRequisitionInOrg(data.requisitionId, context.orgId);
-    const rows = await db
-      .select({
-        name: candidates.fullName,
-        email: candidates.email,
-        location: candidates.location,
-        years: candidates.experienceYears,
-        score: profileMatchScores.overallScore,
-        coarse: profileMatchScores.coarseScore,
-        decision: profileMatchScores.decision,
-        rationale: profileMatchScores.rationale,
-        requirements: profileMatchScores.requirements,
-        knockouts: profileMatchScores.knockouts,
-        factors: profileMatchScores.factors,
-      })
-      .from(profileMatchScores)
-      .innerJoin(candidates, eq(candidates.id, profileMatchScores.candidateId))
-      .where(
-        and(
-          eq(profileMatchScores.orgId, context.orgId),
-          eq(profileMatchScores.requisitionId, data.requisitionId),
-          eq(candidates.orgId, context.orgId),
-          isNotNull(profileMatchScores.overallScore),
-        ),
-      )
-      .orderBy(sql`${profileMatchScores.overallScore} desc`);
+    const view = await loadShortlist(
+      context.orgId,
+      data.requisitionId,
+      data.filter,
+      data.limit,
+      data.minScore,
+    );
+    const ids = view.rows.map((r) => r.candidateId);
+    const emails = new Map(
+      (ids.length
+        ? await db
+            .select({ id: candidates.id, email: candidates.email })
+            .from(candidates)
+            .where(and(eq(candidates.orgId, context.orgId), inArray(candidates.id, ids)))
+        : []
+      ).map((c) => [c.id, c.email]),
+    );
+    const rows = view.rows.map((r) => ({
+      rank: r.rank,
+      name: r.name,
+      email: emails.get(r.candidateId) ?? null,
+      location: r.location,
+      years: r.experienceYears,
+      score: r.score,
+      reviewed: r.reviewed,
+      decision: r.decision,
+      rationale: r.rationale,
+      requirements: r.requirements,
+      knockouts: r.knockouts,
+      factors: r.factors,
+    }));
     const esc = (v: unknown) =>
       `"${String(v ?? "")
         .replace(/"/g, '""')
@@ -474,6 +525,7 @@ export const shortlistCsvFn = createServerFn({ method: "POST" })
       "location",
       "years",
       "score",
+      "AI-checked",
       "decision",
       ...factorKeys.map((k) => `${factorLabel(k)} (factor)`),
       "met",
@@ -488,18 +540,19 @@ export const shortlistCsvFn = createServerFn({ method: "POST" })
     ];
     const lines = [
       header.map(esc).join(","),
-      ...rows.map((r, i) => {
+      ...rows.map((r) => {
         const find = (c: (typeof columns)[number]) =>
           r.requirements.find((q) =>
             c.key ? q.key === c.key : q.kind === c.kind && q.requirement === c.requirement,
           );
         return [
-          i + 1,
+          r.rank,
           esc(r.name),
           esc(r.email?.endsWith("@no-email.atsiq.local") ? "" : r.email),
           esc(r.location),
           r.years ?? "",
           r.score ?? "",
+          r.reviewed ? "yes" : "no",
           r.decision ?? "",
           ...factorKeys.map((k) => {
             const f = r.factors.find((x) => x.key === k);

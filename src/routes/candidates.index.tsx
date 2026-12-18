@@ -33,7 +33,13 @@ import {
   type PoolRow,
   type ViewId,
 } from "@/lib/pool-table";
-import { poolMatches, poolPage, POOL_PAGE_SIZE, type PoolMatch } from "@/lib/pool.functions";
+import {
+  poolMatches,
+  poolPage,
+  POOL_EXPORT_LIMIT,
+  POOL_PAGE_SIZE,
+  type PoolMatch,
+} from "@/lib/pool.functions";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { parseResume } from "@/lib/matching.functions";
 import { verifyCandidates } from "@/lib/verification.functions";
@@ -217,6 +223,18 @@ function educationLabel(raw: string | null | undefined) {
     return value;
   }
 }
+
+/** What each search notice tells the person (src/server/thesaurus/pool-search.server.ts). */
+const SEARCH_NOTICE_TEXT = {
+  boolean_search_failed:
+    "Search by CV content is unavailable right now, so this AND / OR / NOT search could not be run and matched no one. Try again in a moment, or search a single word to match names, employers, places and skills.",
+  search_failed:
+    "Search by CV content is unavailable right now, so only names, employers, places and listed skills were matched. Some candidates may be missing.",
+  meaning_unavailable:
+    "Meaning search is unavailable right now, so only exact terms and thesaurus matches were found. Some candidates may be missing.",
+  thesaurus_unavailable:
+    "The thesaurus could not be read right now, so related terms were not included. Some candidates may be missing.",
+} as const;
 
 function Candidates() {
   const { currency } = useOrg();
@@ -532,8 +550,17 @@ function Candidates() {
   async function exportCsv() {
     let all: PoolRow[];
     try {
-      const out = await fetchPoolPage({ data: { filters, offset: 0, limit: 10_000 } });
+      const out = await fetchPoolPage({ data: { filters, offset: 0, limit: POOL_EXPORT_LIMIT } });
       all = out.rows;
+      // Never cut a large export silently: say how many were left out and which were kept.
+      if (out.matched > out.rows.length)
+        toast.warning(
+          `Exported ${out.rows.length.toLocaleString()} of ${out.matched.toLocaleString()} candidates, the export limit. ${
+            out.search
+              ? "These are the most relevant to your search."
+              : "Narrow the filters to export the rest."
+          }`,
+        );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Export failed");
       return;
@@ -802,6 +829,7 @@ function Candidates() {
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span className="num text-muted-foreground">
           {matchedCount} of {total} candidates
+          {firstPage?.search ? " · ranked by relevance" : ""}
           {selectedIds.length > 0 ? ` · ${selectedIds.length} selected` : ""}
         </span>
         {selectedIds.length > 0 ? (
@@ -874,6 +902,20 @@ function Candidates() {
           </>
         ) : null}
       </div>
+
+      {firstPage?.search?.notices.length ? (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+        >
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+          <div className="space-y-0.5">
+            {firstPage.search.notices.map((n) => (
+              <p key={n}>{SEARCH_NOTICE_TEXT[n]}</p>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {pool.isError && !firstPage ? (
         <LoadError onRetry={() => pool.refetch()} />
