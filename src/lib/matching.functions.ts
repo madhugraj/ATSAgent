@@ -539,9 +539,23 @@ async function scoringSetup(
   weights: Record<string, number>,
 ) {
   let custom: { key: string; label: string; hint: string; weight: number }[] = [];
+  // The pay band is read here, never taken from the browser: people who may not
+  // see a requisition's pay get it blanked on the wire (TC-43), and the "expected
+  // pay above the band" check must still hold for them.
+  let band: {
+    ctcBandMin: number | null;
+    ctcBandMax: number | null;
+    budgetCtc: number | null;
+  } | null = null;
   if (requisitionId) {
     const [r] = await db
-      .select({ customWeights: requisitions.customWeights, status: requisitions.status })
+      .select({
+        customWeights: requisitions.customWeights,
+        status: requisitions.status,
+        ctcBandMin: requisitions.ctcBandMin,
+        ctcBandMax: requisitions.ctcBandMax,
+        budgetCtc: requisitions.budgetCtc,
+      })
       .from(requisitions)
       .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)))
       .limit(1);
@@ -551,21 +565,50 @@ async function scoringSetup(
       ...d,
       weight: overrides?.[d.key] ?? d.weight,
     }));
+    const num = (v: string | null) => (v == null || Number(v) === 0 ? null : Number(v));
+    band = {
+      ctcBandMin: num(r.ctcBandMin),
+      ctcBandMax: num(r.ctcBandMax),
+      budgetCtc: num(r.budgetCtc),
+    };
   }
   const problem = matchWeightsProblem(
     weights,
     custom.map((d) => d.weight),
   );
   if (problem) throw new Error(problem);
-  return custom;
+  return { custom, band };
 }
 
-/** The application belongs to this organisation (a claim is only taken on its own rows). */
-async function assertApplicationInOrg(orgId: string, applicationId: string) {
+/** The JD as scored: the requisition's own pay band from the database replaces the browser's copy. */
+function withServerBand<J extends { constraints?: Record<string, unknown> | null | undefined }>(
+  jd: J,
+  band: { ctcBandMin: number | null; ctcBandMax: number | null; budgetCtc: number | null } | null,
+): J {
+  if (!band) return jd;
+  return { ...jd, constraints: { ...(jd.constraints ?? {}), ...band } };
+}
+
+/**
+ * The application belongs to this organisation (a claim is only taken on its
+ * own rows) and, when a requisition is named, to that requisition — a row is
+ * never scored against another role's JD and saved.
+ */
+async function assertApplicationInOrg(
+  orgId: string,
+  applicationId: string,
+  requisitionId?: string | null,
+) {
   const [a] = await db
     .select({ id: applications.id })
     .from(applications)
-    .where(and(eq(applications.id, applicationId), eq(applications.orgId, orgId)))
+    .where(
+      and(
+        eq(applications.id, applicationId),
+        eq(applications.orgId, orgId),
+        ...(requisitionId ? [eq(applications.requisitionId, requisitionId)] : []),
+      ),
+    )
     .limit(1);
   if (!a) throw new Error("Application not found");
 }
@@ -574,16 +617,17 @@ export const matchJdToCv = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => MatchInput.parse(data))
   .handler(async ({ data, context }) => {
-    const customDimensions = await scoringSetup(
+    const { custom: customDimensions, band } = await scoringSetup(
       context.orgId,
       data.requisitionId,
       data.customWeights,
       data.weights,
     );
+    const jd = withServerBand(data.jd, band);
     const score = async () => {
       const { model: _model, ...wire } = await scoreCandidate({
         orgId: context.orgId,
-        jd: data.jd,
+        jd,
         candidate: data.candidate as never,
         weights: data.weights,
         customDimensions,
@@ -594,7 +638,7 @@ export const matchJdToCv = createServerFn({ method: "POST" })
     if (!data.applicationId)
       return { ...(await score()), reused: false, current: false, fingerprint: null };
     const applicationId = data.applicationId;
-    await assertApplicationInOrg(context.orgId, applicationId);
+    await assertApplicationInOrg(context.orgId, applicationId, data.requisitionId);
     // Nothing changed since a kept score: return it instead of asking the model again.
     const { withScoreReuse } = await import("./score-reuse.server");
     const run = await withScoringClaim(context.orgId, applicationId, () =>
@@ -602,7 +646,7 @@ export const matchJdToCv = createServerFn({ method: "POST" })
         context.orgId,
         applicationId,
         {
-          jd: data.jd,
+          jd,
           candidate: data.candidate,
           weights: data.weights,
           customDimensions,
@@ -674,25 +718,26 @@ export const matchPipeline = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => PipelineInput.parse(data))
   .handler(async ({ data, context }): Promise<PipelineRowResult[]> => {
-    const customDimensions = await scoringSetup(
+    const { custom: customDimensions, band } = await scoringSetup(
       context.orgId,
       data.requisitionId,
       data.customWeights,
       data.weights,
     );
+    const jd = withServerBand(data.jd, band);
     const { scoreAndSaveRow } = await import("./match-persist.server");
     return mapWithConcurrency(data.rows, data.concurrency, async (row) => {
       try {
         // A row that is not one of this organisation's applications, or that
         // another run is scoring right now, is refused on its own.
-        await assertApplicationInOrg(context.orgId, row.applicationId);
+        await assertApplicationInOrg(context.orgId, row.applicationId, data.requisitionId);
         // Scored and saved here, inside the claim: the page only displays, so
         // a closed tab, a lost connection or an expired session loses nothing.
         const out = await scoreAndSaveRow(
           context.orgId,
           row.applicationId,
           {
-            jd: data.jd,
+            jd,
             candidate: row.candidate,
             weights: data.weights,
             customDimensions,
@@ -701,7 +746,7 @@ export const matchPipeline = createServerFn({ method: "POST" })
           async () => {
             const { model: _model, ...wire } = await scoreCandidate({
               orgId: context.orgId,
-              jd: data.jd,
+              jd,
               candidate: row.candidate as never,
               weights: data.weights,
               customDimensions,

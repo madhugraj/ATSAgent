@@ -225,6 +225,66 @@ describe("recruiter override survives a re-score (TC-35)", () => {
   });
 });
 
+describe("auto-shortlist respects people and runs once (review findings)", () => {
+  async function appliedApp(name: string) {
+    const [c] = await db
+      .insert(S.candidates)
+      .values({ orgId, fullName: name, email: `${name.replace(/ /g, "")}-${stamp}@x.test` })
+      .returning();
+    const [a] = await db
+      .insert(S.applications)
+      .values({ orgId, requisitionId: reqId, candidateId: c!.id, stage: "applied" })
+      .returning();
+    return a!.id;
+  }
+  const select = (overall: number) =>
+    ({ ...(wire(overall) as object), recommendation: "select" }) as never;
+  const stageOf = async (id: string) =>
+    (
+      await db
+        .select({ stage: S.applications.stage })
+        .from(S.applications)
+        .where(eq(S.applications.id, id))
+    )[0]!.stage;
+
+  test("a carried 'reject' override is never auto-shortlisted against", async () => {
+    const id = await appliedApp("Override Reject");
+    await persistMatchCore(orgId, {
+      ...persistDataFor(id, wire(40), "c".repeat(64), { freshSocialOnly: true }),
+      autoShortlist: false,
+    });
+    await db
+      .update(S.matchScores)
+      .set({ recruiterOverride: "reject", overrideReason: "Not a fit for this team at all" })
+      .where(eq(S.matchScores.applicationId, id));
+    await persistMatchCore(
+      orgId,
+      persistDataFor(id, select(92), "d".repeat(64), { freshSocialOnly: true }),
+    );
+    expect(await stageOf(id)).toBe("applied");
+  });
+
+  test("two saves at once move the stage and journal it once", async () => {
+    const id = await appliedApp("Twice Saved");
+    await Promise.all([
+      persistMatchCore(
+        orgId,
+        persistDataFor(id, select(91), "e".repeat(64), { freshSocialOnly: true }),
+      ),
+      persistMatchCore(
+        orgId,
+        persistDataFor(id, select(93), "f".repeat(64), { freshSocialOnly: true }),
+      ),
+    ]);
+    expect(await stageOf(id)).toBe("shortlisted");
+    const events = await db
+      .select()
+      .from(S.stageEvents)
+      .where(and(eq(S.stageEvents.applicationId, id), eq(S.stageEvents.toStage, "shortlisted")));
+    expect(events.length).toBe(1);
+  });
+});
+
 describe("scoring in progress (TC-14)", () => {
   test("counts live claims on this requisition, only for its own organisation", async () => {
     await db

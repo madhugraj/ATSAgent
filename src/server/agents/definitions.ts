@@ -376,7 +376,8 @@ export function registerPhase2Agents(): void {
     // 1.9.4: get_ranked_shortlist returns the score every page shows (the pipeline
     // score once a person in the pipeline is scored, else the pool ranking, with its
     // source) and the recruiter's decision may be "held" (on hold with a reason).
-    version: "1.9.4",
+    // 1.9.5: add_to_pipeline refuses a closed requisition (a closed role takes nobody new).
+    version: "1.9.5",
     owner: "hr_head",
     responsibility:
       "Keeps an approved requisition's pipeline scored, reviewed and full; proposes one ranked final shortlist for a person to decide.",

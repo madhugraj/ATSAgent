@@ -132,7 +132,7 @@ export async function persistMatchCore(orgId: string, input: PersistData): Promi
   });
 
   const inputHash = data.inputHash ?? null;
-  const { saved, overrideKept } = await db.transaction(async (tx) => {
+  const { saved, overrideKept, carriedOverride } = await db.transaction(async (tx) => {
     // Lock the application so a concurrent save of the same score waits here
     // and then sees this one's row.
     await tx
@@ -150,7 +150,8 @@ export async function persistMatchCore(orgId: string, input: PersistData): Promi
       .where(and(eq(matchScores.applicationId, application.id), eq(matchScores.orgId, orgId)))
       .orderBy(desc(matchScores.computedAt))
       .limit(1);
-    if (inputHash && latest?.inputHash === inputHash) return { saved: false, overrideKept: false };
+    if (inputHash && latest?.inputHash === inputHash)
+      return { saved: false, overrideKept: false, carriedOverride: null };
     const carried = latest?.recruiterOverride ?? null;
     await tx.insert(matchScores).values({
       applicationId: application.id,
@@ -182,7 +183,7 @@ export async function persistMatchCore(orgId: string, input: PersistData): Promi
       overrideReason: carried ? (latest?.overrideReason ?? null) : null,
       overrideKept: Boolean(carried),
     });
-    return { saved: true, overrideKept: Boolean(carried) };
+    return { saved: true, overrideKept: Boolean(carried), carriedOverride: carried };
   });
 
   if (data.socialSignals?.length) {
@@ -220,16 +221,29 @@ export async function persistMatchCore(orgId: string, input: PersistData): Promi
     saved &&
     data.autoShortlist &&
     application.stage === "applied" &&
-    recommendation === "select"
+    recommendation === "select" &&
+    // A recruiter's carried verdict ("reject" or "hold") outranks the new AI
+    // recommendation: never shortlist, or e-mail, against it.
+    (carriedOverride === null || carriedOverride === "select")
   ) {
     // Same shape as autoscore: write the stage, then journal the transition
     // (which also emails the candidate and enqueues background screening-kit
-    // preparation).
+    // preparation). The update only applies while the application is still on
+    // "applied", so two saves at once (or a recruiter moving it meanwhile)
+    // journal and e-mail at most once.
     const now = new Date();
-    await db
+    const moved = await db
       .update(applications)
       .set({ stage: "shortlisted", lastActivityAt: now })
-      .where(and(eq(applications.id, application.id), eq(applications.orgId, orgId)));
+      .where(
+        and(
+          eq(applications.id, application.id),
+          eq(applications.orgId, orgId),
+          eq(applications.stage, "applied"),
+        ),
+      )
+      .returning({ id: applications.id });
+    if (!moved.length) return { ok: true, saved, overrideKept };
     const { recordStageTransition } = await import("./stage-events.server");
     await recordStageTransition({
       orgId,

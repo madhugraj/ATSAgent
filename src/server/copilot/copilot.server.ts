@@ -92,17 +92,21 @@ export const COPILOT_TOOLS: CopilotTool[] = [
   {
     name: "ranked_shortlist",
     description:
-      "A role's ranked shortlist from talent-pool matching (the Shortlists page), by requisition code: pool size, then the top candidates (default 10, at most 25) with canonical candidate page path, score out of 100, experience, location, whether the evidence was reviewed, the person's decision, knock-outs, and each requirement's verdict (met, partial, missing) with one cited CV passage. Optional decision filter: all, shortlisted, rejected, open. Use it for 'who are the best candidates for …', 'why is X ranked first', 'how many are shortlisted'.",
+      "A role's ranked shortlist from talent-pool matching (the Shortlists page), by requisition code: pool size, then the top candidates (default 10, at most 25) with canonical candidate page path, score out of 100, experience, location, whether the evidence was reviewed, the person's decision (shortlisted, rejected, or held — on hold, with its reason), knock-outs, and each requirement's verdict (met, partial, missing) with one cited CV passage. The score is the one every page shows: the pipeline score once the person is in the role's pipeline and scored, otherwise the pool ranking (scoreSource says which; a recruiter override is named). Optional decision filter: all, shortlisted, rejected, held, open. Use it for 'who are the best candidates for …', 'why is X ranked first', 'how many are shortlisted', 'who is on hold'.",
     input: z.object({
       code: z.string().min(1).max(40),
       limit: z.number().int().min(1).max(25).optional(),
-      decision: z.enum(["all", "shortlisted", "rejected", "open"]).optional(),
+      decision: z.enum(["all", "shortlisted", "rejected", "held", "open"]).optional(),
     }),
     allowed: (s) => s.pool,
     untrusted: true,
     run: (
       ctx,
-      i: { code: string; limit?: number; decision?: "all" | "shortlisted" | "rejected" | "open" },
+      i: {
+        code: string;
+        limit?: number;
+        decision?: "all" | "shortlisted" | "rejected" | "held" | "open";
+      },
     ) => rankedShortlist(ctx, i),
   },
   {

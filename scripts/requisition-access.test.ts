@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 /**
  * Requisition access (recruiter test findings TC-43, NEW-R18, TC-29, TC-30, TC-40):
  *  - budget and pay band reach only the role's creator, its hiring manager,
@@ -273,5 +274,14 @@ describe("plain validation messages (TC-40)", () => {
       "Requisition not found.",
     );
     expect(validationMessage("[not json")).toBeNull();
+  });
+});
+
+describe("scoring reads the pay band from the database (TC-43 follow-up)", () => {
+  test("single and bulk scoring replace the browser's band with the requisition's own", () => {
+    const fns = readFileSync("src/lib/matching.functions.ts", "utf8");
+    expect(fns).toContain("ctcBandMin: requisitions.ctcBandMin");
+    expect(fns.match(/const jd = withServerBand\(data\.jd, band\)/g)?.length).toBe(2);
+    expect(fns).not.toMatch(/jd: data\.jd,/);
   });
 });
