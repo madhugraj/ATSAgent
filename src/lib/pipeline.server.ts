@@ -157,6 +157,9 @@ export function assertReusable(
   );
 }
 
+export const CLOSED_ROLE_ADD_MESSAGE =
+  "This role is closed, so no one can be added to its pipeline. Reopen the role first.";
+
 export async function addApplicationsCore(
   actor: LifecycleActor,
   input: { requisitionId: string; candidateIds: string[]; source: string; byAgent?: boolean },
@@ -167,11 +170,13 @@ export async function addApplicationsCore(
   activeElsewhere?: { name: string; code: string; title: string; stage: string }[];
 }> {
   const [requisition] = await db
-    .select({ id: requisitions.id })
+    .select({ id: requisitions.id, status: requisitions.status })
     .from(requisitions)
     .where(and(eq(requisitions.id, input.requisitionId), eq(requisitions.orgId, actor.orgId)))
     .limit(1);
   if (!requisition) throw new Error("Requisition not found");
+  // A closed role takes no new candidates (TC-44): reopen it first.
+  if (requisition.status === "closed") throw new Error(CLOSED_ROLE_ADD_MESSAGE);
   const owned = await db
     .select({
       id: candidates.id,

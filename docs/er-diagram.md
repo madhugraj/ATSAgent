@@ -491,6 +491,7 @@ erDiagram
     text model "nullable"
     recommendationEnum recruiter_override "nullable"
     text override_reason "nullable"
+    boolean override_kept
     timestamptz computed_at
     jsonb career_metrics "nullable"
     text career_flags
@@ -1688,7 +1689,7 @@ erDiagram
 | `job_index_notifications` | — | 10 | — |
 | `master_items` | Organisations & masters | 8 | — |
 | `match_score_cache` | — | 6 | — |
-| `match_scores` | Candidates & pipeline | 28 | — |
+| `match_scores` | Candidates & pipeline | 29 | — |
 | `member_interviewer_profiles` | — | 9 | (member_id) |
 | `notification_states` | — | 7 | — |
 | `offer_negotiations` | — | 24 | — |

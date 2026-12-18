@@ -1252,6 +1252,8 @@ export const matchScores = pgTable(
     model: text("model"),
     recruiterOverride: recommendationEnum("recruiter_override"),
     overrideReason: text("override_reason"),
+    /** The override was carried from the previous score on a re-score (TC-35); a person should review it. */
+    overrideKept: boolean("override_kept").notNull().default(false),
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
     careerMetrics: jsonb("career_metrics"),
     careerFlags: text("career_flags")
