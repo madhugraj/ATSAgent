@@ -210,6 +210,10 @@ function ShortlistPage() {
       </div>
       {refusal && !q.data?.run?.lastRunAt ? (
         <p className="panel p-4 text-sm text-muted-foreground">Not ranked yet. {refusal}</p>
+      ) : !refusal && !busy && q.data?.run?.problem ? (
+        <p role="status" className="panel border-warning/40 p-4 text-sm">
+          {q.data.run.problem}
+        </p>
       ) : null}
       {q.data ? (
         <div className="panel flex flex-wrap items-center justify-end gap-3 p-4">
@@ -404,7 +408,10 @@ function CandidateRow({
             </div>
           )}
         </div>
-        <div className="min-w-0 flex-1 space-y-1.5">
+        {/* basis-64: on a narrow screen the details take their own full-width
+            line and the actions wrap below, instead of squeezing the summary
+            into a one-word column beside the buttons (NEW-R20, TC-61). */}
+        <div className="min-w-0 flex-1 basis-64 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <Link
               to="/candidates/$id"
@@ -457,7 +464,7 @@ function CandidateRow({
             ))}
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {row.decision === "held" ? (
             <Button
               size="sm"

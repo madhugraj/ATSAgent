@@ -1556,7 +1556,8 @@ export async function drainProfileMatches(
       if (out.status === "no_profile" || out.status === "not_approved")
         await db
           .update(profileMatchRuns)
-          .set({ status: "idle", updatedAt: new Date() })
+          // Kept so the Shortlists page can say why nothing was ranked.
+          .set({ status: "idle", lastError: out.status, updatedAt: new Date() })
           .where(eq(profileMatchRuns.requisitionId, r.requisition_id));
     } catch (e) {
       log.warn("profile_match.run_failed", {

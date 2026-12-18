@@ -26,7 +26,7 @@ import { db } from "../server/db";
 import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 import { evaluateRanking, type EvaluationResult } from "./shortlist-eval";
-import { holdReasonRefusal, rerankRefusal } from "./shortlist";
+import { holdReasonRefusal, rankingProblem, rerankRefusal } from "./shortlist";
 import { PROBABLE_FIT, STRONG_FIT } from "../server/candidates/profile-match.server";
 import {
   effectiveScore,
@@ -345,6 +345,11 @@ export async function loadShortlist(
           status: run.status,
           pool: run.poolSize,
           lastRunAt: run.lastRunAt?.toISOString() ?? null,
+          /** Why the last run ranked nothing, in plain words (null when it ran, or is running). */
+          problem:
+            run.status === "queued" || run.status === "running"
+              ? null
+              : rankingProblem(run.lastError),
           /** Scored with earlier weights than the role has now (and not re-ranking yet). */
           weightsStale: weightsStale(run, {
             skills,

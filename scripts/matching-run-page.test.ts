@@ -67,7 +67,9 @@ describe("In pipeline filter agrees with what it shows (TC-3, TC-16)", () => {
     const shown = page.slice(page.indexOf("const shownPipeline = useMemo("));
     const body = shown.slice(0, shown.indexOf("}, [pipeline, minFit, expBand]);"));
     expect(body).not.toContain("inRanking");
-    expect(body).toContain("row.live?.overall_score ?? row.stored?.overall_score ?? -1");
+    expect(body).toContain("row.live?.overall_score ?? row.stored?.overall_score;");
+    // An unscored applicant has no score to filter by and stays listed.
+    expect(body).toContain("shown != null && shown < floor");
     expect(body).toContain("years >= lo && years <= hi");
   });
 });

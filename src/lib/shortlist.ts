@@ -107,9 +107,49 @@ export function rerankRefusal(status: string | null | undefined): string | null 
     : `Only approved requisitions are ranked. This one is ${what}, so it is not ranked yet; it is ranked once it is approved.`;
 }
 
+/**
+ * Why the last pool ranking produced nothing, in words a recruiter can act on,
+ * from the run's stored code (profile_match_runs.last_error); null when there
+ * is nothing to explain.
+ */
+export function rankingProblem(code: string | null | undefined): string | null {
+  switch (code) {
+    case null:
+    case undefined:
+    case "":
+      return null;
+    case "no_profile":
+      return "This role has no requirement profile to rank the pool against. Import its job description (JD import) or draft one on the requisition, then Re-rank.";
+    case "not_approved":
+      return "Only approved requisitions are ranked against the pool.";
+    case "profile_extract_failed":
+      return "The job description could not be read into requirements. Check the JD on the requisition, then Re-rank.";
+    case "spend_cap":
+      return "Ranking paused: the organisation's monthly AI spend cap was reached. It resumes when the cap allows.";
+    default:
+      return "The last ranking failed. Try Re-rank again; if it keeps failing, tell your administrator.";
+  }
+}
+
+/**
+ * The reason to add to a bulk run's "N failed" message: the one reason when
+ * every failure shares it, else the most common one with its count.
+ */
+export function failureReasonNote(reasons: string[]): string {
+  const counts = new Map<string, number>();
+  for (const r of reasons) if (r) counts.set(r, (counts.get(r) ?? 0) + 1);
+  if (!counts.size) return "";
+  const [top, n] = [...counts].sort((a, b) => b[1] - a[1])[0]!;
+  const why = top.replace(/[.\s]+$/, "");
+  return counts.size === 1 ? ` Reason: ${why}.` : ` Most common reason (${n}): ${why}.`;
+}
+
 /** The label a list shows for a role that has no ranking yet. */
 export function notRankedLabel(status: string | null | undefined): string {
-  return isRankable(status) ? "not ranked yet" : "not ranked yet · ranked once approved";
+  if (isRankable(status)) return "not ranked yet";
+  return status === "closed" || status === "rejected"
+    ? "not ranked · role closed"
+    : "not ranked yet · ranked once approved";
 }
 
 /** A hold on a shortlist card needs a reason a colleague can act on. */
