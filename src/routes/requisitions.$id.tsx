@@ -543,6 +543,8 @@ function RequisitionDetail() {
       return false;
     }
     qc.invalidateQueries({ queryKey: ["requisition", id] });
+    // The Matching page reads weights from the requisition list (TC-8).
+    qc.invalidateQueries({ queryKey: ["requisitions"] });
     return true;
   }
 
