@@ -126,7 +126,7 @@ describe("the server functions apply the rules", () => {
     expect(override).toContain('action: "match_score.override"');
   });
   test("scoring runs take the in-flight claim", () => {
-    expect(fns).toContain("withScoringClaim(context.orgId, data.applicationId");
+    expect(fns).toContain("withScoringClaim(context.orgId, applicationId");
     expect(fns).toContain("withScoringClaim(context.orgId, row.applicationId");
     expect(auto).toContain("claimScoring(opts.orgId, app.id)");
     expect(auto).toContain("releaseScoring(opts.orgId, app.id)");
