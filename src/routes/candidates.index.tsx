@@ -226,6 +226,8 @@ function educationLabel(raw: string | null | undefined) {
 
 /** What each search notice tells the person (src/server/thesaurus/pool-search.server.ts). */
 const SEARCH_NOTICE_TEXT = {
+  boolean_search_failed:
+    "Search by CV content is unavailable right now, so this AND / OR / NOT search could not be run and matched no one. Try again in a moment, or search a single word to match names, employers, places and skills.",
   search_failed:
     "Search by CV content is unavailable right now, so only names, employers, places and listed skills were matched. Some candidates may be missing.",
   meaning_unavailable:

@@ -153,6 +153,17 @@ describe('"Java AND Spring" against known candidates', () => {
     expect(embedCalls).toBeGreaterThan(0);
   });
 
+  test("a failed CV lookup says a boolean search matched no one, not that names were matched", async () => {
+    // A malformed organisation id makes every lookup fail.
+    const bool = await poolSearch("not-a-uuid", "Java AND Spring");
+    expect(bool!.ids.size).toBe(0);
+    expect(bool!.notices).toContain("boolean_search_failed");
+    expect(bool!.notices).not.toContain("search_failed");
+    const single = await poolSearch("not-a-uuid", "Spring");
+    expect(single!.notices).toContain("search_failed");
+    expect(single!.notices).not.toContain("boolean_search_failed");
+  });
+
   test("OR and NOT combine the same sets", async () => {
     const or = await poolSearch(orgId, "Java OR Spring");
     expect(names(or!.ids)).toEqual(["Alice", "Bob", "Carol", "Dan", "Erin"]);

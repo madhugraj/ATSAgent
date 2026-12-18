@@ -26,7 +26,12 @@ import { db } from "../db";
 import { log } from "../log";
 import type { SearchPart } from "./semantic-search.server";
 
-export type SearchNotice = "thesaurus_unavailable" | "meaning_unavailable" | "search_failed";
+export type SearchNotice =
+  | "thesaurus_unavailable"
+  | "meaning_unavailable"
+  | "search_failed"
+  /** A boolean query whose CV lookup failed: it matches no one, and says so. */
+  | "boolean_search_failed";
 
 export type PoolSearch = {
   mode: "semantic" | "boolean";
@@ -49,13 +54,23 @@ const NOTICE_OF: Record<SearchPart, SearchNotice> = {
   index: "search_failed",
 };
 const NOTICE_ORDER: SearchNotice[] = [
+  "boolean_search_failed",
   "search_failed",
   "meaning_unavailable",
   "thesaurus_unavailable",
 ];
 
-function noticesOf(parts: Iterable<SearchPart>): SearchNotice[] {
-  const set = new Set([...parts].map((p) => NOTICE_OF[p]));
+/**
+ * A failed CV lookup means different things per mode: a single phrase still
+ * matches names, employers, places and skills; a boolean query matches only
+ * through the CV lookup, so it finds no one and must say that instead.
+ */
+function noticesOf(parts: Iterable<SearchPart>, boolean = false): SearchNotice[] {
+  const set = new Set(
+    [...parts].map((p) =>
+      boolean && p === "index" ? ("boolean_search_failed" as const) : NOTICE_OF[p],
+    ),
+  );
   return NOTICE_ORDER.filter((n) => set.has(n));
 }
 
@@ -71,7 +86,7 @@ export async function poolSearch(orgId: string, q: string): Promise<PoolSearch |
     mode,
     ids: new Set(),
     relevance: new Map(),
-    notices: ["search_failed"],
+    notices: [mode === "boolean" ? "boolean_search_failed" : "search_failed"],
     phrases,
   });
   try {
@@ -114,7 +129,7 @@ export async function poolSearch(orgId: string, q: string): Promise<PoolSearch |
       mode: "boolean",
       ids: new Set(relevance.keys()),
       relevance,
-      notices: noticesOf(parts),
+      notices: noticesOf(parts, true),
       phrases: terms.length,
     };
   } catch (e) {
