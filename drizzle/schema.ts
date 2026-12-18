@@ -1272,6 +1272,33 @@ export const matchScores = pgTable(
   (t) => [index("match_scores_application_idx").on(t.applicationId)],
 );
 
+/**
+ * Every AI score of an application, keyed by a fingerprint of everything that
+ * score depended on (src/lib/score-reuse.server.ts): JD, CV and candidate
+ * fields, weights and dimensions, organisation context, model and scorer
+ * version. A re-score whose fingerprint matches is answered from here instead
+ * of asking the model again, so nothing-changed re-scores give the same score
+ * (recruiter tests TC-4, TC-31, NEW-R6). last_used_at marks the score the
+ * application currently shows.
+ */
+export const matchScoreCache = pgTable(
+  "match_score_cache",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    inputHash: text("input_hash").notNull(),
+    result: jsonb("result").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("match_score_cache_app_hash_key").on(t.orgId, t.applicationId, t.inputHash)],
+);
+
 export const socialProfiles = pgTable(
   "social_profiles",
   {

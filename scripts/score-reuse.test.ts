@@ -1,0 +1,168 @@
+/**
+ * Reuse unchanged scores (src/lib/score-reuse.server.ts, migration 0141): a
+ * re-score with nothing changed returns the kept score without calling the
+ * model; any change to what feeds the score scores afresh; putting the old
+ * inputs back returns the old score exactly; another organisation never sees
+ * the kept score; the Matching page does not re-save a score already on record.
+ *
+ * Run: DATABASE_URL=<disposable local db> bun test scripts/score-reuse.test.ts
+ */
+import { readFileSync } from "node:fs";
+try {
+  const dotEnv = readFileSync(new URL("../.env.local", import.meta.url), "utf8");
+  for (const line of dotEnv.split("\n")) {
+    const m = line.match(/^([A-Z_]+)=(.*)$/);
+    if (m && !m[1]!.startsWith("DATABASE_URL") && process.env[m[1]!] === undefined)
+      process.env[m[1]!] = m[2]!;
+  }
+} catch {
+  // no .env.local — the caller must have exported everything.
+}
+process.env["SECRET_ENCRYPTION_KEY"] ??= Buffer.alloc(32, 7).toString("base64");
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+
+const { db } = await import("../src/server/db");
+const S = await import("../drizzle/schema");
+const { withScoreReuse, canonicalJson, scoreFingerprint } =
+  await import("../src/lib/score-reuse.server");
+
+const stamp = Date.now();
+let orgId = "";
+let otherOrgId = "";
+let appId = "";
+let otherAppId = "";
+
+const inputs = (weights: Record<string, number>, cv = "Java, Spring Boot, 6 years") => ({
+  jd: { title: "Java Backend Engineer", mustHave: ["Java", "Spring Boot"] },
+  candidate: { name: "Reuse Person", resumeText: cv, skills: ["Java"] },
+  weights,
+  customDimensions: [],
+  includeSocial: false,
+});
+const A = { skills: 40, experience: 15, career: 10, impact: 10, education: 10, social: 15 };
+const B = { skills: 20, experience: 35, career: 10, impact: 10, education: 10, social: 15 };
+
+/** A fake scorer that would give a different number every call, like the model. */
+let calls = 0;
+const scorer = () => async () => ({ overall_score: 60 + ++calls });
+
+beforeAll(async () => {
+  const url = process.env.DATABASE_URL ?? "";
+  if (!["127.0.0.1", "localhost", "::1"].includes(new URL(url).hostname))
+    throw new Error("Refusing non-local database");
+  const [org] = await db
+    .insert(S.organizations)
+    .values({ name: "Reuse A", slug: `reuse-a-${stamp}`, status: "active" })
+    .returning();
+  const [other] = await db
+    .insert(S.organizations)
+    .values({ name: "Reuse B", slug: `reuse-b-${stamp}`, status: "active" })
+    .returning();
+  orgId = org!.id;
+  otherOrgId = other!.id;
+  for (const [o, set] of [
+    [orgId, (id: string) => (appId = id)],
+    [otherOrgId, (id: string) => (otherAppId = id)],
+  ] as const) {
+    const [req] = await db
+      .insert(S.requisitions)
+      .values({ orgId: o, code: `R-${stamp}-${o.slice(0, 4)}`, title: "Role", status: "approved" })
+      .returning();
+    const [cand] = await db
+      .insert(S.candidates)
+      .values({
+        orgId: o,
+        fullName: "Reuse Person",
+        email: `reuse-${o.slice(0, 6)}-${stamp}@x.test`,
+      })
+      .returning();
+    const [app] = await db
+      .insert(S.applications)
+      .values({ orgId: o, requisitionId: req!.id, candidateId: cand!.id })
+      .returning();
+    set(app!.id);
+  }
+});
+
+afterAll(async () => {
+  await db.delete(S.organizations).where(eq(S.organizations.id, orgId));
+  await db.delete(S.organizations).where(eq(S.organizations.id, otherOrgId));
+});
+
+describe("canonical fingerprint input", () => {
+  test("key order does not change it; values do", () => {
+    expect(canonicalJson({ a: 1, b: { d: 2, c: 3 } })).toBe(
+      canonicalJson({ b: { c: 3, d: 2 }, a: 1 }),
+    );
+    expect(canonicalJson({ a: 1 })).not.toBe(canonicalJson({ a: 2 }));
+  });
+});
+
+describe("withScoreReuse", () => {
+  test("first score calls the scorer", async () => {
+    const r = await withScoreReuse(orgId, appId, inputs(A), scorer());
+    expect(r).toMatchObject({ reused: false, current: false, value: { overall_score: 61 } });
+    expect(calls).toBe(1);
+  });
+
+  test("nothing changed: the kept score comes back, the scorer is not called", async () => {
+    for (let i = 0; i < 4; i++) {
+      const r = await withScoreReuse(orgId, appId, inputs(A), scorer());
+      expect(r).toMatchObject({ reused: true, current: true, value: { overall_score: 61 } });
+    }
+    expect(calls).toBe(1);
+  });
+
+  test("changed weights score afresh; putting them back restores the old score exactly", async () => {
+    const changed = await withScoreReuse(orgId, appId, inputs(B), scorer());
+    expect(changed).toMatchObject({ reused: false, value: { overall_score: 62 } });
+    const back = await withScoreReuse(orgId, appId, inputs(A), scorer());
+    // Kept, but not the score on record any more (B was), so the page saves it again.
+    expect(back).toMatchObject({ reused: true, current: false, value: { overall_score: 61 } });
+    const again = await withScoreReuse(orgId, appId, inputs(A), scorer());
+    expect(again.current).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  test("a changed CV scores afresh", async () => {
+    const r = await withScoreReuse(
+      orgId,
+      appId,
+      inputs(A, "Java, Spring Boot, Kafka, 7 years"),
+      scorer(),
+    );
+    expect(r.reused).toBe(false);
+    expect(calls).toBe(3);
+  });
+
+  test("another organisation never gets this organisation's kept score", async () => {
+    const r = await withScoreReuse(otherOrgId, otherAppId, inputs(A), scorer());
+    expect(r.reused).toBe(false);
+    const rows = await db
+      .select({ orgId: S.matchScoreCache.orgId })
+      .from(S.matchScoreCache)
+      .where(eq(S.matchScoreCache.applicationId, appId));
+    expect(rows.every((x) => x.orgId === orgId)).toBe(true);
+  });
+
+  test("the fingerprint covers model, organisation context and scorer version", async () => {
+    const src = readFileSync("src/lib/score-reuse.server.ts", "utf8");
+    for (const part of ["SCORER_VERSION", "resolveAiConfig", "orgContextFor"])
+      expect(src).toContain(part);
+    expect(await scoreFingerprint(orgId, inputs(A))).toBe(await scoreFingerprint(orgId, inputs(A)));
+  });
+});
+
+describe("wiring", () => {
+  const fns = readFileSync("src/lib/matching.functions.ts", "utf8");
+  const page = readFileSync("src/routes/matching.tsx", "utf8");
+  test("single and pipeline scoring go through withScoreReuse inside the scoring claim", () => {
+    expect(fns.match(/withScoringClaim\([^)]*\)?[\s\S]{0,120}withScoreReuse\(/g)?.length).toBe(2);
+  });
+  test("the page does not re-save a kept score that is already on record", () => {
+    expect(page).toContain("if (!result.current)");
+    expect(page).toContain("if (!row.current) await persistResult(");
+  });
+});

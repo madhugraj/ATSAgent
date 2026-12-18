@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-160 tables across 9 domains.
+161 tables across 9 domains.
 
 ## Identity & access
 
@@ -1390,6 +1390,8 @@ erDiagram
 | `job_index_notifications` | `org_id` | `organizations` | cascade |
 | `job_index_notifications` | `requisition_id` | `requisitions` | no action |
 | `master_items` | `org_id` | `organizations` | cascade |
+| `match_score_cache` | `application_id` | `applications` | cascade |
+| `match_score_cache` | `org_id` | `organizations` | cascade |
 | `match_scores` | `application_id` | `applications` | cascade |
 | `match_scores` | `org_id` | `organizations` | cascade |
 | `member_interviewer_profiles` | `member_id` | `org_members` | cascade |
@@ -1684,6 +1686,7 @@ erDiagram
 | `job_descriptions` | Requisitions & job content | 18 | — |
 | `job_index_notifications` | — | 10 | — |
 | `master_items` | Organisations & masters | 8 | — |
+| `match_score_cache` | — | 7 | — |
 | `match_scores` | Candidates & pipeline | 27 | — |
 | `member_interviewer_profiles` | — | 9 | (member_id) |
 | `notification_states` | — | 7 | — |
