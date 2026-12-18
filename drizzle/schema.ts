@@ -1185,6 +1185,8 @@ export const applications = pgTable(
     lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
     stageReason: text("stage_reason"),
     stageNote: text("stage_note"),
+    /** When a scoring run claimed this application; null when none runs (migration 0140). */
+    scoringStartedAt: timestamp("scoring_started_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("applications_requisition_candidate_key").on(t.requisitionId, t.candidateId)],
 );
