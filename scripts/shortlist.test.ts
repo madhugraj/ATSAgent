@@ -15,7 +15,7 @@ const src = readFileSync("src/lib/shortlist.functions.ts", "utf8");
 describe("shortlist server functions", () => {
   test("every function is gated on matching.shortlist after requireOrg", () => {
     const fns = src.match(/createServerFn\(/g)?.length ?? 0;
-    expect(fns).toBe(6);
+    expect(fns).toBe(7);
     expect(
       src.match(/\.middleware\(\[requireOrg, requireCapability\("matching\.shortlist"\)\]\)/g)
         ?.length,
@@ -65,7 +65,29 @@ describe("one shortlist, on screen and in the CSV (Phase 2)", () => {
     const page = readFileSync("src/routes/shortlists.$requisitionId.tsx", "utf8");
     const exp = page.slice(page.indexOf("async function exportCsv"));
     expect(exp.slice(0, 400)).toContain("filter,");
-    expect(exp.slice(0, 400)).toContain("minScore: floor");
+    expect(exp.slice(0, 400)).toContain("view(floor)");
+    // Every floor, Everyone included, asks for the same length (NEW-R12).
+    expect(page).toContain("limit: SHORTLIST_LIMIT,");
+    expect(page).not.toContain("limit: 150");
+  });
+});
+
+describe("Hold, wording and phone layout (TC-37, NEW-R19, NEW-R20)", () => {
+  const page = readFileSync("src/routes/shortlists.$requisitionId.tsx", "utf8");
+  test("cards offer Hold with a reason and say shortlisting sends nothing", () => {
+    expect(page).toContain("Hold");
+    expect(page).toContain("On hold · {row.decisionNote} · Undo");
+    expect(page).toContain('["held", "On hold"]');
+    expect(page).toContain("Nothing is sent to the candidate.");
+  });
+  test("the hold reason is checked on the server, with the same role check", () => {
+    const decide = src.slice(src.indexOf("export const decideShortlistFn"));
+    expect(decide).toContain("holdReasonRefusal(data.decision, data.note)");
+  });
+  test("the filter row and header actions wrap on a phone", () => {
+    expect(page).toContain('<div className="flex flex-wrap gap-2">');
+    expect(page).toContain('<div className="flex flex-wrap items-center gap-1">');
+    expect(page).not.toContain('<div className="flex gap-1">');
   });
 });
 

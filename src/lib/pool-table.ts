@@ -103,7 +103,13 @@ export type PoolRow = {
   apps: Application[];
   primary: Application | null;
   stage: Stage | null;
+  /**
+   * Best match score: the highest latest pipeline score across the person's
+   * roles (the pool is not role-specific). The filter reads this same number.
+   */
   score: number | null;
+  /** The role the best match score came from ("Title (CODE)"), or null. */
+  scoreRole: string | null;
   stalled: number | null;
   verification: PoolVerification | null;
   dup: { confidence: string; reasons: string[]; count: number } | null;
@@ -141,14 +147,17 @@ const employerOf = (c: PoolCandidate) => (c.current_employer ?? "").trim() || "U
 /**
  * One row per candidate. The "primary" application is the most advanced
  * pipeline the candidate sits in; the score is the best latest score across
- * their applications.
+ * their applications, with the role it came from.
  */
 export function buildPoolRows(input: {
   candidates: PoolCandidate[];
   applications: Application[];
   scores: MatchScore[];
   verifications: CandidateVerification[];
+  /** Role names for "best match score … for <role>". */
+  roles?: { id: string; title: string; code: string }[];
 }): PoolRow[] {
+  const roleName = new Map((input.roles ?? []).map((r) => [r.id, `${r.title} (${r.code})`]));
   const latestScore = new Map<string, number>();
   for (const s of input.scores)
     if (!latestScore.has(s.application_id)) latestScore.set(s.application_id, s.overall_score);
@@ -173,10 +182,15 @@ export function buildPoolRows(input: {
       .slice()
       .sort((a, b) => stageRank(a.stage) - stageRank(b.stage));
     const primary = list[0] ?? null;
-    const best = list.reduce<number | null>((acc, a) => {
+    let best: number | null = null;
+    let bestApp: Application | null = null;
+    for (const a of list) {
       const s = latestScore.get(a.id);
-      return s === undefined ? acc : Math.max(acc ?? 0, s);
-    }, null);
+      if (s !== undefined && (best === null || s > best)) {
+        best = s;
+        bestApp = a;
+      }
+    }
     const g = dupMap.get(c.id);
     return {
       candidate: c,
@@ -184,6 +198,7 @@ export function buildPoolRows(input: {
       primary,
       stage: primary ? (primary.stage as Stage) : null,
       score: best,
+      scoreRole: bestApp ? (roleName.get(bestApp.requisition_id) ?? null) : null,
       stalled: primary ? stalledDays(primary.stage as Stage, primary.last_activity_at) : null,
       verification: latestVerif.get(c.id) ?? null,
       dup: g

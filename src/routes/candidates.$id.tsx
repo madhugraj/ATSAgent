@@ -37,6 +37,7 @@ import { saveAiInterview } from "@/lib/interviews.functions";
 import { verifyCandidate } from "@/lib/verification.functions";
 import { createAssessment } from "@/lib/assessment.functions";
 import { getResumeDownloadUrl } from "@/lib/resume.functions";
+import { candidateRoleScoresFn } from "@/lib/shortlist.functions";
 import { fetchAndDownloadResume } from "@/lib/resume-download";
 import { normalizeExternalUrl } from "@/lib/external-links";
 import { nextAction, STAGE_LABEL, type Stage } from "@/lib/lifecycle";
@@ -92,6 +93,14 @@ function CandidateDetail() {
   const verify = useServerFn(verifyCandidate);
   const makeAssessment = useServerFn(createAssessment);
   const getResumeUrl = useServerFn(getResumeDownloadUrl);
+  const roleScoresFn = useServerFn(candidateRoleScoresFn);
+  // The pool ranking per role, for roles with no pipeline score yet (the same
+  // number the role's shortlist shows). Absent without the shortlist capability.
+  const roleScores = useQuery({
+    queryKey: ["shortlist", "candidate", id],
+    queryFn: () => roleScoresFn({ data: { candidateId: id } }),
+    retry: false,
+  });
   const [downloading, setDownloading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -253,11 +262,34 @@ function CandidateDetail() {
                 {myApps.map((a) => {
                   const req = (reqs.data ?? []).find((r) => r.id === a.requisition_id);
                   const s = scoreMap.get(a.id);
+                  const ranking = s
+                    ? undefined
+                    : (roleScores.data ?? []).find((x) => x.requisitionId === a.requisition_id);
                   const ai = (aiRuns.data ?? []).find((x) => x.application_id === a.id);
                   return (
                     <li key={a.id} className="rounded-lg border border-border p-4">
                       <div className="flex flex-wrap items-center gap-3">
-                        {s ? <ScoreChip score={s.overall_score} /> : null}
+                        {s ? (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <ScoreChip score={s.overall_score} />
+                            {s.recruiter_override ? (
+                              <span
+                                className="text-[10px] text-muted-foreground"
+                                title="The recruiter's verdict on this score"
+                              >
+                                override: {s.recruiter_override}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : ranking ? (
+                          <div
+                            className="flex flex-col items-center gap-0.5"
+                            title="No match score in this role's pipeline yet; this is the talent pool ranking."
+                          >
+                            <ScoreChip score={ranking.score} />
+                            <span className="text-[10px] text-muted-foreground">pool ranking</span>
+                          </div>
+                        ) : null}
                         <div className="min-w-0 flex-1">
                           <Link
                             to="/requisitions/$id"

@@ -8,7 +8,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 
-import { applications, candidateVerifications, matchScores } from "@db/schema";
+import { applications, candidateVerifications, matchScores, requisitions } from "@db/schema";
 import { db } from "../server/db";
 import { requireOrg } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
@@ -65,7 +65,7 @@ const pageInput = z.object({
 });
 
 async function poolRows(orgId: string) {
-  const [cands, apps, scores, verifs] = await Promise.all([
+  const [cands, apps, scores, verifs, roles] = await Promise.all([
     loadPoolCandidates(orgId, { historyCount: true }),
     db.select().from(applications).where(eq(applications.orgId, orgId)),
     db
@@ -75,7 +75,7 @@ async function poolRows(orgId: string) {
       })
       .from(matchScores)
       .where(eq(matchScores.orgId, orgId))
-      .orderBy(matchScores.applicationId, desc(matchScores.computedAt)),
+      .orderBy(matchScores.applicationId, desc(matchScores.computedAt), desc(matchScores.id)),
     db
       .selectDistinctOn([candidateVerifications.candidateId], {
         candidateId: candidateVerifications.candidateId,
@@ -86,12 +86,17 @@ async function poolRows(orgId: string) {
       .from(candidateVerifications)
       .where(eq(candidateVerifications.orgId, orgId))
       .orderBy(candidateVerifications.candidateId, desc(candidateVerifications.createdAt)),
+    db
+      .select({ id: requisitions.id, title: requisitions.title, code: requisitions.code })
+      .from(requisitions)
+      .where(eq(requisitions.orgId, orgId)),
   ]);
   return buildPoolRows({
     candidates: cands.map((c) => snake<PoolCandidate>(c)),
     applications: apps.map((a) => snake<Application>(a)),
     scores: scores.map((s) => snake<MatchScore>(s)),
     verifications: verifs.map((v) => snake<CandidateVerification>(v)),
+    roles,
   });
 }
 

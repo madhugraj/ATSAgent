@@ -6119,7 +6119,8 @@ export const profileMatchScores = pgTable(
       .default(sql`'[]'::jsonb`),
     rationale: text("rationale"),
     profileStamp: text("profile_stamp").notNull().default(""),
-    decision: text("decision").$type<"shortlisted" | "rejected">(),
+    /** held: on hold, with the reason in decision_note (0142). */
+    decision: text("decision").$type<"shortlisted" | "rejected" | "held">(),
     decidedBy: uuid("decided_by"),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     decisionNote: text("decision_note"),
@@ -6132,7 +6133,7 @@ export const profileMatchScores = pgTable(
     check("profile_match_scores_stage_check", sql`${t.reviewStage} in ('coarse','judged')`),
     check(
       "profile_match_scores_decision_check",
-      sql`${t.decision} is null or ${t.decision} in ('shortlisted','rejected')`,
+      sql`${t.decision} is null or ${t.decision} in ('shortlisted','rejected','held')`,
     ),
   ],
 );

@@ -579,7 +579,8 @@ function Candidates() {
       "Source",
       "Added",
       "Stage",
-      "Match score",
+      "Best match score",
+      "Best match role",
       "Authenticity",
       "Experience (yrs)",
       "Employer",
@@ -598,6 +599,7 @@ function Candidates() {
         new Date(c.created_at).toLocaleDateString(),
         r.stage ? STAGE_LABEL[canonical(r.stage)] : "Pool only",
         r.score ?? "",
+        r.scoreRole ?? "",
         v ? v.authenticity_score : "",
         c.experience_years,
         c.current_employer ?? "",
@@ -970,7 +972,7 @@ function Candidates() {
                   <SelectContent>
                     {["0", "50", "60", "70", "80"].map((s) => (
                       <SelectItem key={s} value={s}>
-                        {s === "0" ? "Any score" : `Score ${s}+`}
+                        {s === "0" ? "Any best match score" : `Best match ${s}+`}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1076,7 +1078,9 @@ function Candidates() {
                         <span className="truncate text-sm font-semibold">{c.full_name}</span>
                       </div>
                       {r.score !== null ? (
-                        <ScoreChip score={r.score} size="sm" />
+                        <span title={`Best match score${r.scoreRole ? ` · ${r.scoreRole}` : ""}`}>
+                          <ScoreChip score={r.score} size="sm" />
+                        </span>
                       ) : (
                         <span className="num text-xs text-muted-foreground">—</span>
                       )}
@@ -1261,16 +1265,24 @@ function Candidates() {
                       <div className="flex flex-col items-end gap-2">
                         <div className="flex items-center gap-2">
                           <span className="text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground">
-                            Match
+                            Best match
                           </span>
                           {activeRow.score !== null ? (
-                            <span className="num text-3xl font-bold text-primary">
+                            <span
+                              className="num text-3xl font-bold text-primary"
+                              title={activeRow.scoreRole ?? undefined}
+                            >
                               {activeRow.score}%
                             </span>
                           ) : (
                             <span className="text-sm text-muted-foreground">not scored</span>
                           )}
                         </div>
+                        {activeRow.scoreRole ? (
+                          <span className="text-xs text-muted-foreground">
+                            for {activeRow.scoreRole}
+                          </span>
+                        ) : null}
                         {v ? (
                           <span
                             className={
