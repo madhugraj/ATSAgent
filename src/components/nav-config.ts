@@ -439,7 +439,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         to: "/platform-soc2",
-        label: "SOC 2 status",
+        label: "SOC 2 controls",
         icon: ShieldCheck,
         show: (c) => c.isSuperUser,
       },
