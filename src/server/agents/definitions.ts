@@ -373,7 +373,10 @@ export function registerPhase2Agents(): void {
     // 1.9.1: combines both 1.9.0 changes.
     // 1.9.2: search_talent_pool reads skills through the organisation thesaurus; same contract.
     // 1.9.3: add_to_pipeline skips anyone interviewing or holding an offer in another open role (reported as activeElsewhere).
-    version: "1.9.3",
+    // 1.9.4: get_ranked_shortlist returns the score every page shows (the pipeline
+    // score once a person in the pipeline is scored, else the pool ranking, with its
+    // source) and the recruiter's decision may be "held" (on hold with a reason).
+    version: "1.9.4",
     owner: "hr_head",
     responsibility:
       "Keeps an approved requisition's pipeline scored, reviewed and full; proposes one ranked final shortlist for a person to decide.",
