@@ -19,10 +19,29 @@ namespace:
 migrate:
   enabled: false
 
+# CPU right-sizing (2026-12-18): platform team flagged 3.25 vCPU reserved vs
+# ~1.1 vCPU used in this namespace (app ran at ~1% of its request). Pin
+# requests here rather than inheriting values.yaml defaults (500m each), which
+# would raise app and parser on the next upgrade. No CPU limits, so pods burst.
+# GKE Autopilot keeps at least 1 vCPU per 6.5Gi memory requested, so a 1Gi pod
+# cannot go below ~154m.
 app:
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { memory: 2Gi }
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 70
   pdb:
     enabled: true
     minAvailable: 1
+
+parser:
+  resources:
+    requests: { cpu: 200m, memory: 1Gi }
+    limits: { memory: 1Gi }
 
 # 512Mi crashed the primary during a Talent Brain rebuild (2026-12-07); insight
 # building (concept index, vector inserts) needs the headroom.
@@ -34,4 +53,4 @@ postgres:
 voiceWorker:
   enabled: true
   resources:
-    requests: { cpu: 1, memory: 1Gi }
+    requests: { cpu: 250m, memory: 1Gi }
