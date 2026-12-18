@@ -111,3 +111,24 @@ describe("weights (NEW-R10, TC-8) and kept overrides (TC-35)", () => {
     expect(page).toContain("stored.override_kept");
   });
 });
+
+describe("phone width and fresh requisitions (TC-61, TC-64, TC-22)", () => {
+  test("the page grid and wide pieces fit a 390 px screen", () => {
+    expect(page).toContain(
+      "grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]",
+    );
+    expect(page).toContain("w-[min(22rem,calc(100vw-2rem))]");
+    expect(page).not.toContain('className="max-h-80 w-[22rem]');
+    expect(page).toContain('<div className="flex flex-wrap gap-2">');
+  });
+
+  test("the pool meta line drops empty parts instead of dangling separators", () => {
+    expect(page).toContain('.filter(Boolean)\n    .join(" · ");');
+    expect(page).toContain("{metaLine([");
+  });
+
+  test("the requisition picker refetches the list when opened and on focus", () => {
+    expect(page).toContain("refetchOnWindowFocus: true");
+    expect(page).toContain("if (open) void reqs.refetch();");
+  });
+});

@@ -120,6 +120,14 @@ const SCORE_CHUNK_SIZE = 5;
 /** The pool list shows this many people until "Show all" is pressed. */
 const POOL_PAGE = 50;
 
+/** Join the parts of a meta line, dropping empty ones, so no line starts or ends with " · ". */
+function metaLine(parts: (string | null | undefined)[]): string {
+  return parts
+    .map((p) => (p ?? "").trim())
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** How a failed bulk-scoring request should be explained to the person. */
 function runFailure(e: unknown): "auth" | "network" | "other" {
   const msg = e instanceof Error ? e.message : String(e ?? "");
@@ -142,7 +150,9 @@ function Matching() {
   const { leadership } = useNavCtx();
   const qc = useQueryClient();
 
-  const reqs = useQuery(requisitionsQuery);
+  // A role raised after this page loaded must appear in the picker (TC-22):
+  // refetch on focus and whenever the picker opens.
+  const reqs = useQuery({ ...requisitionsQuery, refetchOnWindowFocus: true });
   const apps = useQuery(applicationsQuery);
   const cands = useQuery(candidatesQuery);
   const scores = useQuery(matchScoresQuery);
@@ -966,11 +976,17 @@ function Matching() {
         </p>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
         <aside className="space-y-6">
           <section className="panel p-5">
             <Label className="mb-1.5 block text-xs text-muted-foreground">Requisition</Label>
-            <Select value={activeId} onValueChange={(v) => navigate({ search: { req: v } })}>
+            <Select
+              value={activeId}
+              onValueChange={(v) => navigate({ search: { req: v } })}
+              onOpenChange={(open) => {
+                if (open) void reqs.refetch();
+              }}
+            >
               <SelectTrigger>
                 <SelectValue placeholder="Select requisition" />
               </SelectTrigger>
@@ -1115,7 +1131,7 @@ function Matching() {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="start"
-                      className="max-h-80 w-[22rem] overflow-y-auto"
+                      className="max-h-80 w-[min(22rem,calc(100vw-2rem))] overflow-y-auto"
                     >
                       {poolSkills.map((skill) => (
                         <DropdownMenuCheckboxItem
@@ -1143,8 +1159,8 @@ function Matching() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 ) : null}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="num text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="num min-w-0 text-xs text-muted-foreground">
                     {poolMatches.length} to add
                     {inPipeline ? ` · ${inPipeline} already in pipeline` : ""}
                   </span>
@@ -1186,13 +1202,17 @@ function Matching() {
                             {row.candidate.full_name}
                           </div>
                           <div className="num truncate text-xs text-muted-foreground">
-                            {!row.reviewed
-                              ? "not yet checked"
-                              : row.mustTotal
-                                ? `${row.mustHits.length}/${row.mustTotal} must-haves`
-                                : "checked"}{" "}
-                            · {row.candidate.experience_years} yrs
-                            {row.candidate.location ? ` · ${row.candidate.location}` : ""}
+                            {metaLine([
+                              !row.reviewed
+                                ? "not yet checked"
+                                : row.mustTotal
+                                  ? `${row.mustHits.length}/${row.mustTotal} must-haves`
+                                  : "checked",
+                              row.candidate.experience_years != null
+                                ? `${row.candidate.experience_years} yrs`
+                                : null,
+                              row.candidate.location,
+                            ])}
                           </div>
                         </div>
                         <Button
@@ -1303,7 +1323,7 @@ function Matching() {
               />
 
               {(allWeights["social"] ?? 0) > 0 ? (
-                <div className="flex items-center justify-between border-t border-border pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
                   <div>
                     <div className="text-sm">Live social profiling</div>
                     <p className="text-xs text-muted-foreground">
@@ -1384,7 +1404,7 @@ function Matching() {
                           ) : null}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           variant="outline"
                           size="sm"
@@ -1712,7 +1732,7 @@ function Matching() {
                                 </p>
                               ) : null}
                             </div>
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               {(["select", "hold", "reject"] as const).map((v) => (
                                 <Button
                                   key={v}
