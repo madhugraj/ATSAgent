@@ -765,7 +765,11 @@ export async function agentHealthSummary(ctx: CopilotCtx) {
  */
 export async function rankedShortlist(
   ctx: CopilotCtx,
-  input: { code: string; limit?: number; decision?: "all" | "shortlisted" | "rejected" | "open" },
+  input: {
+    code: string;
+    limit?: number;
+    decision?: "all" | "shortlisted" | "rejected" | "held" | "open";
+  },
 ) {
   const [r] = await db
     .select({ id: requisitions.id, code: requisitions.code, title: requisitions.title })
@@ -797,9 +801,12 @@ export async function rankedShortlist(
       name: c.name,
       page: `/candidates/${c.candidateId}`,
       score: c.score,
+      scoreSource: c.scoreSource,
+      override: c.override,
       experienceYears: c.experienceYears,
       evidenceReviewed: c.reviewed,
       decision: c.decision,
+      holdReason: c.decision === "held" ? c.decisionNote : null,
       location: c.location,
       knockouts: c.knockouts.map((k) => k.detail),
       rationale: c.rationale?.slice(0, 300) ?? null,

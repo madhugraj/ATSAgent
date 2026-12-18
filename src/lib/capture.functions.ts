@@ -8,7 +8,7 @@ import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { db } from "../server/db";
 import { env } from "../server/env";
 import { captureEvents, organizations } from "@db/schema";
-import { requireOrg, requireRole } from "./auth.middleware";
+import { assertRole, requireOrg, requireRole } from "./auth.middleware";
 import { distributionTokenOf } from "./capture.server";
 
 export type CaptureEvent = {
@@ -92,7 +92,16 @@ const loadSetup = createServerOnlyFn(async function loadSetup(
 
 export const captureSetup = createServerFn({ method: "POST" })
   .middleware([requireOrg])
-  .handler(async ({ context }): Promise<CaptureSetup> => loadSetup(context.orgId));
+  .handler(async ({ context }): Promise<CaptureSetup> => {
+    // The capture token lets anyone holding it file candidates into the organisation.
+    await assertRole(
+      context.userId,
+      context.orgId,
+      ["hr_head", "president_cbo"],
+      "Only the organisation owner, the HR head or the CBO can see the integration settings.",
+    );
+    return loadSetup(context.orgId);
+  });
 
 export const rotateCaptureToken = createServerFn({ method: "POST" })
   .middleware([requireRole("president_cbo")])

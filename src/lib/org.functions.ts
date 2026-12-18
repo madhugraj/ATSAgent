@@ -3,7 +3,12 @@ import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { withSystem } from "@/server/org-scope";
-import { assertNotPanelOnly, type AppRole, requireIdentityInOrg } from "@/lib/auth.middleware";
+import {
+  assertNotPanelOnly,
+  assertRole,
+  type AppRole,
+  requireIdentityInOrg,
+} from "@/lib/auth.middleware";
 import { db } from "../server/db";
 import { emailVerified } from "../server/claims";
 import { departments, masterItems, orgMembers, organizations, userRoles } from "@db/schema";
@@ -612,48 +617,61 @@ export const updateOrganization = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-/** Everyone in the organisation, invited or active, with their granted roles. */
+/** Who may read the team roster (NEW-R18): the owner (assertRole passes owners), HR head and CBO. */
+export const ROSTER_ROLES: AppRole[] = ["hr_head", "president_cbo"];
+export const ROSTER_DENIED =
+  "Only the organisation owner, the HR head or the CBO can see the team.";
+
+/**
+ * Everyone in the organisation, invited or active, with their granted roles —
+ * names, e-mails and roles, so only the owner, HR head and CBO may read it.
+ */
+export const listMembersCore = createServerOnlyFn(async function listMembersCore(
+  userId: string,
+): Promise<OrgMember[]> {
+  const orgId = await orgOf(userId);
+  await assertRole(userId, orgId, ROSTER_ROLES, ROSTER_DENIED);
+  const [members, roles] = await Promise.all([
+    db
+      .select({
+        id: orgMembers.id,
+        userId: orgMembers.userId,
+        email: orgMembers.email,
+        fullName: orgMembers.fullName,
+        title: orgMembers.title,
+        status: orgMembers.status,
+        isOwner: orgMembers.isOwner,
+        invitedRole: orgMembers.invitedRole,
+        createdAt: orgMembers.createdAt,
+        joinedAt: orgMembers.joinedAt,
+      })
+      .from(orgMembers)
+      .where(eq(orgMembers.orgId, orgId))
+      .orderBy(orgMembers.createdAt),
+    db
+      .select({ userId: userRoles.userId, role: userRoles.role })
+      .from(userRoles)
+      .where(eq(userRoles.orgId, orgId)),
+  ]);
+
+  return members.map((m) => ({
+    id: m.id,
+    userId: m.userId,
+    email: m.email,
+    fullName: m.fullName,
+    title: m.title,
+    status: m.status,
+    isOwner: m.isOwner,
+    invitedRole: (m.invitedRole as AppRole | null) ?? null,
+    createdAt: m.createdAt.toISOString(),
+    joinedAt: m.joinedAt ? m.joinedAt.toISOString() : null,
+    roles: roles.filter((r) => r.userId && r.userId === m.userId).map((r) => r.role as AppRole),
+  }));
+});
+
 export const listMembers = createServerFn({ method: "GET" })
   .middleware([requireIdentityInOrg])
-  .handler(async ({ context }): Promise<OrgMember[]> => {
-    const orgId = await orgOf(context.userId);
-    const [members, roles] = await Promise.all([
-      db
-        .select({
-          id: orgMembers.id,
-          userId: orgMembers.userId,
-          email: orgMembers.email,
-          fullName: orgMembers.fullName,
-          title: orgMembers.title,
-          status: orgMembers.status,
-          isOwner: orgMembers.isOwner,
-          invitedRole: orgMembers.invitedRole,
-          createdAt: orgMembers.createdAt,
-          joinedAt: orgMembers.joinedAt,
-        })
-        .from(orgMembers)
-        .where(eq(orgMembers.orgId, orgId))
-        .orderBy(orgMembers.createdAt),
-      db
-        .select({ userId: userRoles.userId, role: userRoles.role })
-        .from(userRoles)
-        .where(eq(userRoles.orgId, orgId)),
-    ]);
-
-    return members.map((m) => ({
-      id: m.id,
-      userId: m.userId,
-      email: m.email,
-      fullName: m.fullName,
-      title: m.title,
-      status: m.status,
-      isOwner: m.isOwner,
-      invitedRole: (m.invitedRole as AppRole | null) ?? null,
-      createdAt: m.createdAt.toISOString(),
-      joinedAt: m.joinedAt ? m.joinedAt.toISOString() : null,
-      roles: roles.filter((r) => r.userId && r.userId === m.userId).map((r) => r.role as AppRole),
-    }));
-  });
+  .handler(async ({ context }): Promise<OrgMember[]> => listMembersCore(context.userId));
 
 export const inviteMember = createServerFn({ method: "POST" })
   .middleware([requireIdentityInOrg])

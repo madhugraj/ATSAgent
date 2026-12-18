@@ -233,13 +233,18 @@ describe("withScoreReuse", () => {
 describe("wiring", () => {
   const fns = readFileSync("src/lib/matching.functions.ts", "utf8");
   const page = readFileSync("src/routes/matching.tsx", "utf8");
+  const persist = readFileSync("src/lib/match-persist.server.ts", "utf8");
   test("single and pipeline scoring go through withScoreReuse inside the scoring claim", () => {
-    expect(fns.match(/withScoringClaim\([^)]*\)?[\s\S]{0,120}withScoreReuse\(/g)?.length).toBe(2);
+    expect(fns.match(/withScoringClaim\([^)]*\)?[\s\S]{0,120}withScoreReuse\(/g)?.length).toBe(1);
+    expect(persist).toMatch(/withScoringClaim\(orgId, applicationId[\s\S]{0,120}withScoreReuse\(/);
   });
-  test("the page saves the fingerprint with the score, and skips only a score already on record", () => {
-    expect(page).toContain("if (!result.current)");
-    expect(page).toContain("if (!row.current)");
-    expect(page).toContain("inputHash: result.fingerprint");
-    expect(fns).toContain("inputHash: data.inputHash ?? null");
+  test("the fingerprint is saved with the score, and only a score already on record is skipped", () => {
+    // Single score: the page saves unless current. Bulk: the server saves unless current.
+    expect(page).toContain("const saved = result.current");
+    expect(page).toContain("persistDataFor(applicationId, result, result.fingerprint");
+    expect(persist).toContain(
+      "if (run.current) return { run, saved: false, overrideKept: false };",
+    );
+    expect(persist).toContain("const inputHash = data.inputHash ?? null;");
   });
 });

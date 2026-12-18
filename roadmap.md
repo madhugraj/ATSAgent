@@ -46,6 +46,14 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## Requisition access fixes (2026-12-18, recruiter test findings)
+
+- [x] TC-43: budget and pay band reach only the requisition's creator, its hiring manager, department heads, HR heads, the CBO and owners; others get nulls and `pay_hidden` from the server and see "Pay band visible to the role's owner and approvers". Follow-ups: the Matching page still sends the band in the scoring request (`jd.constraints`), so scoring should read it from the database by `requisitionId`; agent tools and the screening kit still read the band server-side for whoever runs them.
+- [x] NEW-R18: Users & roles and Integrations are owner, HR head and CBO only, on the server and the page.
+- [x] TC-29: the creator corrects a requisition while it waits for the department head, before any approval (audited).
+- [x] TC-30: JD import takes pasted text through the same import path as a file.
+- [x] TC-40: role title checked in the desk correction form; server validation errors shown as one plain sentence.
+
 ## Row-level security (2026-12-12, docs/security/rls-design.md)
 
 - [x] M0 design: role split, per-statement org context, `systemDb` allow-list
@@ -820,3 +828,4 @@ Study in `docs/hrms-integrations-study.md`: vendor API landscape (Keka, greytHR,
 - [x] Reuse unchanged scores (migration 0141): a re-score with the same JD, CV, weights, organisation profile and model returns the kept score with no AI call (recruiter tests TC-4, TC-31, NEW-R6); restoring weights restores the old scores exactly. Evidence: `scripts/score-drift-files.ts` on Manning Global (24 pairs × 5 runs) — per-skill verdicts were no steadier than today's scorer
 - [x] Shortlists: the CSV holds the same rows, order and score floor as the page; Re-rank refuses a requisition that is not approved with the reason; drafts and roles waiting for approval are listed as "not ranked yet"
 - [x] Recruiter test leftovers: archive import refuses empty / tiny files at upload and fails a file with no readable text on its first pass (no retries, even at the AI spend cap), so the import always finishes (TC-58); the HR head, CBO or owner can remove a finished import that brought candidates in, keeping the candidates (TC-65); candidate meta lines never show "· ·" (TC-64); the talent pool toolbar wraps on phones and shows Delete only to roles that may delete (TC-61, NEW-R17); bulk CV upload counts refreshed profiles apart from new ones (TC-53); /requisitions has search by code or title, status and department filters, sort and paging with "N of M requisitions" (TC-1, TC-42)
+- [x] Matching runs survive the browser (migration 0142): the server saves each bulk-scored applicant inside its scoring claim, runs go five applicants per request with live progress and plain connection-lost / session-expired stops, no duplicate score rows, overrides kept across re-scores and flagged for review, "scoring in progress" shown on return; In pipeline filters by its shown score, pool list Show all, Add top N confirmed with the real count, closed roles take no new candidates, page weights savable to the requisition, phone-width layout and a picker that sees new requisitions (recruiter tests TC-3, TC-8, TC-14, TC-16, TC-17, TC-22, TC-35, TC-44, TC-61, TC-64; NEW-R8/9/10/15/16/21)

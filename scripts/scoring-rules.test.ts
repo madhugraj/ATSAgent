@@ -163,7 +163,13 @@ describe("the server functions apply the rules", () => {
     expect(fns.match(/await scoringSetup\(/g)?.length).toBe(2);
   });
   test("persistMatchResult refuses a closed requisition and recomputes must-have gaps", () => {
-    const persist = fns.slice(fns.indexOf("export const persistMatchResult"));
+    expect(fns.slice(fns.indexOf("export const persistMatchResult"))).toContain(
+      "persistMatchCore(context.orgId, data)",
+    );
+    const persist = readFileSync(
+      new URL("../src/lib/match-persist.server.ts", import.meta.url),
+      "utf8",
+    );
     expect(persist).toContain('application.requisitionStatus === "closed"');
     expect(persist).toContain("missingMustHaves(mustHave");
     expect(persist).toContain("missingMustHave: gaps.length > 0");
@@ -175,7 +181,13 @@ describe("the server functions apply the rules", () => {
   });
   test("scoring runs take the in-flight claim", () => {
     expect(fns).toContain("withScoringClaim(context.orgId, applicationId");
-    expect(fns).toContain("withScoringClaim(context.orgId, row.applicationId");
+    // The bulk run scores and saves each row inside the claim (match-persist.server.ts).
+    expect(fns).toContain("scoreAndSaveRow(");
+    const persist = readFileSync(
+      new URL("../src/lib/match-persist.server.ts", import.meta.url),
+      "utf8",
+    );
+    expect(persist).toContain("withScoringClaim(orgId, applicationId");
     expect(auto).toContain("claimScoring(opts.orgId, app.id)");
     expect(auto).toContain("releaseScoring(opts.orgId, app.id)");
   });

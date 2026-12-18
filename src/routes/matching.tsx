@@ -25,10 +25,13 @@ import {
   matchPipeline,
   persistMatchResult,
   saveRecruiterOverride,
+  scoringInProgress,
   type MatchWire,
+  type PipelineRowResult,
 } from "@/lib/matching.functions";
+import { persistDataFor } from "@/lib/match-persist";
 import { OVERRIDE_REASON_MIN } from "@/lib/scoring-rules";
-import { addApplicationsToRequisition } from "@/lib/requisitions.functions";
+import { addApplicationsToRequisition, saveRequisitionWeights } from "@/lib/requisitions.functions";
 import { getCandidate } from "@/lib/queries.functions";
 import { moveStage } from "@/lib/lifecycle.functions";
 import { importCandidates } from "@/lib/integrations.functions";
@@ -111,43 +114,33 @@ const WEIGHT_LABELS: Record<keyof Weights, string> = WEIGHT_NAMES;
 /** Social signals are re-used for this many days instead of being re-fetched. */
 const SOCIAL_TTL_DAYS = 14;
 
-/** Map a live MatchResult onto the match_scores columns the server fn writes. */
-function scoreInput(result: MatchWire) {
-  return {
-    skillsScore: result.skills_score,
-    experienceScore: result.experience_score,
-    careerScore: result.career_score,
-    impactScore: result.impact_score,
-    innovationScore: result.innovation_score,
-    educationScore: result.education_score,
-    socialScore: result.social_score,
-    overallScore: result.overall_score,
-    weights: result.weights,
-    matchedSkills: result.matched_skills,
-    missingSkills: result.missing_skills,
-    rationale: result.rationale,
-    riskFlags: result.risk_flags,
-    customScores: result.custom_scores,
-    recommendation: result.recommendation,
-    careerMetrics: result.career.metrics,
-    careerFlags: result.career.assessment.flags,
-    logisticsFlags: [...(result.logistics?.flags ?? []), ...(result.logistics?.blockers ?? [])],
-    impactHighlights: result.impact.highlights,
-    innovationSignals: result.impact.innovation_signals,
-  };
+/** Rows sent per bulk-scoring request: progress moves and no request nears the gateway timeout. */
+const SCORE_CHUNK_SIZE = 5;
+
+/** The pool list shows this many people until "Show all" is pressed. */
+const POOL_PAGE = 50;
+
+/** Join the parts of a meta line, dropping empty ones, so no line starts or ends with " · ". */
+function metaLine(parts: (string | null | undefined)[]): string {
+  return parts
+    .map((p) => (p ?? "").trim())
+    .filter(Boolean)
+    .join(" · ");
 }
 
-/** Fresh social signals from a result, in the shape the upsert expects. */
-function socialInput(result: MatchWire) {
-  return result.social.signals.map((s) => ({
-    provider: s.provider,
-    profileUrl: s.profile_url,
-    handle: s.handle,
-    score: s.score,
-    signals: s.signals,
-    rationale: s.rationale,
-    status: s.status,
-  }));
+/** How a failed bulk-scoring request should be explained to the person. */
+function runFailure(e: unknown): "auth" | "network" | "other" {
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  const status = (e as { status?: number } | null)?.status;
+  if (status === 401 || /unauthori[sz]ed|session (has )?(expired|ended)|sign in again/i.test(msg))
+    return "auth";
+  if (
+    (typeof navigator !== "undefined" && navigator.onLine === false) ||
+    e instanceof TypeError ||
+    /failed to fetch|network|load failed|fetch failed|timed? ?out|50[234]/i.test(msg)
+  )
+    return "network";
+  return "other";
 }
 
 function Matching() {
@@ -157,7 +150,9 @@ function Matching() {
   const { leadership } = useNavCtx();
   const qc = useQueryClient();
 
-  const reqs = useQuery(requisitionsQuery);
+  // A role raised after this page loaded must appear in the picker (TC-22):
+  // refetch on focus and whenever the picker opens.
+  const reqs = useQuery({ ...requisitionsQuery, refetchOnWindowFocus: true });
   const apps = useQuery(applicationsQuery);
   const cands = useQuery(candidatesQuery);
   const scores = useQuery(matchScoresQuery);
@@ -197,6 +192,30 @@ function Matching() {
   const [expMin, setExpMin] = useState("");
   const [expMax, setExpMax] = useState("");
   const [skillFilter, setSkillFilter] = useState<string[]>([]);
+  const [showAllPool, setShowAllPool] = useState(false);
+  const [savingWeights, setSavingWeights] = useState(false);
+  /** How the last bulk run stopped early, if it did (kept on screen, not only a toast). */
+  const [runStop, setRunStop] = useState<{ kind: "auth" | "network"; message: string } | null>(
+    null,
+  );
+
+  /**
+   * Applications of this role a scoring run holds right now — another person's
+   * run, or this page's own run from before the person left (TC-14). Polled
+   * every 5 s only while there are some.
+   */
+  const checkScoring = useServerFn(scoringInProgress);
+  const inProgress = useQuery({
+    queryKey: ["scoring-in-progress", activeId],
+    queryFn: () => checkScoring({ data: { requisitionId: activeId } }),
+    enabled: Boolean(activeId),
+    staleTime: 0,
+    retry: false,
+    refetchInterval: (q) => ((q.state.data?.count ?? 0) > 0 ? 5000 : false),
+  });
+  // While this page runs, the claims it holds are its own.
+  const scoringElsewhere = bulk || running ? 0 : (inProgress.data?.count ?? 0);
+  const roleClosed = requisition?.status === "closed";
 
   function toggleSelected(applicationId: string, on: boolean) {
     setSelected((prev) =>
@@ -374,22 +393,49 @@ function Matching() {
     }));
   }, [cands.data, pipeline, requisition, evidence.data]);
 
+  /** The experience band chosen in the pool panel, in years. */
+  const expBand = useMemo((): [number, number] => {
+    if (expMode === "jd" && requisition)
+      return [requisition.experience_min, requisition.experience_max];
+    if (expMode === "custom")
+      return [expMin === "" ? 0 : Number(expMin), expMax === "" ? Infinity : Number(expMax)];
+    return [0, Infinity];
+  }, [expMode, expMin, expMax, requisition]);
+
   /**
-   * The pipeline narrowed to the pool panel's filter — one filter, one view. A ranked
-   * role uses the ranking (the same people the panel counts as "already in pipeline");
-   * an unranked one falls back to each person's match score.
+   * The pipeline narrowed to the pool panel's fit and experience filters — one
+   * filter, one view. Ranked or not, the fit floor is read from the match score
+   * each row shows (live, else saved), so the rows, their chips and the header
+   * counters agree (TC-3, TC-16). The name/skill filters narrow the pool only.
    */
   const shownPipeline = useMemo(() => {
     const floor = Number(minFit) || 0;
-    if (!floor) return pipeline;
-    if (evidence.data?.run) {
-      const inRanking = new Set((evidence.data.rows ?? []).map((r) => r.candidateId));
-      return pipeline.filter((row) => inRanking.has(row.app.candidate_id));
-    }
-    return pipeline.filter(
-      (row) => (row.live?.overall_score ?? row.stored?.overall_score ?? -1) >= floor,
-    );
-  }, [pipeline, minFit, evidence.data]);
+    const [lo, hi] = expBand;
+    return pipeline.filter((row) => {
+      if (floor && (row.live?.overall_score ?? row.stored?.overall_score ?? -1) < floor)
+        return false;
+      if (lo === 0 && hi === Infinity) return true;
+      const years = Number(row.candidate?.experience_years) || 0;
+      return years >= lo && years <= hi;
+    });
+  }, [pipeline, minFit, expBand]);
+
+  /**
+   * The applicants' own match scores (the "In pipeline" list). The pool funnel
+   * counts the role's ranking, which only exists once the role is approved and
+   * ranked; these count what was scored here, so the two never look like one
+   * number that disagrees (recruiter test TC-31).
+   */
+  const pipelineCounts = useMemo(() => {
+    const scores = pipeline
+      .map((row) => row.live?.overall_score ?? row.stored?.overall_score)
+      .filter((v): v is number => typeof v === "number");
+    return {
+      scored: scores.length,
+      probable: scores.filter((v) => v >= 60).length,
+      strong: scores.filter((v) => v >= 75).length,
+    };
+  }, [pipeline]);
 
   /** Probable people (at this floor) already in the role's pipeline. */
   const inPipeline = useMemo(() => {
@@ -419,15 +465,10 @@ function Matching() {
   }, [requisition, evidence.data]);
 
   /** Only the probable CVs: above the fit floor, optionally narrowed by a keyword. */
-  const suggestedPool = useMemo(() => {
+  const poolMatches = useMemo(() => {
     const q = poolQuery.trim().toLowerCase();
     const floor = Number(minFit) || 0;
-    const [lo, hi] =
-      expMode === "jd" && requisition
-        ? [requisition.experience_min, requisition.experience_max]
-        : expMode === "custom"
-          ? [expMin === "" ? 0 : Number(expMin), expMax === "" ? Infinity : Number(expMax)]
-          : [0, Infinity];
+    const [lo, hi] = expBand;
     return poolRanked
       .filter((row) => Boolean(evidence.data?.run) || row.fit >= floor)
       .filter((row) => {
@@ -450,30 +491,34 @@ function Matching() {
               .toLowerCase()
               .includes(q)
           : true,
-      )
-      .slice(0, 50);
-  }, [
-    poolRanked,
-    poolQuery,
-    minFit,
-    expMode,
-    expMin,
-    expMax,
-    skillFilter,
-    requisition,
-    poolSkills,
-  ]);
+      );
+  }, [poolRanked, poolQuery, minFit, expBand, skillFilter, poolSkills, evidence.data]);
+  /** The list shows the first POOL_PAGE until "Show all"; the counter counts everyone. */
+  const suggestedPool = showAllPool ? poolMatches : poolMatches.slice(0, POOL_PAGE);
+  /** "Add top N" adds exactly this many: the label and the confirmation use it. */
+  const topN = Math.min(10, poolMatches.length);
 
-  async function addFromTalentPool(candidateIds: string[]) {
+  async function addFromTalentPool(candidateIds: string[], opts: { confirm?: boolean } = {}) {
     if (!requisition || candidateIds.length === 0) return;
+    const n = candidateIds.length;
+    if (
+      opts.confirm &&
+      !window.confirm(
+        `Add ${n} candidate${n === 1 ? "" : "s"} to this role's pipeline? Nothing is sent to them.`,
+      )
+    )
+      return;
     setAddingFromPool(true);
     try {
-      await addApplicationsToRequisition({
+      const out = await addApplicationsToRequisition({
         data: { requisitionId: requisition.id, candidateIds, source: "talent_pool" },
       });
       await qc.invalidateQueries({ queryKey: ["applications"] });
+      // Report what the server added, not what was asked for (TC-17).
+      const skipped = n - out.added;
       toast.success(
-        `${candidateIds.length} candidate${candidateIds.length === 1 ? "" : "s"} added to the pipeline`,
+        `${out.added} candidate${out.added === 1 ? "" : "s"} added to the pipeline` +
+          (skipped > 0 ? ` · ${skipped} already there` : ""),
       );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not add candidates");
@@ -544,18 +589,18 @@ function Matching() {
       setResults((prev) => ({ ...prev, [applicationId]: result }));
       setExpanded(applicationId);
 
-      // A kept score that is already the one on record has nothing new to save
-      // (saving would also drop a recruiter override on it).
-      if (!result.current)
-        await persistMatchResult({
-          data: {
-            applicationId,
-            inputHash: result.fingerprint,
-            autoShortlist: result.recommendation === "select" && row.app.stage === "applied",
-            socialSignals: socialInput(result),
-            score: scoreInput(result),
-          },
-        });
+      // A kept score that is already the one on record has nothing new to save.
+      const saved = result.current
+        ? null
+        : await persistMatchResult({
+            data: persistDataFor(applicationId, result, result.fingerprint, {
+              freshSocialOnly: false,
+            }),
+          });
+      if (saved?.overrideKept)
+        toast.info(
+          `${row.candidate.full_name}: the recruiter override was kept from the previous score — review it.`,
+        );
 
       qc.invalidateQueries({ queryKey: ["match_scores"] });
       qc.invalidateQueries({ queryKey: ["social_profiles"] });
@@ -569,6 +614,7 @@ function Matching() {
       toast.error(e instanceof Error ? e.message : "Matching failed");
     } finally {
       setRunning(null);
+      void qc.invalidateQueries({ queryKey: ["scoring-in-progress", activeId] });
     }
   }
 
@@ -614,23 +660,6 @@ function Matching() {
       }));
   }
 
-  async function persistResult(
-    applicationId: string,
-    stage: string,
-    result: MatchWire,
-    inputHash: string,
-  ) {
-    await persistMatchResult({
-      data: {
-        applicationId,
-        inputHash,
-        autoShortlist: result.recommendation === "select" && stage === "applied",
-        socialSignals: result.social.cached ? undefined : socialInput(result),
-        score: scoreInput(result),
-      },
-    });
-  }
-
   /** One JD vs many CVs: bounded concurrency, cached social signals, per-row error isolation. */
   async function scoreAll(applicationIds?: string[]) {
     if (!requisition) return;
@@ -652,99 +681,171 @@ function Matching() {
       return;
     }
 
+    setRunStop(null);
     setBulk({ done: 0, total: targets.length });
+    const jdInput = {
+      title: requisition.title,
+      mustHave: jd?.must_have?.length ? jd.must_have : requisition.must_have_skills,
+      goodToHave: jd?.good_to_have?.length ? jd.good_to_have : requisition.good_to_have_skills,
+      responsibilities: jd?.responsibilities ?? requisition.responsibilities,
+      education: requisition.education_requirement,
+      experienceMin: requisition.experience_min,
+      experienceMax: requisition.experience_max,
+      jdText: jd?.full_text ?? null,
+      constraints: {
+        ctcBandMin: requisition.ctc_band_min ? Number(requisition.ctc_band_min) : null,
+        ctcBandMax: requisition.ctc_band_max ? Number(requisition.ctc_band_max) : null,
+        maxNoticePeriodDays: requisition.max_notice_period_days,
+        locations: requisition.location ? [requisition.location] : null,
+        workAuthorizationRequired: requisition.work_authorization_required,
+      },
+    };
+    // The server scores AND saves each row; the page sends the pipeline a few
+    // rows at a time so "Scoring k/N" moves and no request nears the gateway
+    // timeout, whatever the pipeline's size. A stop part-way loses nothing:
+    // every finished row is already saved, so a re-run only does the rest.
+    const total = targets.length;
+    let saved = 0;
+    let kept = 0;
+    let failures = 0;
+    let busy = 0;
+    let overridesKept = 0;
+    let stopped: "auth" | "network" | null = null;
     try {
-      const fullTexts = new Map<string, string | null>();
-      for (const r of targets)
-        fullTexts.set(r.candidate!.id, await fullResumeText(r.candidate!.id));
-      const rows = await runPipeline({
-        data: {
-          jd: {
-            title: requisition.title,
-            mustHave: jd?.must_have?.length ? jd.must_have : requisition.must_have_skills,
-            goodToHave: jd?.good_to_have?.length
-              ? jd.good_to_have
-              : requisition.good_to_have_skills,
-            responsibilities: jd?.responsibilities ?? requisition.responsibilities,
-            education: requisition.education_requirement,
-            experienceMin: requisition.experience_min,
-            experienceMax: requisition.experience_max,
-            jdText: jd?.full_text ?? null,
-            constraints: {
-              ctcBandMin: requisition.ctc_band_min ? Number(requisition.ctc_band_min) : null,
-              ctcBandMax: requisition.ctc_band_max ? Number(requisition.ctc_band_max) : null,
-              maxNoticePeriodDays: requisition.max_notice_period_days,
-              locations: requisition.location ? [requisition.location] : null,
-              workAuthorizationRequired: requisition.work_authorization_required,
-            },
-          },
-          weights: effWeights,
-          // The server loads the dimensions' text itself (org-scoped); only weights travel.
-          requisitionId: requisition.id,
-          customWeights: Object.fromEntries(customDimensions.map((d) => [d.key, d.weight])),
-          includeSocial: socialOn,
-          concurrency: 3,
-          rows: targets.map((r) => ({
-            applicationId: r.app.id,
-            candidate: {
-              name: r.candidate!.full_name,
-              skills: r.candidate!.skills,
-              experienceYears: Number(r.candidate!.experience_years),
-              education: r.candidate!.education,
-              resumeText: fullTexts.get(r.candidate!.id) ?? r.candidate!.resume_text,
-              linkedinUrl: r.candidate!.linkedin_url,
-              githubUrl: r.candidate!.github_url,
-              websiteUrl: r.candidate!.website_url,
-              xUrl: r.candidate!.x_url,
-              noticePeriodDays: r.candidate!.notice_period_days,
-              currentCtc: r.candidate!.current_ctc ? Number(r.candidate!.current_ctc) : null,
-              expectedCtc: r.candidate!.expected_ctc ? Number(r.candidate!.expected_ctc) : null,
-              location: r.candidate!.location,
-              preferredLocations: r.candidate!.preferred_locations ?? null,
-              willingToRelocate: r.candidate!.willing_to_relocate,
-              workAuthorization: r.candidate!.work_authorization,
-              cachedSocial: socialOn ? cachedSocialFor(r.candidate!.id) : [],
-            },
-          })),
-        },
-      });
-
-      let failures = 0;
-      let kept = 0;
-      for (const row of rows) {
-        const target = targets.find((t) => t.app.id === row.applicationId);
-        if (!row.ok || !target?.candidate) {
-          failures += 1;
-          continue;
-        }
-        if (row.reused) kept += 1;
-        setResults((prev) => ({ ...prev, [row.applicationId]: row.result }));
+      for (let i = 0; i < targets.length; i += SCORE_CHUNK_SIZE) {
+        const chunk = targets.slice(i, i + SCORE_CHUNK_SIZE);
+        let rows: PipelineRowResult[];
         try {
-          // Unchanged and already on record: nothing new to save.
-          if (!row.current)
-            await persistResult(row.applicationId, target.app.stage, row.result, row.fingerprint);
-        } catch {
-          failures += 1;
+          const fullTexts = new Map<string, string | null>();
+          for (const r of chunk)
+            fullTexts.set(r.candidate!.id, await fullResumeText(r.candidate!.id));
+          rows = await runPipeline({
+            data: {
+              jd: jdInput,
+              weights: effWeights,
+              // The server loads the dimensions' text itself (org-scoped); only weights travel.
+              requisitionId: requisition.id,
+              customWeights: Object.fromEntries(customDimensions.map((d) => [d.key, d.weight])),
+              includeSocial: socialOn,
+              concurrency: 3,
+              rows: chunk.map((r) => ({
+                applicationId: r.app.id,
+                candidate: {
+                  name: r.candidate!.full_name,
+                  skills: r.candidate!.skills,
+                  experienceYears: Number(r.candidate!.experience_years),
+                  education: r.candidate!.education,
+                  resumeText: fullTexts.get(r.candidate!.id) ?? r.candidate!.resume_text,
+                  linkedinUrl: r.candidate!.linkedin_url,
+                  githubUrl: r.candidate!.github_url,
+                  websiteUrl: r.candidate!.website_url,
+                  xUrl: r.candidate!.x_url,
+                  noticePeriodDays: r.candidate!.notice_period_days,
+                  currentCtc: r.candidate!.current_ctc ? Number(r.candidate!.current_ctc) : null,
+                  expectedCtc: r.candidate!.expected_ctc ? Number(r.candidate!.expected_ctc) : null,
+                  location: r.candidate!.location,
+                  preferredLocations: r.candidate!.preferred_locations ?? null,
+                  willingToRelocate: r.candidate!.willing_to_relocate,
+                  workAuthorization: r.candidate!.work_authorization,
+                  cachedSocial: socialOn ? cachedSocialFor(r.candidate!.id) : [],
+                },
+              })),
+            },
+          });
+        } catch (e) {
+          const kind = runFailure(e);
+          if (kind === "other") throw e;
+          stopped = kind;
+          break;
         }
-        setBulk((b) => (b ? { ...b, done: b.done + 1 } : b));
+        for (const row of rows) {
+          if (!row.ok) {
+            if (row.busy) busy += 1;
+            else failures += 1;
+            continue;
+          }
+          saved += 1;
+          if (row.reused) kept += 1;
+          if (row.overrideKept) overridesKept += 1;
+          setResults((prev) => ({ ...prev, [row.applicationId]: row.result }));
+        }
+        setBulk((b) => (b ? { ...b, done: Math.min(total, i + chunk.length) } : b));
+        // Show each chunk's saved scores as they land.
+        void qc.invalidateQueries({ queryKey: ["match_scores"] });
       }
 
       qc.invalidateQueries({ queryKey: ["match_scores"] });
       qc.invalidateQueries({ queryKey: ["social_profiles"] });
       qc.invalidateQueries({ queryKey: ["applications"] });
-      if (failures)
-        toast.warning(`Scored ${rows.length - failures} of ${rows.length} — ${failures} failed.`);
+      const busyNote = busy ? ` ${busy} are being scored by another run.` : "";
+      const overrideNote = overridesKept
+        ? ` ${overridesKept} recruiter override${overridesKept === 1 ? " was" : "s were"} kept from the previous score — review ${overridesKept === 1 ? "it" : "them"}.`
+        : "";
+      if (stopped === "auth") {
+        const message = `Your session expired — sign in again; ${saved} of ${total} were saved.`;
+        setRunStop({ kind: "auth", message });
+        toast.error(message, {
+          action: { label: "Sign in", onClick: () => window.location.assign("/") },
+        });
+      } else if (stopped === "network") {
+        const message = `Connection lost — ${saved} of ${total} were scored and saved; run again to finish the rest.`;
+        setRunStop({ kind: "network", message });
+        toast.error(message);
+      } else if (failures)
+        toast.warning(
+          `Scored and saved ${saved} of ${total} — ${failures} failed.${busyNote}${overrideNote}`,
+        );
+      else if (busy) toast.info(`Scored and saved ${saved} of ${total}.${busyNote}${overrideNote}`);
       else
         toast.success(
-          `Scored ${rows.length} candidate${rows.length === 1 ? "" : "s"} against this JD.` +
+          `Scored ${saved} candidate${saved === 1 ? "" : "s"} against this JD.` +
             (kept
               ? ` ${kept} had nothing changed since their last score and kept it (same JD, CV and weights).`
-              : ""),
+              : "") +
+            overrideNote,
         );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Pipeline run failed");
+      const why = e instanceof Error ? e.message : "Pipeline run failed";
+      toast.error(saved ? `${why} — ${saved} of ${total} were scored and saved.` : why);
     } finally {
       setBulk(null);
+      void qc.invalidateQueries({ queryKey: ["scoring-in-progress", activeId] });
+    }
+  }
+
+  /**
+   * Keep this page's weights as the requisition's own. The server decides who
+   * may change them and that they total 100; its refusal is shown as it is.
+   */
+  async function saveAsRequisitionWeights() {
+    if (!requisition) return;
+    setSavingWeights(true);
+    try {
+      const out = await saveRequisitionWeights({
+        data: {
+          id: requisition.id,
+          weights: effWeights,
+          custom: customDimensions.map((d) => ({
+            key: d.key,
+            label: d.label,
+            hint: d.hint,
+            weight: d.weight,
+          })),
+        },
+      });
+      toast.success(
+        out.status === "approved" && out.changed
+          ? "Saved as this requisition's weights. Its pool ranking shows as outdated until it is re-ranked."
+          : "Saved as this requisition's weights.",
+      );
+      // The page now reads the saved weights from the requisition list.
+      await qc.invalidateQueries({ queryKey: ["requisitions"] });
+      await qc.invalidateQueries({ queryKey: ["requisition", requisition.id] });
+      setWeights(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save the weights");
+    } finally {
+      setSavingWeights(false);
     }
   }
 
@@ -837,7 +938,7 @@ function Matching() {
               <Button
                 variant="outline"
                 onClick={() => scoreAll(selected)}
-                disabled={Boolean(running) || Boolean(bulk)}
+                disabled={Boolean(running) || Boolean(bulk) || scoringElsewhere > 0}
               >
                 {bulk ? <Loader2 className="size-4 animate-spin" /> : <Target className="size-4" />}
                 Score selected ({selected.length})
@@ -845,7 +946,9 @@ function Matching() {
             )}
             <Button
               onClick={() => scoreAll()}
-              disabled={Boolean(running) || Boolean(bulk) || pipeline.length === 0}
+              disabled={
+                Boolean(running) || Boolean(bulk) || scoringElsewhere > 0 || pipeline.length === 0
+              }
             >
               {bulk ? <Loader2 className="size-4 animate-spin" /> : <Target className="size-4" />}
               {bulk ? `Scoring ${bulk.done}/${bulk.total}` : "Score whole pipeline"}
@@ -854,11 +957,36 @@ function Matching() {
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
+      {scoringElsewhere > 0 ? (
+        <p className="mb-4 flex items-center gap-2 rounded-md border border-border bg-muted/40 p-3 text-sm">
+          <Loader2 className="size-4 animate-spin" />
+          Scoring is in progress for {scoringElsewhere} applicant
+          {scoringElsewhere === 1 ? "" : "s"} (started by another run or before you left). Score
+          buttons come back when it finishes.
+        </p>
+      ) : null}
+      {runStop ? (
+        <p className="mb-4 rounded-md border border-border bg-muted/40 p-3 text-sm">
+          {runStop.message}{" "}
+          {runStop.kind === "auth" ? (
+            <a href="/" className="font-medium text-primary underline">
+              Sign in
+            </a>
+          ) : null}
+        </p>
+      ) : null}
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
         <aside className="space-y-6">
           <section className="panel p-5">
             <Label className="mb-1.5 block text-xs text-muted-foreground">Requisition</Label>
-            <Select value={activeId} onValueChange={(v) => navigate({ search: { req: v } })}>
+            <Select
+              value={activeId}
+              onValueChange={(v) => navigate({ search: { req: v } })}
+              onOpenChange={(open) => {
+                if (open) void reqs.refetch();
+              }}
+            >
               <SelectTrigger>
                 <SelectValue placeholder="Select requisition" />
               </SelectTrigger>
@@ -903,7 +1031,14 @@ function Matching() {
 
           <section className="panel p-5">
             <h2 className="font-semibold">Probable CVs from the pool</h2>
-            {evidence.data ? (
+            {evidence.data && !evidence.data.run ? (
+              <p className="mt-3 rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">
+                {requisition?.status === "approved"
+                  ? "Not ranked yet: the pool ranking for this role has not run, so its counters are empty."
+                  : "Not ranked yet: the pool ranking runs once this role is approved, so its counters are empty."}{" "}
+                Applicants scored here are counted under In pipeline.
+              </p>
+            ) : evidence.data ? (
               <div className="mt-3 space-y-2">
                 <MatchFunnelStatus
                   funnel={evidence.data.funnel}
@@ -996,7 +1131,7 @@ function Matching() {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="start"
-                      className="max-h-80 w-[22rem] overflow-y-auto"
+                      className="max-h-80 w-[min(22rem,calc(100vw-2rem))] overflow-y-auto"
                     >
                       {poolSkills.map((skill) => (
                         <DropdownMenuCheckboxItem
@@ -1024,27 +1159,35 @@ function Matching() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 ) : null}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="num text-xs text-muted-foreground">
-                    {suggestedPool.length} to add
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="num min-w-0 text-xs text-muted-foreground">
+                    {poolMatches.length} to add
                     {inPipeline ? ` · ${inPipeline} already in pipeline` : ""}
                   </span>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() =>
-                      addFromTalentPool(suggestedPool.slice(0, 10).map((row) => row.candidate.id))
+                      addFromTalentPool(
+                        poolMatches.slice(0, topN).map((row) => row.candidate.id),
+                        { confirm: true },
+                      )
                     }
-                    disabled={addingFromPool || suggestedPool.length === 0}
+                    disabled={addingFromPool || topN === 0 || roleClosed}
                   >
                     {addingFromPool ? (
                       <Loader2 className="size-4 animate-spin" />
                     ) : (
                       <UserPlus className="size-4" />
                     )}
-                    Add top {Math.min(10, suggestedPool.length)}
+                    Add top {topN}
                   </Button>
                 </div>
+                {roleClosed ? (
+                  <p className="text-xs text-muted-foreground">
+                    This role is closed, so no one can be added. Reopen it to add candidates.
+                  </p>
+                ) : null}
                 {suggestedPool.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
                     Nobody matches these filters. Loosen them, or source externally below.
@@ -1059,13 +1202,17 @@ function Matching() {
                             {row.candidate.full_name}
                           </div>
                           <div className="num truncate text-xs text-muted-foreground">
-                            {!row.reviewed
-                              ? "not yet checked"
-                              : row.mustTotal
-                                ? `${row.mustHits.length}/${row.mustTotal} must-haves`
-                                : "checked"}{" "}
-                            · {row.candidate.experience_years} yrs
-                            {row.candidate.location ? ` · ${row.candidate.location}` : ""}
+                            {metaLine([
+                              !row.reviewed
+                                ? "not yet checked"
+                                : row.mustTotal
+                                  ? `${row.mustHits.length}/${row.mustTotal} must-haves`
+                                  : "checked",
+                              row.candidate.experience_years != null
+                                ? `${row.candidate.experience_years} yrs`
+                                : null,
+                              row.candidate.location,
+                            ])}
                           </div>
                         </div>
                         <Button
@@ -1073,7 +1220,7 @@ function Matching() {
                           size="sm"
                           aria-label={`Add ${row.candidate.full_name} to pipeline`}
                           onClick={() => addFromTalentPool([row.candidate.id])}
-                          disabled={addingFromPool}
+                          disabled={addingFromPool || roleClosed}
                         >
                           <UserPlus className="size-4" />
                         </Button>
@@ -1081,6 +1228,16 @@ function Matching() {
                     ))}
                   </ul>
                 )}
+                {poolMatches.length > POOL_PAGE ? (
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span className="num">
+                      Showing {suggestedPool.length} of {poolMatches.length}
+                    </span>
+                    <Button variant="ghost" size="sm" onClick={() => setShowAllPool((v) => !v)}>
+                      {showAllPool ? `Show first ${POOL_PAGE}` : "Show all"}
+                    </Button>
+                  </div>
+                ) : null}
               </div>
             )}
 
@@ -1121,7 +1278,11 @@ function Matching() {
           </section>
 
           <section className="panel p-5">
-            <h2 className="mb-3 font-semibold">Scoring weights</h2>
+            <h2 className="mb-1 font-semibold">Scoring weights</h2>
+            <p className="mb-3 text-xs text-muted-foreground">
+              These weights apply to scoring runs on this page only; the requisition keeps its saved
+              weights.
+            </p>
             <div className="space-y-4">
               <WeightGrid
                 rows={weightRows.map(({ key, label }) => ({
@@ -1146,12 +1307,23 @@ function Matching() {
                         Reset
                       </Button>
                     ) : null}
+                    {edited && requisition ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={saveAsRequisitionWeights}
+                        disabled={savingWeights || weightTotal !== 100}
+                      >
+                        {savingWeights ? <Loader2 className="size-4 animate-spin" /> : null}
+                        Save as this requisition's weights
+                      </Button>
+                    ) : null}
                   </>
                 }
               />
 
               {(allWeights["social"] ?? 0) > 0 ? (
-                <div className="flex items-center justify-between border-t border-border pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
                   <div>
                     <div className="text-sm">Live social profiling</div>
                     <p className="text-xs text-muted-foreground">
@@ -1180,7 +1352,19 @@ function Matching() {
                     ? pipeline.length
                     : `${shownPipeline.length} of ${pipeline.length}`}
                 </span>
+                {pipelineCounts.scored ? (
+                  <span className="num ml-2 text-xs font-normal text-muted-foreground">
+                    · {pipelineCounts.scored} scored · {pipelineCounts.probable} probable 60+ ·{" "}
+                    {pipelineCounts.strong} strong 75+
+                  </span>
+                ) : null}
               </h2>
+              {shownPipeline.length !== pipeline.length ? (
+                <p className="text-xs text-muted-foreground">
+                  Filtered by the pool panel's fit floor (match score shown on each row) and
+                  experience band; the name and skill filters narrow the pool only.
+                </p>
+              ) : null}
               {shownPipeline.map(({ app, candidate, stored, live }) => {
                 const result = live;
                 const overall = result?.overall_score ?? stored?.overall_score;
@@ -1220,12 +1404,12 @@ function Matching() {
                           ) : null}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => score(app.id)}
-                          disabled={running === app.id}
+                          disabled={running === app.id || Boolean(bulk) || scoringElsewhere > 0}
                         >
                           {running === app.id ? <Loader2 className="size-4 animate-spin" /> : null}
                           {overall === undefined ? "Run match" : "Re-score"}
@@ -1542,8 +1726,13 @@ function Matching() {
                                   {stored.override_reason ? ` — ${stored.override_reason}` : ""}
                                 </p>
                               ) : null}
+                              {stored?.recruiter_override && stored.override_kept ? (
+                                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                                  Override kept from the previous score — review it.
+                                </p>
+                              ) : null}
                             </div>
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               {(["select", "hold", "reject"] as const).map((v) => (
                                 <Button
                                   key={v}

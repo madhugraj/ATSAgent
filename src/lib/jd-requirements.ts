@@ -433,3 +433,8 @@ export function titleSimilarity(a: string, b: string): number {
   return hit / (x.size + y.size - hit);
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+/** The file name a JD pasted as text is imported under (same path as an uploaded file). */
+export const PASTED_JD_FILE = "pasted.txt";
+/** The most JD text one import takes (the import server function's limit). */
+export const JD_TEXT_MAX = 200_000;
