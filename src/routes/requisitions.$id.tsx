@@ -3,7 +3,7 @@ import { jdIncompleteReason } from "@/lib/jd-quality";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { placeLabel } from "@/lib/work-mode";
 import { errorToastMessage } from "@/lib/errors";
-import { PAY_HIDDEN_NOTE, payHidden } from "@/lib/pay-visibility";
+import { budgetLabel, PAY_HIDDEN_NOTE, payHidden } from "@/lib/pay-visibility";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
@@ -805,7 +805,7 @@ function RequisitionDetail() {
       <PageHeader
         eyebrow={r.code}
         title={r.title}
-        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${r.experience_min}–${r.experience_max} yrs · ${payHidden(r) ? PAY_HIDDEN_NOTE : money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)}`}
+        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${r.experience_min}–${r.experience_max} yrs · ${payHidden(r) ? PAY_HIDDEN_NOTE : budgetLabel(r, (n) => money(n, (r as { pay_currency?: string }).pay_currency)).replace(/^Not set$/, "Budget not set")}`}
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={r.status} />

@@ -62,6 +62,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { metaLine } from "@/lib/meta-line";
+import { PAY_HIDDEN_NOTE, budgetLabel, payHidden } from "@/lib/pay-visibility";
 import {
   REQUISITION_SORTS,
   listRequisitionPage,
@@ -922,8 +923,13 @@ function Requisitions() {
                     </div>
                     <div>
                       <dt className="text-xs text-muted-foreground">Budget</dt>
-                      <dd className="font-semibold">
-                        {money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)}
+                      <dd
+                        className={`font-semibold ${payHidden(r) ? "text-muted-foreground" : ""}`}
+                        title={payHidden(r) ? PAY_HIDDEN_NOTE : undefined}
+                      >
+                        {budgetLabel(r, (n) =>
+                          money(n, (r as { pay_currency?: string }).pay_currency),
+                        )}
                       </dd>
                     </div>
                   </dl>
