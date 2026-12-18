@@ -93,10 +93,17 @@ async function withWordHits(
   const k = typedAbbreviation(phrase)
     ? { asked: phrase, concept: null, exact: [phrase], texts: [] }
     : { asked: phrase, concept: null, exact: [], texts: [phrase] };
-  const rows = await db
-    .select({ id: candidates.id })
-    .from(candidates)
-    .where(and(eq(candidates.orgId, orgId), isNull(candidates.mergedIntoId), keywordSql(k)));
+  let rows: { id: string }[];
+  try {
+    rows = await db
+      .select({ id: candidates.id })
+      .from(candidates)
+      .where(and(eq(candidates.orgId, orgId), isNull(candidates.mergedIntoId), keywordSql(k)));
+  } catch (e) {
+    // The word scan is extra recall: when it fails, the meaning hits stand.
+    log.warn("pool_search.word_hits_failed", { org_id: orgId, error: e as Error });
+    return relevance;
+  }
   if (!rows.length) return relevance;
   const out = new Map(relevance);
   for (const { id } of rows) if (!out.has(id)) out.set(id, WORD_ONLY_RELEVANCE);

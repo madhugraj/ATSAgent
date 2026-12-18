@@ -1786,7 +1786,7 @@ const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * .net) is bounded by "not a letter or digit" instead.
  */
 const wholeWord = (s: string) =>
-  `${/^\w/.test(s) ? "\\m" : "(^|[^[:alnum:]_])"}${reEscape(s)}${/\w$/.test(s) ? "\\M" : "($|[^[:alnum:]_])"}`;
+  `${/^\w/.test(s) ? "\\m" : "(^|[^[:alnum:]_])"}${reEscape(s).replace(/'/g, "['‘’]")}${/\w$/.test(s) ? "\\M" : "($|[^[:alnum:]_])"}`;
 
 /**
  * Search reads the concept index alongside words (a hit either way). On by
@@ -1806,14 +1806,19 @@ export function keywordSql(k: Keyword) {
           sql`exists (select 1 from candidate_concepts cc where cc.candidate_id = ${candidates.id} and cc.org_id = ${candidates.orgId} and cc.source <> 'competency' and cc.concept_id = any(${`{${k.concepts.join(",")}}`}::uuid[]))`,
         ]
       : []),
-    ...k.exact.map(
-      (a) =>
-        sql`(${candidates.resumeText} ~ ${wholeWord(a)} or exists (select 1 from unnest(${candidates.skills}) s where s ~ ${wholeWord(a)}))`,
-    ),
-    ...k.texts.map(
-      (t) =>
-        sql`(${candidates.resumeText} ~* ${wholeWord(t)} or exists (select 1 from unnest(${candidates.skills}) s where s ~* ${wholeWord(t)}))`,
-    ),
+    ...k.exact
+      .filter(Boolean)
+      .map(
+        (a) =>
+          sql`(${candidates.resumeText} ~ ${wholeWord(a)} or exists (select 1 from unnest(${candidates.skills}) s where s ~ ${wholeWord(a)}))`,
+      ),
+    // A keyword of quote marks only reads as nothing, and nothing matches no CV.
+    ...k.texts
+      .filter(Boolean)
+      .map(
+        (t) =>
+          sql`(${candidates.resumeText} ~* ${wholeWord(t)} or exists (select 1 from unnest(${candidates.skills}) s where s ~* ${wholeWord(t)}))`,
+      ),
   ];
   return parts.length ? sql`(${sql.join(parts, sql` or `)})` : sql`false`;
 }

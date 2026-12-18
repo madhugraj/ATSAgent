@@ -273,6 +273,15 @@ export function hasWords(text: string | null | undefined, query: string[]): bool
   return false;
 }
 
+/** Every query word starts some word of the name, in order ("sri ra" → Srinivas Rao). */
+export function namePrefix(name: string | null | undefined, query: string[]): boolean {
+  if (!name || !query.length) return false;
+  const w = wordsOf(name);
+  for (let i = 0; i + query.length <= w.length; i++)
+    if (query.every((q, j) => w[i + j]!.startsWith(q))) return true;
+  return false;
+}
+
 export function filterPoolRows(
   rows: PoolRow[],
   f: PoolFilters,
@@ -296,6 +305,9 @@ export function filterPoolRows(
   // skills were read by thesaurus and meaning on the server.
   const fieldWords = (c: PoolCandidate) =>
     hasWords(c.full_name, qWords) ||
+    // The start of a name ("Sri" for Srinivas) still finds the person when a
+    // CV elsewhere has the word "Sri" and the search ran by meaning.
+    namePrefix(c.full_name, qWords) ||
     // A skill on the profile counts even before the CV has been read into the
     // search index (a manual add, an extraction still queued), as Aditi counts it.
     (c.skills ?? []).some((s) => hasWords(s, qWords)) ||

@@ -38,9 +38,9 @@ export async function candidateProfiles(orgId: string, refs: string[]) {
                   ${`{${wanted.map((w) => `"${w.digits ?? ""}"`).join(",")}}`}::text[])
            with ordinality as w(exact, digits, i)
       join candidates c on c.org_id = ${orgId}::uuid and c.merged_into_id is null
-        and (lower(c.full_name) = lower(w.exact)
+        and (lower(translate(c.full_name, '‘’', '''''')) = lower(w.exact)
           or (w.digits <> '' and c.full_name ~ ('(^|\\D)' || w.digits || '$')))
-      order by w.i, (lower(c.full_name) = lower(w.exact)) desc`),
+      order by w.i, (lower(translate(c.full_name, '‘’', '''''')) = lower(w.exact)) desc`),
   );
   // A part of a name ("Ravi", "kumar") finds the one candidate whose name has
   // those words; when several do, none is guessed (it stays not found).
@@ -59,7 +59,8 @@ export async function candidateProfiles(orgId: string, refs: string[]) {
         where c.org_id = ${orgId}::uuid and c.merged_into_id is null
           and ${sql.join(
             words.map(
-              (x) => sql`(' ' || lower(c.full_name) || ' ') like ${`% ${escapeLike(x)} %`}`,
+              (x) =>
+                sql`(' ' || lower(translate(c.full_name, '‘’', '''''')) || ' ') like ${`% ${escapeLike(x)} %`}`,
             ),
             sql` and `,
           )}

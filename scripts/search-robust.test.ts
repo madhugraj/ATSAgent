@@ -94,6 +94,19 @@ describe("talent pool box", () => {
     expect(found("java", ["c"])).toEqual(["a", "c"]);
     expect(found("c++", ["x"])).toEqual(["c"]);
   });
+  test("the start of a name finds the person when the search ran by meaning", () => {
+    const rows = [
+      { candidate: { id: "s", full_name: "Srinivas Rao", skills: [], source: "manual" } },
+      { candidate: { id: "l", full_name: "Lata Menon", skills: [], source: "manual" } },
+    ].map((r) => ({ ...r, apps: [], primary: null, stage: null })) as never[];
+    // A CV mentioning "Sri Lanka" made the meaning search non-empty.
+    const got = filterPoolRows(rows, poolFiltersSchema.parse({ q: "Sri" }), {
+      userId: "u",
+      textIds: new Set(["other"]),
+      textMode: "semantic",
+    }).map((r: { candidate: { id: string } }) => r.candidate.id);
+    expect(got).toEqual(["s"]);
+  });
 });
 
 describe("list filters", () => {
@@ -138,6 +151,12 @@ describe("list filters", () => {
     expect(mentionsSkill(w("SpringBoot microservices"), "Spring Boot")).toBe(true);
     expect(mentionsSkill(w("C++ and C#"), "C#")).toBe(true);
     expect(mentionsSkill(w("C programming"), "C++")).toBe(false);
+    // Dotted names match whole or by their parts.
+    expect(mentionsSkill(w("Built APIs in Node.js and React.js"), "Node")).toBe(true);
+    expect(mentionsSkill(w("Built APIs in Node.js"), "Node.js")).toBe(true);
+    expect(mentionsSkill(w("ASP.NET Core services"), ".NET")).toBe(true);
+    expect(mentionsSkill(w("Wrote Java.Worked at Acme"), "Java")).toBe(true);
+    expect(mentionsSkill(w("Node.js"), "JavaScript")).toBe(false);
   });
   test("no list filter builds one string from several fields", () => {
     for (const f of [
@@ -199,6 +218,7 @@ beforeAll(async () => {
       cv("Ravi Kumar", "Built trading systems in C++ and Java 17.", ["C++", "Java"]),
       cv("Ravi Shankar", "Sales lead.", ["Sales"]),
       cv("Anita Rao", "Front end in JavaScript; .NET services.", ["JavaScript", ".NET"]),
+      cv("Sean O’Brien", "Read O’Reilly books on Go.", ["Go"]),
     ] as never);
 });
 
@@ -225,6 +245,15 @@ describe("Aditi keyword counts on real rows", () => {
   test("c++ and .net are found as whole words", async () => {
     expect(await countFor("c++")).toEqual(["Ravi Kumar"]);
     expect(await countFor(".net")).toEqual(["Anita Rao"]);
+  });
+  test("a keyword of quote marks alone matches no one", async () => {
+    for (const q of ['"', '""', "''", "“”"]) expect(await countFor(q)).toEqual([]);
+  });
+  test("a straight apostrophe finds a curly one in names and CVs", async () => {
+    expect(await countFor("O'Reilly")).toEqual(["Sean O’Brien"]);
+    const p = await candidateProfiles(orgId, ["Sean O'Brien", "o'brien"]);
+    expect(p.profiles).toHaveLength(2);
+    expect(p.notFound).toEqual([]);
   });
   test("part of a name finds the one candidate, and guesses nothing when several match", async () => {
     const one = await candidateProfiles(orgId, ["kumar"]);
@@ -267,6 +296,15 @@ describe("pool box finds the word in a CV the index has not read", () => {
 });
 
 describe("exact lookups are never patterns", () => {
+  test("a partner name of quote marks alone never lists other organisations", () => {
+    const src = readFileSync(
+      new URL("../src/lib/collaboration.functions.ts", import.meta.url),
+      "utf8",
+    );
+    expect(src).toMatch(
+      /const partner = plainSearch\(data\.partnerName\);\s*if \(partner\.length < 2\)/,
+    );
+  });
   test("an underscore in an address does not match another address", async () => {
     await db
       .insert(S.orgMembers)

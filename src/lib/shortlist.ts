@@ -13,12 +13,11 @@ const tokens = (s: string) =>
     .map((w) => w.replace(/\.+$/, ""))
     .filter(Boolean);
 
-/**
- * The skill appears as whole words ("java" is not "javascript"), or written
- * as one word ("Spring Boot" in a CV that says SpringBoot).
- */
-export function mentionsSkill(words: string[], skill: string): boolean {
-  const want = tokens(skill);
+/** The same words with dotted names split ("Node.js" → node js, "ASP.NET" → asp net). */
+const parts = (words: string[]) =>
+  words.flatMap((w) => (w.includes(".") ? w.split(".").filter(Boolean) : [w]));
+
+function inOrder(words: string[], want: string[]): boolean {
   if (!want.length) return false;
   const joined = want.join("");
   for (let i = 0; i < words.length; i++) {
@@ -26,6 +25,17 @@ export function mentionsSkill(words: string[], skill: string): boolean {
     if (want.every((w, j) => words[i + j] === w)) return true;
   }
   return false;
+}
+
+/**
+ * The skill appears as whole words ("java" is not "javascript"), or written
+ * as one word ("Spring Boot" in a CV that says SpringBoot). Dotted names match
+ * whole or by their parts: Node matches Node.js, .NET matches ASP.NET, and
+ * "Java.Worked" (no space after a full stop) still mentions Java.
+ */
+export function mentionsSkill(words: string[], skill: string): boolean {
+  const want = tokens(skill);
+  return inOrder(words, want) || inOrder(parts(words), parts(want));
 }
 
 export type PoolRank = {

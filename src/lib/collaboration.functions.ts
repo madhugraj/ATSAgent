@@ -503,10 +503,12 @@ export const offerPoolShare = createServerFn({ method: "POST" })
     if (!me.isOwner)
       throw new Error("Only an organisation owner can agree to share the talent pool.");
 
+    const partner = plainSearch(data.partnerName);
+    if (partner.length < 2) throw new Error("No active organisation matched that name.");
     const matches = await db
       .select({ id: organizations.id, name: organizations.name })
       .from(organizations)
-      .where(ilike(organizations.name, `%${escapeLike(plainSearch(data.partnerName))}%`))
+      .where(ilike(organizations.name, `%${escapeLike(partner)}%`))
       .limit(5);
     const found = matches.filter((o) => o.id !== me.orgId);
     if (found.length === 0) throw new Error("No active organisation matched that name.");
