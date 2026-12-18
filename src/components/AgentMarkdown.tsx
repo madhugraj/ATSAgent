@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { NAV_GROUPS } from "@/components/nav-config";
 
 /**
  * The markdown agents write in chat — headings, tables, bullet and numbered
@@ -8,8 +9,14 @@ import type { ReactNode } from "react";
  * markdown link to an in-app path ([Agent settings](/agents/settings)) renders
  * as a same-tab link marked `data-internal`, which a host can route itself.
  */
-export function AgentMarkdown({ text }: { text: string }) {
-  return <div className="space-y-2">{blocks(text)}</div>;
+export function AgentMarkdown({
+  text,
+  internalLinksOnly = false,
+}: {
+  text: string;
+  internalLinksOnly?: boolean;
+}) {
+  return <div className="space-y-2">{blocks(text, internalLinksOnly)}</div>;
 }
 
 /* ------------------------------------------------------------ inline */
@@ -17,9 +24,29 @@ export function AgentMarkdown({ text }: { text: string }) {
 const SAFE_URL = /^https?:\/\/[^\s<>"']+$/i;
 /** An app path: one leading slash (never `//host`), plain path and query characters. */
 const APP_PATH = /^\/(?![/\\])[\w\-./?=&%]*$/;
+const ADITI_PAGES = NAV_GROUPS.flatMap((group) => group.items);
+const ADITI_PAGE_PATHS = new Set(ADITI_PAGES.map((item) => item.to));
+const ADITI_SEARCHABLE_PATHS = new Set(
+  ADITI_PAGES.filter((item) => item.search).map((item) => item.to),
+);
+const RECORD_PATH =
+  /^\/(?:candidates|requisitions)\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function appLink(href: string, label: ReactNode, key: string) {
-  if (!APP_PATH.test(href)) return <span key={key}>{label}</span>;
+export function isAllowedCopilotPath(value: string): boolean {
+  if (!APP_PATH.test(value)) return false;
+  const pathname = value.split("?", 1)[0]!;
+  if (value.includes("?") && !ADITI_SEARCHABLE_PATHS.has(pathname)) return false;
+  return ADITI_PAGE_PATHS.has(pathname) || RECORD_PATH.test(pathname);
+}
+
+export function isAllowedExternalUrl(value: string, internalLinksOnly = false): boolean {
+  if (internalLinksOnly) return false;
+  return SAFE_URL.test(value);
+}
+
+function appLink(href: string, label: ReactNode, key: string, internalLinksOnly = false) {
+  if (internalLinksOnly ? !isAllowedCopilotPath(href) : !APP_PATH.test(href))
+    return <span key={key}>{label}</span>;
   return (
     <a key={key} href={href} data-internal="" className="text-primary underline underline-offset-2">
       {label}
@@ -27,11 +54,11 @@ function appLink(href: string, label: ReactNode, key: string) {
   );
 }
 
-function link(href: string, label: ReactNode, key: string) {
+function link(href: string, label: ReactNode, key: string, internalLinksOnly = false) {
   // Trailing punctuation belongs to the sentence, not the link.
   const m = /^(.*?)([.,;:!?)]*)$/.exec(href)!;
   const url = m[1]!;
-  if (!SAFE_URL.test(url)) return <span key={key}>{href}</span>;
+  if (!isAllowedExternalUrl(url, internalLinksOnly)) return <span key={key}>{href}</span>;
   return (
     <span key={key}>
       <a
@@ -48,7 +75,7 @@ function link(href: string, label: ReactNode, key: string) {
 }
 
 /** Bold, italics, code, [text](url) and bare URLs. An unclosed backtick stays a backtick. */
-function inline(text: string, keyBase = "i"): ReactNode[] {
+function inline(text: string, keyBase = "i", internalLinksOnly = false): ReactNode[] {
   const out: ReactNode[] = [];
   const re =
     /(\*\*[^*]+\*\*)|(`[^`\n]+`)|(\[[^\]\n]+\]\((?:https?:\/\/|\/)[^\s)]*\))|(https?:\/\/[^\s<>()`'"]+)|(\*[^*\s][^*\n]*\*)/g;
@@ -59,12 +86,12 @@ function inline(text: string, keyBase = "i"): ReactNode[] {
     if (m.index > last) out.push(text.slice(last, m.index));
     const key = `${keyBase}-${n++}`;
     const t = m[0];
-    if (m[1]) out.push(<strong key={key}>{inline(t.slice(2, -2), key)}</strong>);
+    if (m[1]) out.push(<strong key={key}>{inline(t.slice(2, -2), key, internalLinksOnly)}</strong>);
     else if (m[2]) {
       const inner = t.slice(1, -1);
       out.push(
-        SAFE_URL.test(inner) ? (
-          link(inner, null, key)
+        isAllowedExternalUrl(inner, internalLinksOnly) ? (
+          link(inner, null, key, internalLinksOnly)
         ) : (
           <code key={key} className="rounded bg-background/60 px-1 text-[0.9em]">
             {inner}
@@ -72,11 +99,15 @@ function inline(text: string, keyBase = "i"): ReactNode[] {
         ),
       );
     } else if (m[3]) {
-      const label = inline(t.slice(1, t.indexOf("](")), key);
+      const label = inline(t.slice(1, t.indexOf("](")), key, internalLinksOnly);
       const href = t.slice(t.indexOf("](") + 2, -1);
-      out.push(href.startsWith("/") ? appLink(href, label, key) : link(href, label, key));
-    } else if (m[4]) out.push(link(t, null, key));
-    else if (m[5]) out.push(<em key={key}>{inline(t.slice(1, -1), key)}</em>);
+      out.push(
+        href.startsWith("/")
+          ? appLink(href, label, key, internalLinksOnly)
+          : link(href, label, key, internalLinksOnly),
+      );
+    } else if (m[4]) out.push(link(t, null, key, internalLinksOnly));
+    else if (m[5]) out.push(<em key={key}>{inline(t.slice(1, -1), key, internalLinksOnly)}</em>);
     last = m.index + t.length;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -97,7 +128,7 @@ const cells = (l: string) =>
 const bullet = /^\s*[-*•]\s+(.*)$/;
 const numbered = /^\s*(\d+)[.)]\s+(.*)$/;
 
-function blocks(text: string): ReactNode[] {
+function blocks(text: string, internalLinksOnly = false): ReactNode[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const out: ReactNode[] = [];
   let i = 0;
@@ -122,7 +153,7 @@ function blocks(text: string): ReactNode[] {
               <tr className="border-b border-border">
                 {head.map((h, j) => (
                   <th key={j} className="px-2 py-1 font-semibold">
-                    {inline(h, `${key}h${j}`)}
+                    {inline(h, `${key}h${j}`, internalLinksOnly)}
                   </th>
                 ))}
               </tr>
@@ -132,7 +163,7 @@ function blocks(text: string): ReactNode[] {
                 <tr key={ri} className="border-b border-border/50 align-top">
                   {head.map((_, j) => (
                     <td key={j} className="px-2 py-1">
-                      {inline(r[j] ?? "", `${key}r${ri}c${j}`)}
+                      {inline(r[j] ?? "", `${key}r${ri}c${j}`, internalLinksOnly)}
                     </td>
                   ))}
                 </tr>
@@ -147,7 +178,7 @@ function blocks(text: string): ReactNode[] {
     if (heading) {
       out.push(
         <p key={key} className="font-semibold">
-          {inline(heading[2]!, key)}
+          {inline(heading[2]!, key, internalLinksOnly)}
         </p>,
       );
       i++;
@@ -164,7 +195,7 @@ function blocks(text: string): ReactNode[] {
       out.push(
         <ul key={key} className="list-disc space-y-0.5 pl-5">
           {items.map((t, j) => (
-            <li key={j}>{inline(t, `${key}-${j}`)}</li>
+            <li key={j}>{inline(t, `${key}-${j}`, internalLinksOnly)}</li>
           ))}
         </ul>,
       );
@@ -178,7 +209,7 @@ function blocks(text: string): ReactNode[] {
       out.push(
         <ol key={key} start={start} className="list-decimal space-y-0.5 pl-5">
           {items.map((t, j) => (
-            <li key={j}>{inline(t, `${key}-${j}`)}</li>
+            <li key={j}>{inline(t, `${key}-${j}`, internalLinksOnly)}</li>
           ))}
         </ol>,
       );
@@ -197,7 +228,10 @@ function blocks(text: string): ReactNode[] {
       para.push(lines[i++]!);
     out.push(
       <p key={key} className="whitespace-pre-wrap">
-        {para.flatMap((l, j) => [...(j ? ["\n"] : []), ...inline(l, `${key}-${j}`)])}
+        {para.flatMap((l, j) => [
+          ...(j ? ["\n"] : []),
+          ...inline(l, `${key}-${j}`, internalLinksOnly),
+        ])}
       </p>,
     );
   }

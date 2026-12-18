@@ -21,7 +21,13 @@ import {
   uploadOnboardingDoc,
   type OnboardingDocWire,
 } from "@/lib/onboarding.functions";
-import { DOC_TYPES } from "@/lib/onboarding.catalogue";
+import {
+  createUploadLink,
+  getDeclaration,
+  getUploadLinkStatus,
+  revokeUploadLink,
+} from "@/lib/document-upload.functions";
+import { DOC_TYPES, docTypeLabel } from "@/lib/onboarding.catalogue";
 import { money } from "@/components/ats";
 
 import { Button } from "@/components/ui/button";
@@ -336,6 +342,169 @@ function FileViewer({ docId }: { docId: string }) {
  * document timeline behind it and every disagreement left open. The reviewer
  * approves a conclusion, never a bare number.
  */
+const DECLARED_LABEL: Record<string, string> = {
+  idType: "ID",
+  name: "Name typed",
+  idMasked: "Number typed",
+  qualification: "Qualification typed",
+  institution: "Institution typed",
+  year: "Year typed",
+};
+
+/** Typed details vs the document vs our records — the same checks the candidate saw. */
+function DocChecks({ doc }: { doc: OnboardingDocWire }) {
+  if (!doc.checks.length && !doc.declared) return null;
+  return (
+    <div className="space-y-1.5 rounded-lg border border-border p-3 text-xs">
+      <p className="font-medium">Checks</p>
+      {doc.declared
+        ? Object.entries(doc.declared).map(([k, v]) => (
+            <p key={k} className="text-muted-foreground">
+              {DECLARED_LABEL[k] ?? k}: <span className="text-foreground">{v}</span>
+            </p>
+          ))
+        : null}
+      {doc.checks.map((c, i) => (
+        <p
+          key={i}
+          className={
+            c.status === "fail"
+              ? "text-red-700"
+              : c.status === "warn"
+                ? "text-amber-700"
+                : "text-emerald-700"
+          }
+        >
+          {c.status === "pass" ? "✓" : c.status === "fail" ? "✗" : "!"} {c.label}: {c.detail}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** What the candidate declared on the upload page, checked against the CV and pay form. */
+function DeclarationPanel({ applicationId }: { applicationId: string }) {
+  const q = useQuery({
+    queryKey: ["onboarding_declaration", applicationId],
+    queryFn: () => getDeclaration({ data: { applicationId } }),
+  });
+  const d = q.data;
+  if (!d) return null;
+  return (
+    <div className="space-y-1 rounded-lg border p-3 text-sm">
+      <p className="font-medium">Candidate's declaration</p>
+      <p className="text-xs text-muted-foreground">
+        {d.consentAt ? `Consent given ${new Date(d.consentAt).toLocaleString()}` : "No consent yet"}
+        {d.submittedAt ? ` · details saved ${new Date(d.submittedAt).toLocaleString()}` : ""}
+        {d.attestedAt
+          ? ` · declaration signed ${new Date(d.attestedAt).toLocaleString()}`
+          : " · declaration not signed"}
+      </p>
+      {d.education ? (
+        <p className="text-xs">
+          {[
+            d.education.qualification,
+            d.education.institution,
+            d.education.university,
+            d.education.year,
+            d.education.mode,
+            d.education.grade,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : null}
+      {d.experience.map((j, i) => (
+        <p key={i} className="text-xs">
+          {j.designation}, {j.employer} · {j.from} to {j.to ?? "now"}
+        </p>
+      ))}
+      {d.pay ? (
+        <p className="text-xs">
+          Pay at {d.pay.employer}: {d.pay.monthlyGross.toLocaleString()} gross /{" "}
+          {d.pay.monthlyNet.toLocaleString()} take-home a month · {d.pay.annualCtc.toLocaleString()}{" "}
+          CTC a year
+        </p>
+      ) : null}
+      {d.checks.map((c, i) => (
+        <p
+          key={i}
+          className={`text-xs ${c.status === "pass" ? "text-emerald-700" : c.status === "fail" ? "text-red-700" : "text-amber-700"}`}
+        >
+          {c.status === "pass" ? "✓" : c.status === "fail" ? "✗" : "!"} {c.label}: {c.detail}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** The candidate's private upload link: copy a fresh one, see its state, close it. */
+function UploadLinkBar({ applicationId, missing }: { applicationId: string; missing: string[] }) {
+  const qc = useQueryClient();
+  const key = ["upload_link", applicationId];
+  const q = useQuery({
+    queryKey: key,
+    queryFn: () => getUploadLinkStatus({ data: { applicationId } }),
+  });
+  const create = useMutation({
+    mutationFn: () => createUploadLink({ data: { applicationId, docTypes: missing } }),
+    onSuccess: async (r) => {
+      try {
+        await navigator.clipboard.writeText(r.url);
+        toast.success("New upload link copied. Any earlier link no longer works.");
+      } catch {
+        window.prompt("Upload link", r.url);
+      }
+      qc.invalidateQueries({ queryKey: key });
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "No link was created."),
+  });
+  const revoke = useMutation({
+    mutationFn: () => revokeUploadLink({ data: { applicationId } }),
+    onSuccess: () => {
+      toast.success("Upload link closed.");
+      qc.invalidateQueries({ queryKey: key });
+    },
+  });
+  const s = q.data;
+  const day = (iso: string) =>
+    new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
+      <span className="font-medium">Candidate upload link</span>
+      <span className="text-muted-foreground">
+        {s?.live
+          ? `Open until ${day(s.expiresAt)} · ${s.uploads} file${s.uploads === 1 ? "" : "s"}${
+              s.lastUploadAt ? ` · last ${day(s.lastUploadAt)}` : ""
+            }`
+          : s
+            ? "Closed"
+            : "Not sent"}
+      </span>
+      <span className="ml-auto flex gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={create.isPending}
+          onClick={() => create.mutate()}
+        >
+          {s?.live ? "Copy new link" : "Copy link"}
+        </Button>
+        {s?.live ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={revoke.isPending}
+            onClick={() => revoke.mutate()}
+          >
+            Close link
+          </Button>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
 function PayReading({ applicationId }: { applicationId: string }) {
   const q = useQuery({
     queryKey: ["onboarding_pay", applicationId],
@@ -544,15 +713,16 @@ export function PreOnboardingDialog({
           >
             {readiness.ready
               ? "All mandatory documents validated — this offer can be released."
-              : `Still needed: ${readiness.missing
-                  .map((m) => DOC_TYPES.find((d) => d.key === m)?.label ?? m)
-                  .join(", ")}.`}{" "}
+              : `Still needed: ${readiness.missing.map((m) => docTypeLabel(m)).join(", ")}.`}{" "}
             <span className="num">
               {readiness.verified} validated · {readiness.pending} awaiting · {readiness.rejected}{" "}
               rejected
             </span>
           </div>
         ) : null}
+
+        <UploadLinkBar applicationId={applicationId} missing={readiness?.missing ?? []} />
+        <DeclarationPanel applicationId={applicationId} />
 
         <PayReading applicationId={applicationId} />
 
@@ -620,9 +790,18 @@ export function PreOnboardingDialog({
                     </div>
                     <div className="mt-1 truncate text-xs text-muted-foreground">{d.file_name}</div>
                     <div className="text-[0.6875rem] text-muted-foreground">
-                      {d.source === "careers_inbox" ? "Received by mail" : "Uploaded"} ·{" "}
-                      {new Date(d.created_at).toLocaleDateString()}
+                      {d.source === "careers_inbox"
+                        ? "Received by mail"
+                        : d.source === "upload_link"
+                          ? "Uploaded by candidate"
+                          : "Uploaded"}{" "}
+                      · {new Date(d.created_at).toLocaleDateString()}
                     </div>
+                    {d.checks.some((c) => c.status === "fail") ? (
+                      <div className="text-[0.6875rem] text-red-700">
+                        {d.checks.filter((c) => c.status === "fail").length} check(s) failed
+                      </div>
+                    ) : null}
                   </button>
                 </li>
               ))}
@@ -645,6 +824,7 @@ export function PreOnboardingDialog({
               </div>
 
               <div className="space-y-4">
+                <DocChecks doc={selected} />
                 <Extraction doc={selected} />
 
                 <div className="space-y-2 rounded-lg border border-border p-3">

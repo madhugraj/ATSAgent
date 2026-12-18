@@ -195,7 +195,7 @@ export async function findRequisitions(
     .groupBy(requisitions.status);
   return {
     countsByStatus: Object.fromEntries(total.map((t) => [t.status, t.n])),
-    requisitions: rows.map((r) => reqView(ctx, r)),
+    requisitions: rows.map((r) => ({ ...reqView(ctx, r), page: `/requisitions/${r.id}` })),
   };
 }
 
@@ -217,6 +217,7 @@ export async function requisitionStatus(ctx: CopilotCtx, code: string) {
     .groupBy(applications.stage);
   return {
     found: true,
+    page: `/requisitions/${r.id}`,
     ...reqView(ctx, r),
     mustHaveSkills: r.mustHaveSkills,
     approvalTrail: trailOf(r.approvalTrail).map((t) => ({
@@ -779,6 +780,7 @@ export async function rankedShortlist(
       found: true,
       code: r.code,
       title: r.title,
+      page: `/requisitions/${r.id}`,
       ranked: false,
       note: "This role has not been ranked against the talent pool yet (Shortlists → Re-rank).",
     };
@@ -786,17 +788,19 @@ export async function rankedShortlist(
     found: true,
     code: r.code,
     title: r.title,
+    page: `/requisitions/${r.id}`,
     ranked: true,
     poolSize: out.run.pool,
     lastRankedAt: out.run.lastRunAt,
     candidates: out.rows.map((c) => ({
       rank: c.rank,
       name: c.name,
+      page: `/candidates/${c.candidateId}`,
       score: c.score,
+      experienceYears: c.experienceYears,
       evidenceReviewed: c.reviewed,
       decision: c.decision,
       location: c.location,
-      experienceYears: c.experienceYears,
       knockouts: c.knockouts.map((k) => k.detail),
       rationale: c.rationale?.slice(0, 300) ?? null,
       requirements: c.requirements.slice(0, 8).map((q) => ({

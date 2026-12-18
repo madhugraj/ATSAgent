@@ -118,6 +118,44 @@ describe("AI fallback provider", () => {
     ]);
   });
 
+  test("a rejected thought signature is retried once on the primary with the stand-in", async () => {
+    const bodies: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      bodies.push(String(init?.body ?? ""));
+      if (u.includes("generativelanguage.googleapis.com") && bodies.length === 1)
+        return new Response(JSON.stringify({ error: { message: "Invalid thought signature." } }), {
+          status: 400,
+        });
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "resumed" }] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7 },
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const res = await aiAgentStep({
+      orgId,
+      feature: "copilot",
+      system: "You are a test agent.",
+      messages: [
+        { role: "user", content: "go" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "1", name: "a", args: {}, signature: "old" }],
+        },
+        { role: "tool", toolCallId: "1", name: "a", content: "{}" },
+      ],
+    });
+    expect(res.ok && res.text).toBe("resumed");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toContain('"thoughtSignature":"old"');
+    expect(bodies[1]).toContain('"thoughtSignature":"skip_thought_signature_validator"');
+    expect((await ledger()).map((r) => r.servedByFallback)).toEqual([false, false]);
+  });
+
   test("a healthy primary never touches the fallback", async () => {
     const hosts = stubProviders(200);
     const res = await step();

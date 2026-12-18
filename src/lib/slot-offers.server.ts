@@ -10,7 +10,7 @@
  * role, the organisation, the interviewer's name and the times — nothing else
  * about the candidate or the organisation.
  */
-import { and, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, sql, type SQL } from "drizzle-orm";
 
 import { interviewWith } from "./interview-with";
 
@@ -89,6 +89,17 @@ export async function offerSlotsCore(
   orgId: string,
   by: { userId: string | null; runId: string | null },
   input: OfferInput,
+): Promise<Awaited<ReturnType<typeof offerSlotsCoreImpl>>> {
+  const r = await offerSlotsCoreImpl(orgId, by, input);
+  const { touchRound } = await import("./round-negotiation.server");
+  await touchRound(orgId, { offerId: r.offerId });
+  return r;
+}
+
+async function offerSlotsCoreImpl(
+  orgId: string,
+  by: { userId: string | null; runId: string | null },
+  input: OfferInput,
 ): Promise<{
   offerId: string;
   slots: string[];
@@ -153,6 +164,28 @@ export async function offerSlotsCore(
     .limit(1);
   if (!app) throw new Error("Application not found.");
   if (!app.candidateEmail) throw new Error("The candidate has no email address.");
+  // One ask at a time: an agent never puts a second set of times out while
+  // one is still open for the round (two triggers at once sent the panel two
+  // "times to agree" emails a minute apart). A person may still replace it.
+  if (by.runId) {
+    const [open] = await db
+      .select({ id: interviewSlotOffers.id, createdAt: interviewSlotOffers.createdAt })
+      .from(interviewSlotOffers)
+      .where(
+        and(
+          eq(interviewSlotOffers.orgId, orgId),
+          eq(interviewSlotOffers.applicationId, input.applicationId),
+          eq(interviewSlotOffers.level, input.level),
+          eq(interviewSlotOffers.status, "offered"),
+          gt(interviewSlotOffers.expiresAt, new Date()),
+        ),
+      )
+      .limit(1);
+    if (open)
+      throw new Error(
+        `Times are already out for this L${input.level} round (offered ${open.createdAt.toISOString()}); wait for the panel's answer instead of offering again.`,
+      );
+  }
   {
     const [st] = await db
       .select({ stage: applications.stage })
@@ -461,6 +494,76 @@ export function roundNotYet(stage: string, level: number): string | null {
 }
 
 /** Withdraw the not-yet-sent "pick a time" e-mails of these offers (their links no longer work). */
+/**
+ * One source of truth per round: when a round is booked or moved any other
+ * way, every still-open offer for that candidate's round is closed — its
+ * e-mails withdrawn, its panel questions superseded and its waiting scheduling
+ * call stopped — so a late answer to it can never reach the candidate with a
+ * second time. Returns how many offers were closed.
+ */
+export async function closeOffersForRound(
+  orgId: string,
+  applicationId: string,
+  level: number,
+): Promise<number> {
+  const closed = await db
+    .update(interviewSlotOffers)
+    .set({ status: "cancelled", updatedAt: new Date() })
+    .where(
+      and(
+        eq(interviewSlotOffers.orgId, orgId),
+        eq(interviewSlotOffers.applicationId, applicationId),
+        eq(interviewSlotOffers.level, level),
+        eq(interviewSlotOffers.status, "offered"),
+      ),
+    )
+    .returning({ id: interviewSlotOffers.id });
+  const ids = closed.map((c) => c.id);
+  if (!ids.length) return 0;
+  await withdrawOfferEmails(orgId, ids);
+  const { interviewConfirmations, screeningCalls, emailOutbox } = await import("@db/schema");
+  await db
+    .update(interviewConfirmations)
+    .set({ state: "superseded" })
+    .where(
+      and(
+        eq(interviewConfirmations.orgId, orgId),
+        inArray(interviewConfirmations.offerId, ids),
+        inArray(interviewConfirmations.state, ["pending", "lapsed"]),
+      ),
+    );
+  // The panel's "which of these times work?" e-mails not yet sent.
+  await db
+    .update(emailOutbox)
+    .set({ status: "suppressed" })
+    .where(
+      and(
+        eq(emailOutbox.orgId, orgId),
+        inArray(emailOutbox.status, ["queued", "held"]),
+        sql`${emailOutbox.idempotencyKey} like any (array[${sql.join(
+          ids.map((id) => sql`${`panel-time-check:${id}:%`}`),
+          sql`, `,
+        )}])`,
+      ),
+    );
+  await db
+    .update(screeningCalls)
+    .set({
+      status: "cancelled",
+      dueAt: null,
+      endReason: "round booked another way",
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(screeningCalls.orgId, orgId),
+        inArray(screeningCalls.slotOfferId, ids),
+        inArray(screeningCalls.status, ["requested", "approved", "callback", "no_answer"]),
+      ),
+    );
+  return ids.length;
+}
+
 export async function withdrawOfferEmails(orgId: string, offerIds: string[]): Promise<void> {
   if (!offerIds.length) return;
   const { emailOutbox } = await import("@db/schema");
@@ -570,10 +673,20 @@ type Channel =
     };
 
 /** The candidate picked a time from the e-mailed link. */
+/** Refresh the round's negotiation record after a change; pass the result through. */
+async function touched<T>(
+  offer: { orgId: string; applicationId: string; level: number },
+  result: T,
+): Promise<T> {
+  const { touchRound } = await import("./round-negotiation.server");
+  await touchRound(offer.orgId, { applicationId: offer.applicationId, level: offer.level });
+  return result;
+}
+
 export async function chooseSlot(token: string, slot: string): Promise<SlotChoice> {
   const o = await byToken(token);
   if (!o) return { booked: false, reason: "This link is not valid." };
-  return bookOfferSlot(o, slot, { by: "link" });
+  return touched(o.offer, await bookOfferSlot(o, slot, { by: "link" }));
 }
 
 /**
@@ -590,7 +703,7 @@ export async function chooseSlotByOffer(
 ): Promise<SlotChoice> {
   const o = await byOffer(orgId, offerId);
   if (!o) return { booked: false, reason: "That interview offer was not found." };
-  return bookOfferSlot(o, slot, { by: "phone", ...call });
+  return touched(o.offer, await bookOfferSlot(o, slot, { by: "phone", ...call }));
 }
 
 async function bookOfferSlot(
@@ -669,6 +782,8 @@ async function bookOfferSlot(
           channel.by === "phone"
             ? "candidate (chose the time on an AI scheduling call)"
             : "candidate (chose the time)",
+        // A round still booked at this level moves to the chosen time.
+        moveBooked: true,
       },
       {
         applicationId: offer.applicationId,
@@ -705,6 +820,7 @@ async function bookOfferSlot(
       offer.orgId,
       o.requisitionId,
       `${o.candidateName} chose ${await whenText(offer.orgId, at)}${channel.by === "phone" ? " on the AI scheduling call" : ""} for their L${offer.level} interview with ${offer.interviewerName ?? offer.interviewerEmail}. It is booked${meetingLink ? " with a meeting link" : ""}, and both of them have their invites.`,
+      offer.applicationId,
     );
     return { booked: true, at: at.toISOString(), hasMeetingLink: Boolean(meetingLink) };
   } catch (e) {
@@ -740,7 +856,7 @@ async function raiseUnanswered(
 export async function declineSlots(token: string, note: string): Promise<boolean> {
   const o = await byToken(token);
   if (!o || o.offer.status !== "offered") return false;
-  return declineOffer(o, note, "link");
+  return touched(o.offer, await declineOffer(o, note, "link"));
 }
 
 /** None of the times worked on an AI scheduling call: the same path as the link. */
@@ -751,7 +867,7 @@ export async function declineSlotsByOffer(
 ): Promise<boolean> {
   const o = await byOffer(orgId, offerId);
   if (!o || o.offer.status !== "offered") return false;
-  return declineOffer(o, note, "phone");
+  return touched(o.offer, await declineOffer(o, note, "phone"));
 }
 
 async function declineOffer(
@@ -779,6 +895,7 @@ async function declineOffer(
     o.offer.orgId,
     o.requisitionId,
     `${o.candidateName} said${by === "phone" ? " on the AI scheduling call that" : ""} none of the offered times for their L${o.offer.level} interview work${clean ? `: "${clean}"` : "."} The Interview coordinator offers other times; or book a time with them directly on the Interviews page.`,
+    o.offer.applicationId,
   );
   await raiseUnanswered(
     o.offer.orgId,
@@ -819,6 +936,7 @@ export async function expireOffers(orgId?: string): Promise<number> {
         r.orgId,
         a.requisitionId,
         `${a.name} did not choose a time for their L${r.level} interview before the link expired. The Interview coordinator offers new times; or call them and book it on the Interviews page.`,
+        r.applicationId,
       );
     await raiseUnanswered(r.orgId, r.applicationId, r.level, "expired", null);
   }
@@ -830,11 +948,16 @@ async function whenText(orgId: string, at: Date) {
   return formatInOrgTZ(at, (await getOrgEmailSettings(orgId)).timezone);
 }
 
-async function tellThread(orgId: string, requisitionId: string, body: string) {
+async function tellThread(
+  orgId: string,
+  requisitionId: string,
+  body: string,
+  applicationId: string | null = null,
+) {
   try {
     const desk = await import("../server/desk/desk.server");
     const conv = await desk.conversationForRequisition(orgId, requisitionId);
-    if (conv) await desk.postMessage(conv, { role: "desk", body });
+    if (conv) await desk.postMessage(conv, { role: "desk", body, applicationId });
   } catch {
     /* the thread is a courtesy; the audit trail has the record */
   }

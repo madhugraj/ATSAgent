@@ -233,7 +233,12 @@ export async function respondToOffer(
   try {
     const desk = await import("../server/desk/desk.server");
     const conv = await desk.conversationForRequisition(o.offer.orgId!, o.requisitionId);
-    if (conv) await desk.postMessage(conv, { role: "desk", body: told });
+    if (conv)
+      await desk.postMessage(conv, {
+        role: "desk",
+        body: told,
+        applicationId: o.offer.applicationId,
+      });
   } catch {
     /* the thread is a courtesy; the trail and audit have the record */
   }

@@ -2,6 +2,7 @@ import { and, desc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 
 import { candidates, orgPoolShares } from "@db/schema";
 import { db } from "../server/db";
+import { withSystem } from "../server/org-scope";
 import { sharedFrom } from "./pool-share";
 
 /** Characters of CV text the pool list carries (keyword pre-rank and "has a CV" checks). */
@@ -69,40 +70,46 @@ export async function loadPoolCandidates(orgId: string, opts: { historyCount?: b
     .orderBy(desc(candidates.createdAt));
 
   const fullShared = fullOwners.length
-    ? await db
-        .select(listColumns)
-        .from(candidates)
-        // CVs a portal limited to their role never leave the organisation (0045).
-        .where(and(sharedFrom(fullOwners), isNull(candidates.mergedIntoId)))
-        .orderBy(desc(candidates.createdAt))
+    ? // Consortium pool: another organisation's rows, scope enforced above.
+      await withSystem(() =>
+        db
+          .select(listColumns)
+          .from(candidates)
+          // CVs a portal limited to their role never leave the organisation (0045).
+          .where(and(sharedFrom(fullOwners), isNull(candidates.mergedIntoId)))
+          .orderBy(desc(candidates.createdAt)),
+      )
     : [];
 
   const redactedShared = redactedOwners.length
-    ? await db
-        .select({
-          id: candidates.id,
-          orgId: candidates.orgId,
-          fullName: candidates.fullName,
-          email: sql<string | null>`null`,
-          phone: sql<string | null>`null`,
-          location: candidates.location,
-          source: candidates.source,
-          experienceYears: candidates.experienceYears,
-          currentCtc: sql<string | null>`null`,
-          expectedCtc: sql<string | null>`null`,
-          noticePeriodDays: candidates.noticePeriodDays,
-          education: candidates.education,
-          skills: candidates.skills,
-          resumeText: sql<string | null>`null`,
-          linkedinUrl: candidates.linkedinUrl,
-          githubUrl: candidates.githubUrl,
-          websiteUrl: candidates.websiteUrl,
-          xUrl: candidates.xUrl,
-          createdAt: candidates.createdAt,
-        })
-        .from(candidates)
-        .where(and(sharedFrom(redactedOwners), isNull(candidates.mergedIntoId)))
-        .orderBy(desc(candidates.createdAt))
+    ? // Consortium pool: another organisation's rows, scope enforced above.
+      await withSystem(() =>
+        db
+          .select({
+            id: candidates.id,
+            orgId: candidates.orgId,
+            fullName: candidates.fullName,
+            email: sql<string | null>`null`,
+            phone: sql<string | null>`null`,
+            location: candidates.location,
+            source: candidates.source,
+            experienceYears: candidates.experienceYears,
+            currentCtc: sql<string | null>`null`,
+            expectedCtc: sql<string | null>`null`,
+            noticePeriodDays: candidates.noticePeriodDays,
+            education: candidates.education,
+            skills: candidates.skills,
+            resumeText: sql<string | null>`null`,
+            linkedinUrl: candidates.linkedinUrl,
+            githubUrl: candidates.githubUrl,
+            websiteUrl: candidates.websiteUrl,
+            xUrl: candidates.xUrl,
+            createdAt: candidates.createdAt,
+          })
+          .from(candidates)
+          .where(and(sharedFrom(redactedOwners), isNull(candidates.mergedIntoId)))
+          .orderBy(desc(candidates.createdAt)),
+      )
     : [];
 
   return [...ownRows, ...fullShared, ...redactedShared] as Record<string, unknown>[];

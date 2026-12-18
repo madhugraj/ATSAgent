@@ -32,7 +32,39 @@ import {
   uuid,
   real,
   vector,
+  customType,
 } from "drizzle-orm/pg-core";
+import { decryptField, encryptField, isEncryptedField } from "../src/server/crypto";
+
+/**
+ * Sensitive personal columns, AES-256-GCM encrypted at rest (DPDP Act s.8(5);
+ * src/server/crypto.ts). The database column keeps its type — an encrypted
+ * JSON value is stored as a JSON string — and drizzle encrypts on write and
+ * decrypts on read, so callers see plain values. Never filter or index on
+ * these in SQL; legacy plaintext rows read as before.
+ */
+const encryptedText = customType<{ data: string; driverData: string }>({
+  dataType: () => "text",
+  toDriver: (v) => encryptField(v),
+  fromDriver: (v) => decryptField(v) ?? "",
+});
+const encryptedJson = customType<{ data: unknown; driverData: unknown }>({
+  dataType: () => "jsonb",
+  toDriver: (v) => JSON.stringify(encryptField(JSON.stringify(v))),
+  fromDriver: (v) => {
+    let raw: unknown = v;
+    if (typeof v === "string" && !isEncryptedField(v)) {
+      try {
+        raw = JSON.parse(v) as unknown;
+      } catch {
+        raw = v;
+      }
+    }
+    if (!isEncryptedField(raw)) return raw;
+    const plain = decryptField(raw);
+    return plain == null ? null : (JSON.parse(plain) as unknown);
+  },
+});
 
 /* ------------------------------------------------------------------ enums */
 
@@ -1494,6 +1526,86 @@ export const interviewSlotOffers = pgTable(
   ],
 );
 
+/** One step in a round negotiation's timeline. */
+export type NegotiationEvent = {
+  at: string;
+  status: string;
+  commitment: number;
+  note: string;
+};
+
+/**
+ * Where closing a candidate round's time stands (docs/round-negotiation-plan.md,
+ * migration 0131): one row per application and level, derived from offers,
+ * confirmations, bookings and calls by refreshNegotiation.
+ * commitment: 0 none · 1 times proposed · 2 panel agreed · 3 candidate agreed ·
+ * 4 both accepted the booked time.
+ */
+export const roundNegotiations = pgTable(
+  "round_negotiations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    level: integer("level").notNull(),
+    status: text("status")
+      .$type<
+        | "seeking"
+        | "proposed"
+        | "panel_agreed"
+        | "candidate_agreed"
+        | "closed"
+        | "handed_off"
+        | "held"
+        | "abandoned"
+      >()
+      .notNull()
+      .default("seeking"),
+    commitment: integer("commitment").notNull().default(0),
+    proposed: jsonb("proposed").$type<{ at: string; by: string }[]>().notNull().default([]),
+    panel: jsonb("panel")
+      .$type<
+        { email: string; state: string; suggestedAt: string | null; answeredAt: string | null }[]
+      >()
+      .notNull()
+      .default([]),
+    candidate: jsonb("candidate")
+      .$type<{
+        state?: string;
+        contactedAt?: string | null;
+        via?: string | null;
+        lastCall?: string | null;
+        answeredAt?: string | null;
+      }>()
+      .notNull()
+      .default({}),
+    offerId: uuid("offer_id").references(() => interviewSlotOffers.id, { onDelete: "set null" }),
+    interviewId: uuid("interview_id").references(() => interviews.id, { onDelete: "set null" }),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
+    nextStep: text("next_step"),
+    nextStepDue: timestamp("next_step_due", { withTimezone: true }),
+    targetBy: timestamp("target_by", { withTimezone: true }),
+    ownerEmail: text("owner_email"),
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    history: jsonb("history").$type<NegotiationEvent[]>().notNull().default([]),
+    /** Escalation ladder for the current overdue step (migration 0132). */
+    nudges: integer("nudges").notNull().default(0),
+    nudgedAt: timestamp("nudged_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("round_negotiations_round_key").on(t.orgId, t.applicationId, t.level),
+    index("round_negotiations_open_idx")
+      .on(t.orgId, t.nextStepDue)
+      .where(sql`closed_at is null`),
+  ],
+);
+
 /**
  * A panelist's or candidate's answer to an interview time (migration 0085):
  * for a booked round (`interviewId`) or for the times about to be e-mailed to
@@ -2531,6 +2643,8 @@ export const orgInsightBuilds = pgTable("org_insight_builds", {
   ontology: jsonb("ontology"),
   ontologyStamp: text("ontology_stamp"),
   builtAt: timestamp("built_at", { withTimezone: true }),
+  /** A full relink of meaning links owed since then, put off while a build was adding concepts. */
+  relinkDueAt: timestamp("relink_due_at", { withTimezone: true }),
 });
 
 export const ontologySnapshots = pgTable("ontology_snapshots", {
@@ -2940,12 +3054,12 @@ export const onboardingDocuments = pgTable(
     filePath: text("file_path"),
     fileBytes: integer("file_bytes"),
     contentType: text("content_type"),
-    /** "upload" (TA/HR) or "careers_inbox" (received by mail). */
+    /** "upload" (TA/HR), "careers_inbox" (received by mail) or "upload_link" (the candidate, via their private link). */
     source: text("source").notNull().default("upload"),
     inboxMessageId: uuid("inbox_message_id"),
     /** Text the agent read out of the file, kept for reviewer transparency. */
-    extractedText: text("extracted_text"),
-    extracted: jsonb("extracted"),
+    extractedText: encryptedText("extracted_text"),
+    extracted: encryptedJson("extracted"),
     /** pending | extracted | failed */
     extractionStatus: text("extraction_status").notNull().default("pending"),
     extractionNote: text("extraction_note"),
@@ -2956,11 +3070,90 @@ export const onboardingDocuments = pgTable(
     reviewedBy: uuid("reviewed_by"),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     uploadedBy: uuid("uploaded_by"),
+    /** What the candidate typed with the upload (0135); ID numbers masked to the last four. */
+    declared: encryptedJson("declared"),
+    /** Typed vs document vs our records (src/lib/document-checks.ts). */
+    checks: jsonb("checks"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("onboarding_documents_org_app_idx").on(t.orgId, t.applicationId, t.createdAt),
     index("onboarding_documents_org_status_idx").on(t.orgId, t.status),
+  ],
+);
+
+/* ------------------------------------------ onboarding declarations (0136) */
+
+/**
+ * What the candidate declares on their upload page: consent, employment history
+ * and current pay, with the checks against the CV and the pay & availability
+ * form. One row per application.
+ */
+export const onboardingDeclarations = pgTable(
+  "onboarding_declarations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    consentAt: timestamp("consent_at", { withTimezone: true }),
+    consentVersion: text("consent_version"),
+    experience: encryptedJson("experience"),
+    pay: encryptedJson("pay"),
+    checks: jsonb("checks"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    /** Highest education as typed (level, degree, field, institution, years). */
+    education: encryptedJson("education"),
+    /** Signed declaration that everything given is true (0137). */
+    attestedAt: timestamp("attested_at", { withTimezone: true }),
+    attestationVersion: text("attestation_version"),
+    /** The candidate pressed "Submit to HR" (0137). */
+    sentToHrAt: timestamp("sent_to_hr_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("onboarding_declarations_application_key").on(t.orgId, t.applicationId)],
+);
+
+/* ------------------------------------------- document upload links (0134) */
+
+/**
+ * A private link the candidate uses to upload their pre-onboarding documents.
+ * Only the SHA-256 of the token is stored; one live link per application —
+ * issuing a new one revokes the last.
+ */
+export const documentUploadLinks = pgTable(
+  "document_upload_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    /** Document types asked for; the page also lists any required type still missing. */
+    docTypes: jsonb("doc_types").$type<string[]>().notNull().default([]),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    uploads: integer("uploads").notNull().default(0),
+    lastUploadAt: timestamp("last_upload_at", { withTimezone: true }),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("document_upload_links_token_key").on(t.tokenHash),
+    index("document_upload_links_application_idx").on(t.orgId, t.applicationId),
   ],
 );
 
@@ -3872,6 +4065,12 @@ export const agentRuns = pgTable(
       .where(
         sql`${t.subjectType} = 'requisition' and ${t.status} in ('queued', 'running', 'awaiting_human') and ${t.mode} = 'live'`,
       ),
+    // One live Interview coordinator run per application (migration 0130).
+    uniqueIndex("agent_runs_active_application_interview_key")
+      .on(t.orgId, t.agentType, t.subjectId)
+      .where(
+        sql`${t.subjectType} = 'application' and ${t.agentType} = 'interview' and ${t.status} in ('queued', 'running', 'awaiting_human') and ${t.mode} = 'live'`,
+      ),
   ],
 );
 
@@ -4131,9 +4330,18 @@ export const hiringMessages = pgTable(
     agentType: text("agent_type"),
     body: text("body").notNull().default(""),
     card: jsonb("card").$type<Record<string, unknown>>(),
+    /** The candidate this message is about (0133); null = the requisition as a whole. */
+    applicationId: uuid("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("hiring_messages_conv_idx").on(t.conversationId, t.createdAt)],
+  (t) => [
+    index("hiring_messages_conv_idx").on(t.conversationId, t.createdAt),
+    index("hiring_messages_application_idx")
+      .on(t.applicationId)
+      .where(sql`${t.applicationId} is not null`),
+  ],
 );
 
 /* ------------------------------------------------- agent cost rates (0031) */

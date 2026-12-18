@@ -121,6 +121,7 @@ export async function cvKeywordSearch(
     candidates: res.rows.map((r) => ({
       candidateId: r.candidateId,
       name: r.name,
+      page: `/candidates/${r.candidateId}`,
       experienceYears: r.experienceYears,
       location: r.location,
       shows: r.matched,

@@ -8,7 +8,7 @@
  * Run: bun --env-file=.env.local test scripts/panel-changes.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const {
@@ -307,8 +307,15 @@ describe("scorecard change rules", () => {
   });
 });
 
+/** Tests reuse one candidate: free a level before booking it afresh (one live round per level). */
+const freeLevel = (applicationId: string, level: number) =>
+  db.execute(
+    sql`update interviews set status = 'cancelled' where application_id = ${applicationId} and level = ${level} and status in ('pending_scheduling', 'scheduled', 'rescheduled')`,
+  );
+
 describe("proposing a scorecard change", () => {
   test("a panelist proposes; nothing changes until the hiring manager approves", async () => {
+    await freeLevel(app, 1);
     const r = await scheduleInterviewCore(
       { orgId, actor: "Madhu" },
       {

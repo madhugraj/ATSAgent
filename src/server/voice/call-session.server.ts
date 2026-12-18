@@ -1066,7 +1066,13 @@ export async function postCallToThread(
   }
   await desk.postMessage(
     { id: convId, orgId },
-    { role: "agent", agentType: "screening_call", body, ...(card ? { card } : {}) },
+    {
+      role: "agent",
+      agentType: "screening_call",
+      applicationId: call.applicationId,
+      body,
+      ...(card ? { card } : {}),
+    },
   );
 }
 

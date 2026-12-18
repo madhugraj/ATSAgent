@@ -38,6 +38,9 @@ export const invitePrefix = (interviewId: string) => `interview-invite:${intervi
 /** The slot-offer e-mail's outbox key. */
 export const offerKey = (offerId: string) => `interview-slots:${offerId}`;
 
+/** Offers a panel may turn down for one round before a person picks the time. */
+export const REOFFER_LIMIT = 2;
+
 /** Whether a booking's actor label means the candidate chose the time themselves. */
 export const candidatePicked = (actor: string) => /^candidate\b/i.test(actor);
 
@@ -45,8 +48,13 @@ export const candidatePicked = (actor: string) => /^candidate\b/i.test(actor);
  * Every panelist has accepted (pure). No panelists with an email: nothing to
  * wait for.
  */
-export function panelAgreed(rows: { party: string; state: string }[]): boolean {
+export function panelAgreed(
+  rows: { party: string; state: string }[],
+  /** People on the round (lead + panel). With people but no answer rows, nobody has agreed. */
+  expected = 0,
+): boolean {
   const live = rows.filter((r) => r.party === "panelist" && r.state !== "superseded");
+  if (expected > 0 && live.length === 0) return false;
   // Only a yes is a yes: a lapsed (silent) panelist has not agreed.
   return live.every((r) => r.state === "accepted");
 }
@@ -137,26 +145,22 @@ export async function panelistConfirmation(
   return { token, state, created: true };
 }
 
-/** Did this panelist suggest this very time for the round? */
+/** Did this panelist suggest this very time for the round (on it or on an offer for it)? */
 async function suggestedThis(
   orgId: string,
   interviewId: string,
   email: string,
   at: Date,
 ): Promise<boolean> {
-  const [x] = await db
-    .select({ id: interviewConfirmations.id })
-    .from(interviewConfirmations)
-    .where(
-      and(
-        eq(interviewConfirmations.orgId, orgId),
-        eq(interviewConfirmations.interviewId, interviewId),
-        eq(interviewConfirmations.email, email),
-        eq(interviewConfirmations.suggestedAt, at),
-      ),
-    )
+  // Suggested on this round, or on an offer for it (declining the listed
+  // times and naming this one) — either way it is their own time.
+  const [i] = await db
+    .select({ applicationId: interviews.applicationId, level: interviews.level })
+    .from(interviews)
+    .where(and(eq(interviews.id, interviewId), eq(interviews.orgId, orgId)))
     .limit(1);
-  return Boolean(x);
+  if (!i) return false;
+  return (await ownSuggestions(orgId, i.applicationId, i.level, email)).has(at.getTime());
 }
 
 /** Did this panelist accept an offer for this round that included this time? */
@@ -232,10 +236,25 @@ async function liveRows(orgId: string, where: { interviewId?: string; offerId?: 
     );
 }
 
+/** How many distinct people (lead + panel) are on a round. */
+export async function peopleOnRound(orgId: string, interviewId: string): Promise<number> {
+  const [iv] = await db
+    .select({ lead: interviews.interviewerEmail, panel: interviews.panel })
+    .from(interviews)
+    .where(and(eq(interviews.id, interviewId), eq(interviews.orgId, orgId)))
+    .limit(1);
+  if (!iv) return 0;
+  const emails = new Set<string>();
+  if (iv.lead?.trim()) emails.add(iv.lead.trim().toLowerCase());
+  for (const p of (Array.isArray(iv.panel) ? iv.panel : []) as { email?: string | null }[])
+    if (p?.email?.trim()) emails.add(p.email.trim().toLowerCase());
+  return emails.size;
+}
+
 /** Send the held candidate invite once the whole panel has accepted. */
 export async function releaseIfAgreed(orgId: string, interviewId: string): Promise<boolean> {
   const rows = await liveRows(orgId, { interviewId });
-  if (!panelAgreed(rows)) return false;
+  if (!panelAgreed(rows, await peopleOnRound(orgId, interviewId))) return false;
   const { releaseHeldEmails } = await import("./email-outbox.server");
   return (await releaseHeldEmails(orgId, invitePrefix(interviewId))) > 0;
 }
@@ -377,6 +396,8 @@ export function agreedSuggestions(
 /* ------------------------------------------------------------ public page */
 
 export type PublicConfirmation = {
+  /** A suggested time must be at least this many hours ahead. */
+  suggestLeadHours: number;
   party: "panelist" | "candidate";
   /** offer: times to tick before the candidate is offered them; round: one booked time. */
   kind: "offer" | "round";
@@ -488,6 +509,8 @@ export async function publicConfirmation(token: string): Promise<PublicConfirmat
       r.offerId && r.party === "panelist"
         ? [...(await import("./panel-changes.server")).PANEL_CHANGE.durations]
         : [],
+    /** A suggested time must be at least this far ahead (the candidate's pick lead). */
+    suggestLeadHours: (await import("./slot-offers.server")).SLOT_OFFER.pickLeadHours,
   };
 }
 
@@ -532,6 +555,18 @@ export function commonTimes(
 
 /** A panelist's or candidate's answer. */
 export async function answerConfirmation(
+  ...args: Parameters<typeof answerConfirmationImpl>
+): Promise<AnswerResult> {
+  const res = await answerConfirmationImpl(...args);
+  const r = await rowByToken(args[0]);
+  if (r?.orgId) {
+    const { touchRound } = await import("./round-negotiation.server");
+    await touchRound(r.orgId, r.offerId ? { offerId: r.offerId } : { interviewId: r.interviewId! });
+  }
+  return res;
+}
+
+async function answerConfirmationImpl(
   token: string,
   acceptOrAnswer: boolean | Answer,
   note?: string | null,
@@ -561,8 +596,21 @@ export async function answerConfirmation(
   let suggestedAt: Date | null = null;
   if (a.suggestedAt) {
     const t = new Date(a.suggestedAt);
-    if (Number.isNaN(t.getTime()) || t.getTime() < Date.now() + 3600_000)
-      return { ok: false, error: "Suggest a time at least an hour from now." };
+    // Same lead the candidate needs to pick it (SLOT_OFFER.pickLeadHours): a
+    // nearer time would be saved and then quietly never offered.
+    const lead = (await import("./slot-offers.server")).SLOT_OFFER.pickLeadHours;
+    if (Number.isNaN(t.getTime()))
+      return { ok: false, error: "That time could not be read. Pick a date and time." };
+    if (t.getTime() <= Date.now())
+      return {
+        ok: false,
+        error: `That time has already passed. Suggest one at least ${lead} hours from now. Nothing was sent.`,
+      };
+    if (t.getTime() < Date.now() + lead * 3600_000)
+      return {
+        ok: false,
+        error: `That time is under ${lead} hours away, too soon for the candidate to be told. Suggest one at least ${lead} hours from now. Nothing was sent.`,
+      };
     if (t.getTime() > Date.now() + 60 * 864e5)
       return { ok: false, error: "Suggest a time within the next 60 days." };
     suggestedAt = t;
@@ -654,14 +702,20 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     await import("./slot-offers.server");
   let common = commonTimes(c.times, rows);
   let fromSuggestion = false;
+  const tooSoon: string[] = [];
   if (!common.length) {
     // A time the panel suggested and every one of them agrees to is their yes —
     // offer it to the candidate rather than asking the panel all over again.
     const { assertAfterEarlierRounds } = await import("./calendar-availability.server");
-    const soonest = Date.now() + SLOT_OFFER.leadHours * 3600_000;
+    // The panel's own time needs only the candidate's pick lead, not the
+    // coordinator's planning lead: a same-day time the panel offers still goes.
+    const soonest = Date.now() + SLOT_OFFER.pickLeadHours * 3600_000;
     const ok: string[] = [];
     for (const t of agreedSuggestions(rows)) {
-      if (Date.parse(t) < soonest) continue;
+      if (Date.parse(t) < soonest) {
+        tooSoon.push(t);
+        continue;
+      }
       try {
         await assertAfterEarlierRounds(orgId, c.applicationId, c.level, [new Date(t)]);
         ok.push(t);
@@ -715,10 +769,20 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     return;
   }
   // No time suits the whole panel: the offer never reaches the candidate.
-  await db
+  // Claimed once: two answers landing together both see "everyone answered";
+  // only the one that cancels the still-open offer carries on.
+  const cancelled = await db
     .update(interviewSlotOffers)
     .set({ status: "cancelled", updatedAt: new Date() })
-    .where(and(eq(interviewSlotOffers.id, offerId), eq(interviewSlotOffers.orgId, orgId)));
+    .where(
+      and(
+        eq(interviewSlotOffers.id, offerId),
+        eq(interviewSlotOffers.orgId, orgId),
+        eq(interviewSlotOffers.status, "offered"),
+      ),
+    )
+    .returning({ id: interviewSlotOffers.id });
+  if (!cancelled.length) return;
   await withdrawOfferEmails(orgId, [offerId]);
   const { getOrgEmailSettings } = await import("./email-outbox.server");
   const { localWhen } = await import("./local-time");
@@ -740,6 +804,47 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     .from(interviewSlotOffers)
     .where(eq(interviewSlotOffers.id, offerId))
     .limit(1);
+  // Re-offers are bounded: once the panel has turned down REOFFER_LIMIT offers
+  // for this attempt at the round, a person picks the time instead of the
+  // coordinator going round again (each re-offer e-mails the whole panel).
+  // Counted from the panel's own rejections since the round last did not
+  // happen (an earlier attempt's rejections do not count), this one included.
+  // A time the panel suggested keeps the coordinator going: it starts there.
+  const [{ n: before } = { n: 0 }] = (await db.execute(sql`
+    select count(*)::int n from agent_events e
+    where e.org_id = ${orgId} and e.type = 'interview.panel_times_rejected'
+      and e.subject_type = 'application' and e.subject_id = ${c.applicationId}
+      and (e.payload->>'level')::int = ${c.level}
+      and e.created_at > now() - interval '7 days'
+      and e.created_at > coalesce((
+        select max(m.created_at) from agent_events m
+         where m.org_id = e.org_id and m.type = 'interview.missed'
+           and m.subject_type = 'application' and m.subject_id = e.subject_id
+           and (m.payload->>'level')::int = ${c.level}), '-infinity')`)) as unknown as {
+    n: number;
+  }[];
+  const turnedDown = before + 1;
+  const tooSoonSaid = tooSoon.length
+    ? ` The panel's own time ${tooSoon.map((t) => localWhen(new Date(t), tz)).join(", ")} is under ${SLOT_OFFER.pickLeadHours} hours away, too close to give the candidate notice.`
+    : "";
+  if (turnedDown >= REOFFER_LIMIT && !suggested.length) {
+    await tellDesk(
+      orgId,
+      c.applicationId,
+      (cand) =>
+        `The panel has turned down ${turnedDown} sets of L${c.level} times for ${cand} (${said}).${tooSoonSaid} The coordinator stops offering; the people who decide are reminded until it is booked. Book it here: "book ${cand}'s L${c.level} on <day> <time> with <panelist>".`,
+    );
+    const { emitAgentEvent } = await import("../server/agents/events");
+    await emitAgentEvent({
+      orgId,
+      type: "interview.time_unagreed",
+      subjectType: "application",
+      subjectId: c.applicationId,
+      actorUserId: null,
+      payload: { offerId, level: c.level, said },
+    });
+    return;
+  }
   const { emitAgentEvent } = await import("../server/agents/events");
   await emitAgentEvent({
     orgId,
@@ -760,7 +865,7 @@ async function afterOfferAnswer(orgId: string, offerId: string, _r: Row, c: Ctx)
     orgId,
     c.applicationId,
     (cand) =>
-      `No proposed L${c.level} time suits the whole panel for ${cand} (${said}). The times were not sent to the candidate; the Interview coordinator offers new ones${suggested.length ? ", starting from the panel's suggestions" : ""}.`,
+      `No proposed L${c.level} time suits the whole panel for ${cand} (${said}).${tooSoonSaid} The times were not sent to the candidate; the Interview coordinator offers new ones${suggested.length ? ", starting from the panel's suggestions" : ""}.`,
   );
 }
 
@@ -1000,7 +1105,12 @@ export async function tellDesk(
     if (!a) return;
     const desk = await import("../server/desk/desk.server");
     const conv = await desk.conversationForRequisition(orgId, a.requisitionId);
-    if (conv) await desk.postMessage(conv, { role: "desk", body: body(a.name ?? "the candidate") });
+    if (conv)
+      await desk.postMessage(conv, {
+        role: "desk",
+        body: body(a.name ?? "the candidate"),
+        applicationId,
+      });
   } catch {
     /* the thread is a courtesy; the audit trail has the record */
   }

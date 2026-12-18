@@ -28,8 +28,19 @@ We credit reporters in release notes on request.
   account menu hides the option and the change/reset endpoints refuse it.
 - Authorization contract: every tenant-scoped server function uses `requireOrg`, `requireRole`,
   `requireOrgOwner` or `requirePlatformAdmin`, and every query carries an explicit `orgId`
-  predicate. There is no database row-level-security fallback; server middleware and query scope
-  are the mandatory tenant boundary.
+  predicate. Server middleware and query scope are the mandatory tenant boundary. Row-level
+  security is being added as a fail-closed backstop (`docs/security/rls-design.md`): the tenant
+  middleware runs each handler inside `withOrg` (`src/server/org-scope.ts`), and every statement
+  then runs in a short transaction that sets the transaction-local `app.org_id`. Database roles
+  `atsiq_app` (tenant, subject to RLS), `atsiq_system` (cross-organisation workers, bypasses RLS,
+  `DATABASE_URL_SYSTEM`) and `atsiq_readonly` are created by migration 0138 where the migrating role has CREATEROLE; in production 0138 ran on 2026-12-14 as `scouts`, which has no CREATEROLE, so they do not exist yet (checked 2026-12-16), and `atsiq_app` is created by the database operator at the cutover. Policies are generated
+  from the schema (`scripts/gen-rls-policies.ts` → `drizzle/rls/enforce.sql`) and CI proves they
+  isolate tenants for `atsiq_app`, and every entry point runs inside `withOrg` or an allow-listed `withSystem` scope
+  (`docs/security/rls-design.md` §2b, enforced in CI by `scripts/check-system-scope.ts`); public
+  link functions, agent runs and outbound email run inside the one organisation they belong to. Migration 0139 enables RLS (not forced) on every tenant table, and CI
+  fails when a tenant table lacks it (`scripts/check-rls-coverage.ts`). Postgres enforces isolation once
+  `DATABASE_URL` connects as `atsiq_app` (`docs/security/rls-cutover.md`); the table owner, used for
+  migrations and `DATABASE_URL_SYSTEM`, is not filtered.
 - Roles are stored in a separate membership-role table. Platform administration is a separate,
   server-validated allowlist and is never inferred from browser storage.
 - Candidate merges (candidate identity, `src/server/candidates/identity.server.ts`) are
@@ -57,6 +68,16 @@ We credit reporters in release notes on request.
   limit to the careers mailbox with an Exchange application access policy. The poller is
   read-only, calls fixed Microsoft hosts, validates the tenant and mailbox before they enter a
   URL path, and files mail under the connection's organisation — never by the recipient address.
+- Personal data at rest (DPDP Act s.8(5) safeguards): every stored file — CVs and the
+  candidate's pre-onboarding documents (ID, photo, payslips, letters, certificates) — is
+  AES-256-GCM encrypted before it reaches object storage, bound to its storage path so a copied
+  file will not open. What was read from those documents (full ID numbers, pay) and the
+  candidate's typed education, experience and pay are encrypted column-by-column
+  (`onboarding_documents.extracted_text/extracted/declared`,
+  `onboarding_declarations.pay/experience/education`). Keys are HKDF sub-keys of
+  `SECRET_ENCRYPTION_KEY`, one per purpose. Data saved before this was re-written by
+  `scripts/encrypt-at-rest.ts`. Erasing a candidate deletes their whole
+  `<org>/onboarding/<candidate>/` folder as well as their CVs.
 - Secrets: `SECRET_ENCRYPTION_KEY` encrypts stored credentials (AES-256-GCM); OAuth state
   is HMAC-signed with required secrets; no secret values are committed. Every organisation supplies
   its own AI provider key, and no deployment-level AI key is used as a fallback (sole exception: the
@@ -165,6 +186,12 @@ We credit reporters in release notes on request.
   The Service health page and its server function are platform-admin only; SLO alert webhooks are
   HMAC-signed and sent through `safeFetch`; SLO alert notifications are audited. Incoming
   `traceparent` headers are validated and only their ids are reused.
+- SOC 2: `docs/security/soc2-controls.md` is the auditor-facing control description, by Trust
+  Services Criteria. Platform → SOC 2 controls (`/platform-soc2`) shows it, as built into the
+  running release, with print and PDF export, to platform super admins only: it is bundled on the
+  server and returned by a `requirePlatformAdmin` server function, never shipped in the browser
+  bundle. `docs/security/soc2-status.md` is the internal engineering note and is not shown there;
+  when a gap in it closes, update the matching control and exception in the controls document.
 - AI safety (full reference: `docs/guardrails.md`): untrusted CV, JD, profile and mail text is
   fenced with `untrusted()` before prompting, and every fence look-alike (any case, spacing,
   attributes, full-width brackets, invisible characters) is stripped so the fence cannot be closed
@@ -517,6 +544,47 @@ schema; any instruction-like content is reported to the reviewer rather than
 acted upon. Upload, validation and rejection decisions are written to the audit
 log with the acting user, and offer release is refused server-side until every
 mandatory document type has been validated.
+
+**Candidate upload links** (`/documents/<token>`, migration 0134). The document
+request carries a private link that files each upload against the application
+the link was issued for — never matched from a mail address or file name. Only
+the SHA-256 of the 256-bit token is stored; one live link per application
+(issuing a new one revokes the last), links expire (14 days by default) and TA
+or HR can close them. Issue and revoke are audited. The page shows only the
+checklist state (received / accepted / send again with HR's reason) — never a
+stored file or an extracted figure. Uploads are limited to PDF, images, Word and
+ZIP, 15 MB a file (40 MB a ZIP) and 40 files a link, claimed atomically before
+any file is read, and the endpoint sits behind the per-caller server-fn limiter.
+
+**Typed details and checks** (migration 0135). A government ID upload must name
+the ID type (from the list for the organisation's country), the name and the
+number as printed; a certificate upload names the qualification, institution
+and year. The server refuses a malformed number before storing anything. The
+typed name and number are compared with what the extraction agent read and with
+the candidate's record; only the last four characters of a typed ID number are
+stored. The candidate sees pass / fail per check so a wrong or someone else's
+file is replaced at once; the agent's own concerns (signs of editing and the
+like) go to HR only. Checks never approve — HR still validates every document.
+
+**Consent and declarations** (migration 0136). Nothing can be typed or uploaded
+on the page until the candidate ticks the consent statement (collection,
+automated reading and verification with past employers and issuing
+authorities); the time and statement version are stored and audited
+(`onboarding.consent_given`). The candidate then declares employment history and
+current pay, checked against the CV and the pay & availability form. Offer
+release now requires consent, the declaration and a verified photo ID and
+education certificate; experience letters and payslips are requested only after
+acceptance (enforced in the agent tool, not just its instructions) and checked
+against the declaration.
+
+**Signed declaration, photo and the letter** (migration 0137). Education is
+declared rather than proven before release; the certificate joins letters and
+payslips after acceptance. Submit requires the candidate to tick a declaration
+that everything given is true and that the offer may be withdrawn if later
+proof does not support it (time and version stored, audited). Release needs a
+verified passport-size photo (JPG/PNG only, 5 MB) and government ID; the
+released letter prints that photo and the ID masked to its last four characters
+— full ID numbers never appear in an emailed PDF.
 
 **E-mail from tests and test data.** Under `bun test` (NODE_ENV=test) `sendTemplateEmail` never contacts the relay — what would have been sent is kept in memory (`testOutbox`) — and reserved test domains (`.test`, `.local`, `.example`, `.invalid`, `example.com/.org/.net`) are never mailed at all. Test runs had used the real relay and exhausted the daily quota with bounces, which also harms the sending domain's reputation.
 

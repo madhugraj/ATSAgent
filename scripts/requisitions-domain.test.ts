@@ -126,7 +126,10 @@ const actor = (orgId: string, userId: string, memberEmail: string): lifecycle.Li
   userId,
   memberEmail,
 });
-const fields = (title = "Platform Engineer"): lifecycle.RequisitionFields => ({
+let fieldsN = 0;
+const fields = (
+  title = `Platform Engineer ${Date.now().toString(36)}-${++fieldsN}`,
+): lifecycle.RequisitionFields => ({
   title,
   departmentId: null,
   location: "Chennai",

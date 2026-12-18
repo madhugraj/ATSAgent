@@ -118,24 +118,27 @@ export async function sendInterviewerBrief(
       email: r.interviewerEmail,
     });
     confirmToken = c.token;
-    // Still waiting on the brief they already have for this time: nothing to send.
-    if (!c.created) {
+    // The latest brief they got for this round is already for this time: nothing
+    // to send — whether or not their answer row was re-created (a superseded
+    // row gets a new token). Moving away and back still sends again, because
+    // the latest brief is then for the other time.
+    {
       const { emailOutbox } = await import("@db/schema");
-      const { like } = await import("drizzle-orm");
-      const [sent] = await db
-        .select({ id: emailOutbox.id })
+      const { desc, like, notInArray } = await import("drizzle-orm");
+      const base = `interviewer-brief:${r.interviewId}:${r.interviewerEmail.toLowerCase()}:`;
+      const [last] = await db
+        .select({ key: emailOutbox.idempotencyKey })
         .from(emailOutbox)
         .where(
           and(
             eq(emailOutbox.orgId, orgId),
-            like(
-              emailOutbox.idempotencyKey,
-              `interviewer-brief:${r.interviewId}:${r.interviewerEmail.toLowerCase()}:${r.scheduledAt.toISOString()}%`,
-            ),
+            like(emailOutbox.idempotencyKey, `${base}%`),
+            notInArray(emailOutbox.status, ["suppressed", "failed"]),
           ),
         )
+        .orderBy(desc(emailOutbox.createdAt))
         .limit(1);
-      if (sent) return;
+      if (last?.key?.startsWith(`${base}${r.scheduledAt.toISOString()}`)) return;
     }
     // Accepted panelists keep the link: it is where they move the time or step down.
     confirmed = c.state === "accepted";

@@ -8,12 +8,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { requireOrg } from "./auth.middleware";
+import { requireOrg, linkScope } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 
 const Token = z.string().regex(/^[a-f0-9]{64}$/, "This link is not valid.");
 
 export const getConfirmation = createServerFn({ method: "GET" })
+  .middleware([linkScope("confirmation")])
   .validator((d: unknown) => z.object({ token: Token }).parse(d))
   .handler(async ({ data }) => {
     const { publicConfirmation } = await import("./interview-confirmations.server");
@@ -23,6 +24,7 @@ export const getConfirmation = createServerFn({ method: "GET" })
   });
 
 export const answerTime = createServerFn({ method: "POST" })
+  .middleware([linkScope("confirmation")])
   .validator((d: unknown) =>
     z
       .object({
@@ -104,6 +106,7 @@ export const overdueScorecards = createServerFn({ method: "GET" })
 /* Panel liberty (src/lib/panel-changes.server.ts): public, token-keyed. */
 
 export const getChangeOptions = createServerFn({ method: "GET" })
+  .middleware([linkScope("confirmation")])
   .validator((d: unknown) =>
     z.object({ token: Token, durationMins: z.number().int().min(15).max(240).optional() }).parse(d),
   )
@@ -113,6 +116,7 @@ export const getChangeOptions = createServerFn({ method: "GET" })
   });
 
 export const changeInterviewTime = createServerFn({ method: "POST" })
+  .middleware([linkScope("confirmation")])
   .validator((d: unknown) =>
     z
       .object({
@@ -133,6 +137,7 @@ export const changeInterviewTime = createServerFn({ method: "POST" })
   });
 
 export const getRoundScorecard = createServerFn({ method: "GET" })
+  .middleware([linkScope("confirmation")])
   .validator((d: unknown) => z.object({ token: Token }).parse(d))
   .handler(async ({ data }) => {
     const { publicRound } = await import("./panel-changes.server");
@@ -140,6 +145,7 @@ export const getRoundScorecard = createServerFn({ method: "GET" })
   });
 
 export const proposeScorecardChange = createServerFn({ method: "POST" })
+  .middleware([linkScope("confirmation")])
   .validator((d: unknown) => z.object({ token: Token, change: z.unknown() }).parse(d))
   .handler(async ({ data }) => {
     const { proposePlanChange } = await import("./panel-changes.server");

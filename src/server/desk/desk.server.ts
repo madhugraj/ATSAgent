@@ -15,6 +15,7 @@
 import { CEILING_MESSAGE, LEG_LIMIT_MESSAGE } from "../agents/run-messages";
 import { localWhen } from "@/lib/local-time";
 import { placeLabel } from "@/lib/work-mode";
+import { AGENT_LABEL, agentDisplayName } from "@/lib/agents.catalog";
 import type { Stage } from "@/lib/lifecycle";
 import { sourceLabel as channelSourceLabel } from "@/lib/job-channels";
 import {
@@ -296,7 +297,14 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 
 export async function postMessage(
   conv: { id: string; orgId: string },
-  m: { role: "user" | "desk" | "agent"; body: string; agentType?: string | null; card?: DeskCard },
+  m: {
+    role: "user" | "desk" | "agent";
+    body: string;
+    agentType?: string | null;
+    card?: DeskCard;
+    /** The candidate the message is about; omit for the requisition as a whole. */
+    applicationId?: string | null;
+  },
 ): Promise<void> {
   await db.insert(hiringMessages).values({
     conversationId: conv.id,
@@ -305,11 +313,30 @@ export async function postMessage(
     agentType: m.agentType ?? null,
     body: clipText(m.body, MESSAGE_MAX),
     card: (m.card ?? null) as never,
+    applicationId: m.applicationId ?? null,
   });
   await db
     .update(hiringConversations)
     .set({ updatedAt: new Date() })
     .where(eq(hiringConversations.id, conv.id));
+}
+
+/**
+ * The first of these ids that is an application in this organisation: which
+ * candidate a run result or request is about (null = the whole requisition).
+ */
+export async function candidateOf(
+  orgId: string,
+  ...ids: (string | null | undefined)[]
+): Promise<string | null> {
+  const want = ids.filter((x): x is string => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x));
+  if (!want.length) return null;
+  const found = await db
+    .select({ id: applications.id })
+    .from(applications)
+    .where(and(eq(applications.orgId, orgId), inArray(applications.id, want)));
+  const ok = new Set(found.map((f) => f.id));
+  return want.find((id) => ok.has(id)) ?? null;
 }
 
 /** Refusal for desk actions that would start work inside a workflow's thread. */
@@ -407,6 +434,35 @@ const Command = z.discriminatedUnion("type", [
     ranks: z.array(z.number().int().min(1).max(50)).max(1).optional(),
     /** "now", or the organisation's local time "YYYY-MM-DD HH:mm". */
     when: z.string().trim().max(40).optional(),
+    reason: z.string().trim().max(500).optional(),
+  }),
+  z.object({
+    // A hiring decision after interviews, from the chat: select (to the offer
+    // step), another round, hold, or reject — by the people who decide.
+    type: z.literal("decide_candidate"),
+    outcome: z.enum(["select", "next_round", "hold", "reject"]),
+    name: z.string().trim().max(120).optional(),
+    ranks: z.array(z.number().int().min(1).max(50)).max(1).optional(),
+    reason: z.string().trim().max(500).optional(),
+  }),
+  z.object({
+    // A booked interview round, from the chat: when it is, move it (time,
+    // lead or panel), mark that it did not happen, or cancel it.
+    type: z.literal("manage_interview"),
+    action: z.enum(["when", "check", "move", "not_held", "cancel"]),
+    name: z.string().trim().max(120).optional(),
+    /** The round's length when they give or change it. */
+    durationMins: z.number().int().min(15).max(180).optional(),
+    ranks: z.array(z.number().int().min(1).max(50)).max(1).optional(),
+    level: z.number().int().min(1).max(5).optional(),
+    /** The organisation's local time "YYYY-MM-DD HH:mm". */
+    when: z.string().trim().max(40).optional(),
+    /** The lead interviewer, by name or e-mail, when they change it. */
+    interviewer: z.string().trim().max(120).optional(),
+    /** The whole panel besides the lead, by name or e-mail, when they change it. */
+    panel: z.array(z.string().trim().max(120)).max(8).optional(),
+    /** not_held: who did not turn up. */
+    outcome: z.enum(["candidate_no_show", "interviewer_unavailable", "cancelled"]).optional(),
     reason: z.string().trim().max(500).optional(),
   }),
   z.object({
@@ -521,6 +577,8 @@ const SYSTEM = [
   '- Candidates: "show me the candidates / the list", "who is shortlisted?", "who is in L1?" → {"type":"show_candidates"} with "stage" when they ask about one stage (shortlisted, l1, …); the system posts the list with names. "Any other / more matching CVs in the pool?", "rescan / search / check the pool", "find more candidates like X" → {"type":"search_pool"}; the system searches the talent pool for people not yet in this role\'s pipeline. Right after a pool search, "add them", "add Priya and Arun", "add all" → {"type":"add_from_pool"} with "names" (as they said them) or "all":true. Never answer these from FACTS counts and never send the person to another page instead; never treat a pool search as a re-score.',
   '- Going back a step: "re-score the candidates" → {"type":"go_back","step":"rescore"}; "send Meera back to screening", "move candidate 2 back to shortlisted", "undo the rejection of Ravi", "bring her back to L1" → {"type":"go_back","step":"move_candidate"} with "name" or "ranks":[n] and "toStage" (one of sourced, applied, ai_screened, shortlisted, l1, l2, l3, reserve — "screening" is "applied", undoing a rejection is "shortlisted" unless they say otherwise). Add "reason":"<their words>" when they say why; when the desk has just asked why and they answer, it is the same go_back command with "reason" and the details from the conversation. Never feedback.',
   '- An AI screening call that FACTS shows is already arranged: "when is the call?" → {"type":"manage_call","action":"when"}; "call now", "call her now", "move the call to Friday 3 pm", "she is unavailable tomorrow, call on Thursday" → {"type":"manage_call","action":"move","when":"now" or "YYYY-MM-DD HH:mm" in the organisation\'s time (NOW gives today)}; "cancel the call" → {"type":"manage_call","action":"cancel"}. Add "name" when they name the candidate and "reason" with their words. With no call arranged, calling is call_candidate.',
+  '- A hiring decision on a candidate who has been interviewed: "select Vishal", "go ahead with Vishal", "make Vishal an offer" → {"type":"decide_candidate","outcome":"select"}; "one more round for Vishal", "move him to L3" (forward, after interviews) → {"type":"decide_candidate","outcome":"next_round"}; "put Vishal on hold" → {"type":"decide_candidate","outcome":"hold"}; "reject Vishal", "not moving ahead with him" → {"type":"decide_candidate","outcome":"reject"}. Add "name" and "reason" with their words. Moving back a step is go_back, never this.',
+  '- An interview round (L1, L2, L3): "when is Sweatha\'s L2?" → {"type":"manage_interview","action":"when"}; "move Sweatha\'s L2 to Friday 3 pm", "book her L2 on Friday 3 pm with Priya", "reschedule it with Priya and Ravi", "change the panel to Priya", "make it 30 minutes" → {"type":"manage_interview","action":"move","when":"YYYY-MM-DD HH:mm" in the organisation\'s time (only when they gave a time),"interviewer":"the lead they named","panel":["the others they named"],"durationMins":the length when they say it}; "is Priya free for Sweatha\'s L2 at 4 pm?", "check her availability today at 4 pm" → {"type":"manage_interview","action":"check","when":"YYYY-MM-DD HH:mm","interviewer":"who they named","durationMins":the length if said} — checking never books; book only when they say book, schedule, move or "yes, book it"; "the L2 did not happen", "she did not turn up", "the panel did not join" → {"type":"manage_interview","action":"not_held","outcome":"candidate_no_show"|"interviewer_unavailable"|"cancelled"}; "cancel the interview" → {"type":"manage_interview","action":"cancel"}. Add "name" for the candidate, "level" when they say the round, and "reason" with their words. Interviews are never manage_call.',
   '- "call again", "do the screening call again", "redo the AI call", "phone Meera", "call candidate 2" → {"type":"call_candidate"} with "name" when they name the candidate (as they said it) or "ranks":[n] for a rank — never feedback, even when OPEN REQUESTS lists something: the system arranges an AI phone screening call. Add "reason":"<their words>" when they say why. When the desk has just asked why a call should be repeated and they answer, that is the same command with "reason" (and the name from the conversation).',
   '- When the person delegates a detail to you or to the market ("as per market needs", "you decide", "what does the market say?", "pick it up from research") → {"type":"research","fields":[...]} with the fields they delegated: "skills", "experience" and/or "budget". (JD details are not a research command — for those set researchRole true as above.) When OPEN PROPOSAL is yes and they agree ("ok", "yes", "use these", "go ahead") → {"type":"accept"}.',
   '- "show / see / open / read the JD (job description)" → {"type":"show_jd"}; the system posts the full text. Never summarise the JD instead or send the person elsewhere to read it.',
@@ -568,9 +626,7 @@ export async function runTurn(
     `OPEN REQUESTS (from agents in this thread): ${
       requests.length
         ? requests
-            .map(
-              (r) => `"${r.title}" by the ${AGENT_TITLE[r.agentType] ?? r.agentType} (${r.kind})`,
-            )
+            .map((r) => `"${r.title}" by the ${agentTitle(r.agentType)} (${r.kind})`)
             .join("; ")
         : "none"
     }`,
@@ -709,7 +765,7 @@ async function startForThread(
   if (!(await agentOn(conv.orgId, agentType))) {
     await postMessage(conv, {
       role: "desk",
-      body: `The ${AGENT_NAME[agentType] ?? agentType} is switched off, so I can't continue automatically. Switch it on in Agent settings, or carry on from the requisition page.`,
+      body: `The ${agentTitle(agentType)} is switched off, so I can't continue automatically. Switch it on in Agent settings, or carry on from the requisition page.`,
     });
     return null;
   }
@@ -946,7 +1002,7 @@ type QueuedWork = {
  * drainQueuedWork starts it once that run ends.
  */
 async function queueWork(conv: Conversation, w: Omit<QueuedWork, "type" | "state">): Promise<void> {
-  const name = AGENT_NAME[w.agentType] ?? w.agentType;
+  const name = agentTitle(w.agentType);
   const run = await blockingRun(conv.orgId, w.agentType, w.requisitionId);
   let why = `The ${name} is mid-way through other work on this role.`;
   if (run?.status === "awaiting_human") {
@@ -1728,10 +1784,16 @@ export async function screenCandidates(
   // Keep the order the person chose (rank order for "the first N").
   rows.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
   const [req] = await db
-    .select({ code: requisitions.code, title: requisitions.title })
+    .select({ code: requisitions.code, title: requisitions.title, status: requisitions.status })
     .from(requisitions)
-    .where(eq(requisitions.id, conv.requisitionId))
+    .where(and(eq(requisitions.id, conv.requisitionId), eq(requisitions.orgId, conv.orgId)))
     .limit(1);
+  // Only an open (approved) role screens anyone: a closed, held or rejected
+  // role must never phone or e-mail candidates again.
+  if (req?.status !== "approved")
+    throw new Error(
+      `${req?.code ?? "This role"} is ${req ? (STATUS_WORDS[req.status] ?? req.status) : "not open"}, so no one can be screened for it.`,
+    );
   await writeAudit({
     actor: `user:${userId}`,
     actorUserId: userId,
@@ -1854,12 +1916,36 @@ export async function handleUserMessage(
   userId: string,
   text: string,
   card?: DeskCard,
+  /** The candidate the chat is filtered to: the message is about them unless it names someone. */
+  about?: string,
 ): Promise<void> {
   // The desk's AI work for a role counts towards that role's hiring cost.
   const { withAiSubject } = await import("../agents/context");
+  const aboutApp = about ? await candidateInRole(conv, about) : null;
   return withAiSubject({ requisitionId: conv.requisitionId }, () =>
-    handleUserMessageInner(conv, userId, text, card),
+    handleUserMessageInner(conv, userId, text, card, aboutApp),
   );
+}
+
+/** An application of this thread's requisition (org-scoped), with the candidate's name. */
+async function candidateInRole(
+  conv: Conversation,
+  applicationId: string,
+): Promise<{ id: string; name: string } | null> {
+  if (!conv.requisitionId) return null;
+  const [a] = await db
+    .select({ id: applications.id, name: candidates.fullName })
+    .from(applications)
+    .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+    .where(
+      and(
+        eq(applications.id, applicationId),
+        eq(applications.orgId, conv.orgId),
+        eq(applications.requisitionId, conv.requisitionId),
+      ),
+    )
+    .limit(1);
+  return a ? { id: a.id, name: a.name ?? "" } : null;
 }
 
 /**
@@ -1933,8 +2019,14 @@ async function handleUserMessageInner(
   userId: string,
   text: string,
   card?: DeskCard,
+  about?: { id: string; name: string } | null,
 ): Promise<void> {
-  await postMessage(conv, { role: "user", body: text, ...(card ? { card } : {}) });
+  await postMessage(conv, {
+    role: "user",
+    body: text,
+    ...(card ? { card } : {}),
+    applicationId: about?.id ?? null,
+  });
   const history = await db
     .select({ role: hiringMessages.role, body: hiringMessages.body })
     .from(hiringMessages)
@@ -1967,7 +2059,14 @@ async function handleUserMessageInner(
   }
 
   // Commands the person gave in words.
-  const cmd = turn.command;
+  // Filtered to one candidate: a command that names nobody is about them.
+  const cmd =
+    about?.name &&
+    "name" in turn.command &&
+    !turn.command.name?.trim() &&
+    !("ranks" in turn.command && turn.command.ranks?.length)
+      ? { ...turn.command, name: about.name }
+      : turn.command;
   if (conv.status === "closed" && cmd.type !== "none") {
     await postMessage(conv, {
       role: "desk",
@@ -2008,6 +2107,14 @@ async function handleUserMessageInner(
   }
   if (cmd.type === "manage_call") {
     await manageCallFromDesk(conv, userId, cmd);
+    return;
+  }
+  if (cmd.type === "decide_candidate") {
+    await decideCandidateFromDesk(conv, userId, cmd);
+    return;
+  }
+  if (cmd.type === "manage_interview") {
+    await manageInterviewFromDesk(conv, userId, cmd);
     return;
   }
   if (cmd.type === "go_back") {
@@ -2141,6 +2248,8 @@ export async function onRunFinished(run: {
   status: "done" | "failed";
   result: string | null;
   error: string | null;
+  subjectType?: string | null;
+  subjectId?: string | null;
 }): Promise<void> {
   if (run.mode === "replay") return;
   // This run may have been holding the role's slot for queued desk work.
@@ -2150,11 +2259,14 @@ export async function onRunFinished(run: {
   if (!run.conversationId) return;
   const conv = await loadConversation(run.orgId, run.conversationId).catch(() => null);
   if (!conv) return;
-  const name = AGENT_NAME[run.agentType] ?? `${run.agentType} agent`;
+  const name = agentTitle(run.agentType);
   if (run.status === "done" && (await recapAlreadyPosted(conv, run))) return;
+  const applicationId =
+    run.subjectType === "application" ? await candidateOf(run.orgId, run.subjectId) : null;
   await postMessage(conv, {
     role: "agent",
     agentType: run.agentType,
+    applicationId,
     body:
       run.status === "done"
         ? readableAgentText(run.result ?? "Done.")
@@ -2235,7 +2347,13 @@ export function taskStep(
 }
 
 export async function onTaskOpened(
-  run: { conversationId: string | null; orgId: string; agentType: string },
+  run: {
+    conversationId: string | null;
+    orgId: string;
+    agentType: string;
+    subjectType?: string | null;
+    subjectId?: string | null;
+  },
   task: {
     id: string;
     kind: string;
@@ -2277,9 +2395,25 @@ export async function onTaskOpened(
   const body = clipText(readableAgentText(task.body), 6000);
   const revision = task.kind === "approval" ? await revisionOf(conv, task) : null;
   const repeated = (prev?.card as { body?: string } | null)?.body === body && body.length > 0;
+  const actionArgs = (
+    task.proposedAction as {
+      args?: {
+        applicationId?: string;
+        subject?: { applicationId?: string; id?: string; type?: string };
+      };
+    } | null
+  )?.args;
+  const applicationId = await candidateOf(
+    conv.orgId,
+    actionArgs?.subject?.applicationId,
+    actionArgs?.applicationId,
+    actionArgs?.subject?.type === "application" ? actionArgs.subject.id : null,
+    run.subjectType === "application" ? run.subjectId : null,
+  );
   await postMessage(conv, {
     role: "agent",
     agentType: run.agentType,
+    applicationId,
     body:
       task.kind === "clarification"
         ? run.agentType === "expert_interview"
@@ -2623,6 +2757,11 @@ const AGENT_TITLE: Record<string, string> = {
   copilot: "Aditi",
 };
 
+/** The desk's name for an agent: its desk wording, else the shared catalog's — never the type id. */
+function agentTitle(type: string): string {
+  return AGENT_TITLE[type] ?? AGENT_NAME[type] ?? agentDisplayName(type);
+}
+
 /** Agents that work alongside the journey rather than being a step of it. */
 const SIDE_STEP: Record<string, string> = {
   publishing:
@@ -2737,7 +2876,7 @@ export async function deskProgress(conv: Conversation): Promise<DeskProgress> {
     ? await (
         await import("./interview-board.server")
       ).interviewBoard(conv.orgId, conv.requisitionId, {
-        agentTitle: (t) => AGENT_TITLE[t] ?? t,
+        agentTitle,
         when: (d) =>
           d.toLocaleString("en-IN", {
             weekday: "short",
@@ -2842,7 +2981,7 @@ export async function deskProgress(conv: Conversation): Promise<DeskProgress> {
       stage: cur,
       text: TEXT[cur],
       agentType,
-      agentName: agentType ? (AGENT_TITLE[agentType] ?? agentType) : null,
+      agentName: agentType ? agentTitle(agentType) : null,
       agentEnabled,
       run,
       waitingForYou: Number(w?.n ?? 0),
@@ -3153,7 +3292,7 @@ export async function retryRun(conv: Conversation, userId: string, runId: string
   if (conv.kind === "workflow") throw new Error(WORKFLOW_THREAD_MESSAGE);
   if (!(await agentOn(conv.orgId, r.agentType))) {
     throw new Error(
-      `The ${AGENT_TITLE[r.agentType] ?? r.agentType} is switched off — switch it on in Agent settings first.`,
+      `The ${agentTitle(r.agentType)} is switched off — switch it on in Agent settings first.`,
     );
   }
   // One run per agent per piece of work: a second click (or a colleague's)
@@ -3176,7 +3315,7 @@ export async function retryRun(conv: Conversation, userId: string, runId: string
   if (busy) {
     const at = localWhen(busy.createdAt, await orgTimeZone(conv.orgId));
     throw new Error(
-      `The ${AGENT_TITLE[r.agentType] ?? r.agentType} is already working on this — it started ${at}${busy.status === "awaiting_human" ? " and is waiting for a person" : ""}. Nothing new was started.`,
+      `The ${agentTitle(r.agentType)} is already working on this — it started ${at}${busy.status === "awaiting_human" ? " and is waiting for a person" : ""}. Nothing new was started.`,
     );
   }
   const { startRun } = await import("../agents/runtime.server");
@@ -3200,7 +3339,7 @@ export async function retryRun(conv: Conversation, userId: string, runId: string
   });
   await postMessage(conv, {
     role: "desk",
-    body: `Trying the ${AGENT_TITLE[r.agentType] ?? r.agentType} again.`,
+    body: `Trying the ${agentTitle(r.agentType)} again.`,
     agentType: r.agentType,
   });
   const { kickAgents } = await import("../agents/orchestrator.server");
@@ -3223,7 +3362,7 @@ export async function noteHeldWork(
 ): Promise<void> {
   const conv = await conversationForRequisition(orgId, requisitionId);
   if (!conv) return;
-  const name = AGENT_TITLE[agentType] ?? agentType;
+  const name = agentTitle(agentType);
   const tasks = await db
     .select({ title: agentTasks.title })
     .from(agentTasks)
@@ -3260,7 +3399,7 @@ export async function notifyAgentOff(
   if (!conv) return;
   const body =
     SIDE_STEP[agentType] ??
-    `The next step needs the ${AGENT_TITLE[agentType] ?? agentType}, which is switched off. Switch it on in Agent settings and I'll continue — or do this step yourself in Manual mode.`;
+    `The next step needs the ${agentTitle(agentType)}, which is switched off. Switch it on in Agent settings and I'll continue — or do this step yourself in Manual mode.`;
   const [last] = await db
     .select({ body: hiringMessages.body })
     .from(hiringMessages)
@@ -3446,7 +3585,7 @@ export async function deskActivity(conv: Conversation): Promise<DeskActivity> {
   const working = !paused && (run.status === "running" || run.status === "queued");
   return {
     agentType: run.agentType,
-    agentName: AGENT_TITLE[run.agentType] ?? run.agentType,
+    agentName: agentTitle(run.agentType),
     status: paused ? "paused" : run.status,
     steps: working
       ? [...steps, { label: run.status === "queued" ? "Starting" : "Thinking", state: "working" }]
@@ -3543,7 +3682,7 @@ export async function workflowRunActivity(
   if (working)
     recent.push({ label: run.status === "queued" ? "Starting" : "Thinking", state: "working" });
   return {
-    agentName: AGENT_TITLE[run.agentType] ?? run.agentType,
+    agentName: agentTitle(run.agentType),
     status: paused ? "paused" : run.status,
     lines: recent,
   };
@@ -4082,7 +4221,7 @@ export async function stopRoleAgents(conv: Conversation, userId: string): Promis
     );
   const { cancelRun } = await import("../agents/runtime.server");
   for (const r of active) await cancelRun({ orgId: conv.orgId, runId: r.id, userId });
-  const names = [...new Set(active.map((r) => AGENT_NAME[r.agentType] ?? r.agentType))];
+  const names = [...new Set(active.map((r) => agentTitle(r.agentType)))];
   await postMessage(conv, {
     role: "desk",
     body: names.length
@@ -4161,7 +4300,7 @@ export async function onRequisitionEnded(
     select
       (select count(*) from interviews i join applications a on a.id = i.application_id
         where a.requisition_id = ${requisitionId} and i.org_id = ${orgId}
-          and i.status = 'scheduled' and i.scheduled_at > now())::int as rounds,
+          and i.status in ('scheduled', 'rescheduled') and i.scheduled_at > now())::int as rounds,
       (select count(*) from offers o join applications a on a.id = o.application_id
         where a.requisition_id = ${requisitionId} and o.org_id = ${orgId}
           and o.status in ('draft','pending_hr','pending_cbo','approved','released','countered'))::int as offers,
@@ -4645,7 +4784,7 @@ export async function sendFeedback(
       role: "desk",
       body: `Which request is that about — ${allRequests
         .slice(0, 5)
-        .map((r) => `"${r.title}" (${AGENT_TITLE[r.agentType] ?? r.agentType})`)
+        .map((r) => `"${r.title}" (${agentTitle(r.agentType)})`)
         .join(", ")} — or something else? Nothing was sent yet.`,
     });
     return;
@@ -4660,7 +4799,7 @@ export async function sendFeedback(
           r.kind === "clarification" ||
           (r.kind === "gate" && (r.subjectType === "jd" || r.subjectType === "requisition")),
     ) ?? null;
-  const agent = (r: OpenRequest) => AGENT_TITLE[r.agentType] ?? `${r.agentType} agent`;
+  const agent = (r: OpenRequest) => agentTitle(r.agentType);
   if (!target && template?.trim() && conv.requisitionId) {
     // Nothing to send back, but the question deserves an answer: which
     // template shaped the current job description?
@@ -5042,7 +5181,22 @@ export function fixPlurals(text: string): string {
  * plurals, times in the organisation's time zone.
  */
 export function tidyForPeople(text: string, timeZone: string): string {
-  return fixPlurals(localizeUtc(readableAgentText(text), timeZone));
+  return fixPlurals(localizeUtc(readableAgentText(withAgentNames(text)), timeZone));
+}
+
+/**
+ * Messages saved before agents were always named by label ("The panel_l1
+ * agent stopped…") read with the label: "The L1 panel agent stopped…".
+ */
+export function withAgentNames(text: string): string {
+  return text.replace(
+    /\b([Tt]he )?([a-z]+(?:_[a-z0-9]+)+)( agent\b)?/g,
+    (whole, the: string | undefined, type: string) => {
+      const label = AGENT_LABEL[type];
+      if (!label) return whole;
+      return the ? `${the}${label}` : label;
+    },
+  );
 }
 
 export const deskTimeZone = (orgId: string) => orgTimeZone(orgId);
@@ -5282,7 +5436,7 @@ async function explainAfterJd(conv: Conversation, jdId: string | null): Promise<
   for (const n of NEXT_AFTER_JD)
     items.push({
       agentType: n.agentType,
-      name: AGENT_TITLE[n.agentType] ?? n.agentType,
+      name: agentTitle(n.agentType),
       text: n.text,
       enabled: await agentOn(orgId, n.agentType),
     });
@@ -5630,7 +5784,8 @@ export async function manageCallFromDesk(
     reason?: string | undefined;
   },
 ): Promise<void> {
-  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
   if (!conv.requisitionId) {
     await say("Choose or create the role first.");
     return;
@@ -5643,6 +5798,7 @@ export async function manageCallFromDesk(
     return;
   }
   const app = await pickCandidate(conv, cmd, say, { lastCalled: true });
+  if (app) aboutApp = app.id;
   if (!app) return;
   const call = await openCallFor(conv.orgId, app.id);
   const tz = await orgTimeZone(conv.orgId);
@@ -5765,6 +5921,509 @@ export async function manageCallFromDesk(
  * asked) the one the role's latest screening call was with. Says why when none or
  * several match, and returns null.
  */
+/**
+ * A hiring decision from the chat (RCA REQ-2026-003: Vishal's L3 was scored on
+ * 3 December and nobody could move him from the thread). Only the people who
+ * decide — the hiring manager, the HR head or the CBO. When the Evaluation
+ * agent's hiring-decision request is open, the chat answers it as the person
+ * (agreeing approves it; deciding otherwise declines it with the reason and
+ * applies the person's decision); with none open the same effects apply:
+ * select → noted and handed to the Offer step (hiring.selected), next round →
+ * the next interview level (the Interview coordinator arranges it), hold or
+ * reject → the stage, with the reason. Audited either way.
+ */
+export async function decideCandidateFromDesk(
+  conv: Conversation,
+  userId: string,
+  cmd: {
+    outcome: "select" | "next_round" | "hold" | "reject";
+    name?: string | undefined;
+    ranks?: number[] | undefined;
+    reason?: string | undefined;
+  },
+): Promise<void> {
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
+  if (!conv.requisitionId) {
+    await say("Choose or create the role first.");
+    return;
+  }
+  const { assertRole, activeOrgOf } = await import("@/lib/auth.middleware");
+  try {
+    await assertRole(userId, conv.orgId, ["hiring_manager", "hr_head", "president_cbo"]);
+  } catch {
+    await say("Only the hiring manager, the HR head or the CBO can make a hiring decision.");
+    return;
+  }
+  const org = await activeOrgOf(userId);
+  if (!org || org.orgId !== conv.orgId) {
+    await say("You are not a member of this organisation any more.");
+    return;
+  }
+  const app = await pickCandidate(conv, cmd, say);
+  if (app) aboutApp = app.id;
+  if (!app) return;
+  const reason = cmd.reason?.trim() || "";
+  if ((cmd.outcome === "reject" || cmd.outcome === "hold") && !reason) {
+    await say(
+      `Why ${cmd.outcome === "reject" ? "is " + app.name + " not moving ahead" : "put " + app.name + " on hold"}? The reason is kept on their record.`,
+    );
+    return;
+  }
+  const { interviews } = await import("@db/schema");
+  const [row] = await db
+    .select({ stage: applications.stage, candidateId: applications.candidateId })
+    .from(applications)
+    .where(and(eq(applications.id, app.id), eq(applications.orgId, conv.orgId)))
+    .limit(1);
+  const { STAGE_LABEL } = await import("@/lib/lifecycle");
+  const stage = (row?.stage ?? "") as Stage;
+  const m = /^l(\d)$/.exec(stage);
+  if (!row || !m) {
+    await say(
+      `${app.name} is at ${STAGE_LABEL[stage] ?? stage}, not in an interview round — a hiring decision is made after their interviews.`,
+    );
+    return;
+  }
+  const level = Number(m[1]);
+  const live = await db
+    .select({ level: interviews.level })
+    .from(interviews)
+    .where(
+      and(
+        eq(interviews.orgId, conv.orgId),
+        eq(interviews.applicationId, app.id),
+        inArray(interviews.status, ["pending_scheduling", "scheduled", "rescheduled"]),
+      ),
+    )
+    .limit(1);
+  if (live.length && cmd.outcome !== "reject" && cmd.outcome !== "hold") {
+    await say(
+      `${app.name}'s L${live[0]!.level} is still booked or being arranged. Decide after it, or say "the L${live[0]!.level} did not happen" first.`,
+    );
+    return;
+  }
+  const actor = { orgId: conv.orgId, userId, memberEmail: org.memberEmail };
+  const audit = (detail: Record<string, unknown>) =>
+    writeAudit({
+      actor: `user:${userId}`,
+      actorUserId: userId,
+      orgId: conv.orgId,
+      action: "desk.hiring_decision",
+      entityType: "application",
+      entityId: app.id,
+      detail: {
+        via: "hiring_desk",
+        conversation_id: conv.id,
+        outcome: cmd.outcome,
+        reason,
+        ...detail,
+      },
+    });
+  // The Evaluation agent's open request, if any: answered, never left hanging.
+  const [task] = await db
+    .select({ id: agentTasks.id, action: agentTasks.proposedAction })
+    .from(agentTasks)
+    .where(
+      and(
+        eq(agentTasks.orgId, conv.orgId),
+        eq(agentTasks.status, "open"),
+        sql`${agentTasks.proposedAction} #>> '{args,subject,type}' = 'hiring_decision'`,
+        sql`${agentTasks.proposedAction} #>> '{args,subject,applicationId}' = ${app.id}`,
+      ),
+    )
+    .limit(1);
+  const recommended = (task?.action as { args?: { subject?: { recommendation?: string } } } | null)
+    ?.args?.subject?.recommendation;
+  const { resolveTask } = await import("../agents/runtime.server");
+  try {
+    if (task && recommended === cmd.outcome) {
+      await resolveTask({
+        orgId: conv.orgId,
+        taskId: task.id,
+        userId,
+        decision: { status: "approved", comment: reason || undefined },
+      });
+      await audit({ taskId: task.id, agreed: true });
+      await say(
+        `Done — ${app.name}: ${OUTCOME_SAID[cmd.outcome]}, as the Evaluation agent recommended.${cmd.outcome === "select" ? " The Offer step takes it from here." : ""}`,
+      );
+      return;
+    }
+    if (task)
+      await resolveTask({
+        orgId: conv.orgId,
+        taskId: task.id,
+        userId,
+        decision: {
+          status: "rejected",
+          reason: `Decided from the hiring desk: ${OUTCOME_SAID[cmd.outcome]}${reason ? ` — ${reason}` : ""}`,
+        },
+      });
+    const pipeline = await import("@/lib/pipeline.server");
+    if (cmd.outcome === "select") {
+      await pipeline.addCandidateNoteCore(actor, {
+        candidateId: row.candidateId,
+        body: `Hiring decision: SELECT (hiring desk).${reason ? ` ${reason}` : ""}`,
+      });
+      const { emitAgentEvent } = await import("../agents/events");
+      await emitAgentEvent({
+        orgId: conv.orgId,
+        type: "hiring.selected",
+        subjectType: "application",
+        subjectId: app.id,
+        actorUserId: userId,
+        payload: { rationale: reason || "Selected from the hiring desk." },
+      });
+    } else if (cmd.outcome === "next_round") {
+      if (level >= 3) {
+        await say(`${app.name} has had L${level}, the last round. Select, hold or reject them.`);
+        return;
+      }
+      await pipeline.moveStageCore(actor, {
+        applicationId: app.id,
+        toStage: `l${level + 1}` as Stage,
+        reason: reason || `Moved to L${level + 1} from the hiring desk`,
+      });
+    } else {
+      await pipeline.moveStageCore(actor, {
+        applicationId: app.id,
+        toStage: cmd.outcome === "reject" ? "rejected" : "on_hold",
+        reason,
+      });
+    }
+  } catch (e) {
+    await say((e as Error).message);
+    return;
+  }
+  await audit({ taskId: task?.id ?? null, agreed: false });
+  await say(
+    cmd.outcome === "select"
+      ? `Done — ${app.name} is selected. The Offer step takes it from here.`
+      : cmd.outcome === "next_round"
+        ? `Done — ${app.name} moves to L${level + 1}; the Interview coordinator arranges it with the panel.`
+        : `Done — ${app.name} is ${OUTCOME_SAID[cmd.outcome]}. The reason is on their record.`,
+  );
+}
+
+const OUTCOME_SAID = {
+  select: "selected",
+  next_round: "another round",
+  hold: "on hold",
+  reject: "not moving ahead",
+} as const;
+
+/**
+ * A booked interview round, from the chat (RCA REQ-2026-003: a person stuck
+ * with a round nobody could move from the thread). Same roles as the
+ * Interviews page; every change goes through the same cores — a move is a
+ * re-schedule with the person's reason (panel asked to confirm again, the
+ * candidate re-invited once they have), "did not happen" is the round outcome
+ * (the Interview coordinator offers new times), cancel withdraws the round.
+ */
+export async function manageInterviewFromDesk(
+  conv: Conversation,
+  userId: string,
+  cmd: {
+    action: "when" | "check" | "move" | "not_held" | "cancel";
+    name?: string | undefined;
+    durationMins?: number | undefined;
+    ranks?: number[] | undefined;
+    level?: number | undefined;
+    when?: string | undefined;
+    interviewer?: string | undefined;
+    panel?: string[] | undefined;
+    outcome?: "candidate_no_show" | "interviewer_unavailable" | "cancelled" | undefined;
+    reason?: string | undefined;
+  },
+): Promise<void> {
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
+  if (!conv.requisitionId) {
+    await say("Choose or create the role first.");
+    return;
+  }
+  const { assertRole } = await import("@/lib/auth.middleware");
+  try {
+    await assertRole(userId, conv.orgId, ["recruiter", "hr_head", "president_cbo"]);
+  } catch {
+    await say("Only TA, the HR head or the CBO can change an interview.");
+    return;
+  }
+  const app = await pickCandidate(conv, cmd, say);
+  if (app) aboutApp = app.id;
+  if (!app) return;
+  const { interviews, orgMembers, panelists, users } = await import("@db/schema");
+  const rounds = await db
+    .select()
+    .from(interviews)
+    .where(
+      and(
+        eq(interviews.orgId, conv.orgId),
+        eq(interviews.applicationId, app.id),
+        inArray(interviews.status, ["scheduled", "rescheduled"]),
+        cmd.level ? eq(interviews.level, cmd.level) : undefined,
+      ),
+    )
+    .orderBy(desc(interviews.level));
+  let round = rounds[0];
+  const tz = await orgTimeZone(conv.orgId);
+  // Nothing booked, and they gave a time: book the round afresh — at the level
+  // they named, else the candidate's current round — taking length, mode and
+  // people from that level's last round (one that did not happen, say).
+  let fresh = false;
+  if (!round && (cmd.action === "move" || cmd.action === "check") && cmd.when) {
+    const [a] = await db
+      .select({ stage: applications.stage })
+      .from(applications)
+      .where(and(eq(applications.id, app.id), eq(applications.orgId, conv.orgId)))
+      .limit(1);
+    const lvl = cmd.level ?? Number(/^l(\d)$/.exec(a?.stage ?? "")?.[1] ?? 0);
+    if (lvl) {
+      const [prev] = await db
+        .select()
+        .from(interviews)
+        .where(
+          and(
+            eq(interviews.orgId, conv.orgId),
+            eq(interviews.applicationId, app.id),
+            eq(interviews.level, lvl),
+          ),
+        )
+        .orderBy(desc(interviews.createdAt))
+        .limit(1);
+      if (prev || cmd.interviewer) {
+        round = {
+          ...(prev ?? ({} as typeof interviews.$inferSelect)),
+          level: lvl,
+          durationMins: prev?.durationMins ?? 60,
+          mode: prev?.mode ?? "online",
+          teamsLink: null,
+          panel: prev?.panel ?? [],
+        } as typeof interviews.$inferSelect;
+        fresh = true;
+      }
+    }
+  }
+  if (!round) {
+    // Not booked is not the whole story: say where the round's time stands.
+    const { roundStory } = await import("@/lib/round-negotiation.server");
+    const story = await roundStory(conv.orgId, app.id, cmd.level ?? null, app.name, tz);
+    if (story) {
+      await say(
+        `${story.text}\nTo book a time yourself: "book ${app.name}'s L${story.level} on <day> <time> with <panelist>".`,
+      );
+      return;
+    }
+    await say(
+      `${app.name} has no booked${cmd.level ? ` L${cmd.level}` : ""} interview. To book one, tell me the time and who takes it (e.g. "book Sweatha's L2 on Friday 3 pm with Priya"), or let the Interview coordinator arrange it.`,
+    );
+    return;
+  }
+  const at = round.scheduledAt ? localWhen(round.scheduledAt, tz) : "no time yet";
+  const people = [
+    round.interviewer ?? round.interviewerEmail,
+    ...(round.panel ?? []).map((p) => p.name ?? p.email),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  if (cmd.action === "when") {
+    await say(`${app.name}'s L${round.level} is ${at}${people ? ` with ${people}` : ""}.`);
+    return;
+  }
+  const [me] = await db
+    .select({ email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const email = me?.email ?? `user:${userId}`;
+  const reason = cmd.reason?.trim() || "changed from the hiring desk";
+  if (cmd.action === "not_held" || cmd.action === "cancel") {
+    const { markInterviewOutcomeCore } = await import("@/lib/interviews.functions");
+    try {
+      await markInterviewOutcomeCore(
+        { orgId: conv.orgId, userId, email },
+        {
+          interviewId: round.id,
+          outcome: cmd.action === "cancel" ? "cancelled" : (cmd.outcome ?? "cancelled"),
+          note: reason,
+        },
+      );
+    } catch (e) {
+      await say((e as Error).message);
+      return;
+    }
+    await say(
+      `Recorded: ${app.name}'s L${round.level} (${at}) did not go ahead. The Interview coordinator offers new times with the panel first — or tell me a time and the panel, and I'll book it.`,
+    );
+    return;
+  }
+  // Move: a new time and/or new people. Names resolve to the organisation's
+  // members and panel directory — never guessed.
+  const resolve = async (who: string): Promise<{ name: string; email: string } | null> => {
+    const w = who.trim().toLowerCase();
+    if (/^[^\s@]+@[^\s@]+$/.test(w)) return { name: w, email: w };
+    const like = `%${w}%`;
+    const m = await db
+      .select({ name: orgMembers.fullName, email: orgMembers.email })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, conv.orgId),
+          eq(orgMembers.status, "active"),
+          sql`lower(coalesce(${orgMembers.fullName}, '')) like ${like}`,
+        ),
+      )
+      .limit(2);
+    const d = await db
+      .select({ name: panelists.fullName, email: panelists.email })
+      .from(panelists)
+      .where(and(eq(panelists.orgId, conv.orgId), sql`lower(${panelists.fullName}) like ${like}`))
+      .limit(2);
+    const all = new Map<string, { name: string; email: string }>();
+    for (const r of [...m, ...d])
+      if (r.email)
+        all.set(r.email.toLowerCase(), { name: r.name ?? r.email, email: r.email.toLowerCase() });
+    return all.size === 1 ? [...all.values()][0]! : null;
+  };
+  let lead = { name: round.interviewer ?? "", email: round.interviewerEmail ?? "" };
+  if (cmd.interviewer) {
+    const r = await resolve(cmd.interviewer);
+    if (!r) {
+      await say(
+        `I can't tell who "${cmd.interviewer}" is — nobody, or more than one person, in the team or the panel directory matches. Give their full name or e-mail.`,
+      );
+      return;
+    }
+    lead = r;
+  }
+  let panel = (round.panel ?? []).filter((p) => p.email.toLowerCase() !== lead.email.toLowerCase());
+  if (cmd.panel) {
+    const out: { name: string; email: string }[] = [];
+    for (const who of cmd.panel) {
+      const r = await resolve(who);
+      if (!r) {
+        await say(
+          `I can't tell who "${who}" is — nobody, or more than one person, matches. Give their full name or e-mail.`,
+        );
+        return;
+      }
+      if (r.email !== lead.email.toLowerCase()) out.push(r);
+    }
+    panel = out;
+  }
+  let scheduledAt = round.scheduledAt;
+  if (cmd.when) {
+    const m = cmd.when.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    const { zonedTime } = await import("@/lib/calendar-availability.server");
+    const t = m
+      ? zonedTime(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), tz)
+      : Number.NaN;
+    if (!Number.isFinite(t) || t < Date.now() + 30 * 60_000) {
+      await say('Give a time at least 30 minutes from now, e.g. "Friday 3 pm".');
+      return;
+    }
+    scheduledAt = new Date(t);
+  }
+  if (!scheduledAt) {
+    await say(`Which time should ${app.name}'s L${round.level} move to?`);
+    return;
+  }
+  const duration = cmd.durationMins ?? round.durationMins ?? 60;
+  const everyone = [lead.email, ...panel.map((p) => p.email)].filter(Boolean);
+  const names = [lead.name || lead.email, ...panel.map((p) => p.name || p.email)]
+    .filter(Boolean)
+    .join(", ");
+  const { allFree } = await import("@/lib/interview-confirmations.server");
+  const avail = await allFree(
+    conv.orgId,
+    everyone,
+    scheduledAt,
+    duration,
+    fresh ? undefined : round.id,
+  );
+  const calNote = avail.checked
+    ? ""
+    : " (their calendar is not connected, so only interviews booked here were checked)";
+  if (cmd.action === "check") {
+    await say(
+      avail.free
+        ? `${names || "The panel"} ${everyone.length > 1 ? "are" : "is"} free ${localWhen(scheduledAt, tz)} for ${duration} minutes${calNote}. Nothing is booked yet — say "book it" to book ${app.name}'s L${round.level} then.`
+        : `${names || "The panel"} ${everyone.length > 1 ? "are" : "is"} not free ${localWhen(scheduledAt, tz)} for ${duration} minutes. Nothing was booked — give me another time.`,
+    );
+    return;
+  }
+  if (!cmd.when && !cmd.interviewer && !cmd.panel && !cmd.durationMins) {
+    await say(`Tell me the new time, length, or who should take ${app.name}'s L${round.level}.`);
+    return;
+  }
+  // Say so when nothing would change, instead of re-booking the same round.
+  const samePeople =
+    (round.interviewerEmail ?? "").toLowerCase() === lead.email.toLowerCase() &&
+    [...(round.panel ?? []).map((p) => p.email.toLowerCase())].sort().join() ===
+      panel
+        .map((p) => p.email.toLowerCase())
+        .sort()
+        .join();
+  if (
+    !fresh &&
+    round.scheduledAt?.getTime() === scheduledAt.getTime() &&
+    round.durationMins === duration &&
+    samePeople
+  ) {
+    await say(
+      `Nothing to change: ${app.name}'s L${round.level} is already ${localWhen(scheduledAt, tz)}, ${duration} minutes${names ? `, with ${names}` : ""}.`,
+    );
+    return;
+  }
+  if (!avail.free) {
+    await say(
+      `${names || "The panel"} ${everyone.length > 1 ? "are" : "is"} not free ${localWhen(scheduledAt, tz)} for ${duration} minutes, so nothing was changed. Give me another time.`,
+    );
+    return;
+  }
+  const { interviewSlotOffers } = await import("@db/schema");
+  const [{ n: openOffers } = { n: 0 }] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(interviewSlotOffers)
+    .where(
+      and(
+        eq(interviewSlotOffers.orgId, conv.orgId),
+        eq(interviewSlotOffers.applicationId, app.id),
+        eq(interviewSlotOffers.level, round.level),
+        eq(interviewSlotOffers.status, "offered"),
+      ),
+    );
+  const { scheduleInterviewCore } = await import("@/lib/interviews.functions");
+  try {
+    await scheduleInterviewCore(
+      { orgId: conv.orgId, actor: email },
+      {
+        applicationId: app.id,
+        level: round.level,
+        ...(fresh ? {} : { interviewId: round.id, rescheduleReason: `${reason} (hiring desk)` }),
+        interviewer: lead.name || null,
+        interviewerEmail: lead.email || null,
+        scheduledAt: scheduledAt.toISOString(),
+        durationMins: duration,
+        mode: round.mode as "online" | "onsite" | "phone",
+        meetingLink: round.teamsLink,
+        agenda: round.agenda,
+        panel,
+      },
+    );
+  } catch (e) {
+    await say((e as Error).message);
+    return;
+  }
+  const who = [lead.name || lead.email, ...panel.map((p) => p.name || p.email)]
+    .filter(Boolean)
+    .join(", ");
+  await say(
+    `${fresh ? "Booked" : "Updated"} ${app.name}'s L${round.level}: ${localWhen(scheduledAt, tz)}, ${duration} minutes${who ? `, with ${who}` : ""}${calNote}.${openOffers ? ` The times offered earlier for this round were withdrawn, so ${app.name} hears only this one.` : ""} The panel is asked to confirm; ${app.name} gets the invite once they have.`,
+  );
+}
+
 async function pickCandidate(
   conv: Conversation,
   cmd: { name?: string | undefined; ranks?: number[] | undefined },
@@ -5845,7 +6504,8 @@ export async function callCandidateFromDesk(
     reason?: string | undefined;
   },
 ): Promise<void> {
-  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
   if (!conv.requisitionId) {
     await say("Choose or create the role first, then I can arrange a screening call.");
     return;
@@ -5858,6 +6518,7 @@ export async function callCandidateFromDesk(
     return;
   }
   const app = await pickCandidate(conv, cmd, say, { lastCalled: true });
+  if (app) aboutApp = app.id;
   if (!app) return;
   // Already arranged: "call now" moves that call — never a dead end.
   if (await openCallFor(conv.orgId, app.id)) {
@@ -5913,6 +6574,7 @@ export async function callCandidateFromDesk(
     const soon = r.dueAt.getTime() - Date.now() < 2 * 60_000;
     const because = accepted ? ` Reason accepted: ${accepted.why}` : "";
     await postMessage(conv, {
+      applicationId: app.id,
       role: "desk",
       body: soon
         ? `Arranged an AI screening call with ${app.name} — it rings in a minute or two.${because}`
@@ -6122,7 +6784,8 @@ export async function goBackFromDesk(
     reason?: string | undefined;
   },
 ): Promise<void> {
-  const say = (body: string) => postMessage(conv, { role: "desk", body });
+  let aboutApp: string | null = null;
+  const say = (body: string) => postMessage(conv, { role: "desk", body, applicationId: aboutApp });
   if (!conv.requisitionId) {
     await say("Choose or create the role first.");
     return;
@@ -6149,6 +6812,7 @@ export async function goBackFromDesk(
     return;
   }
   const app = await pickCandidate(conv, cmd, say);
+  if (app) aboutApp = app.id;
   if (!app) return;
   const [row] = await db
     .select({ stage: applications.stage })

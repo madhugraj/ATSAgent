@@ -97,6 +97,12 @@ const rowsOf = (interviewId: string) =>
     .from(interviewConfirmations)
     .where(eq(interviewConfirmations.interviewId, interviewId));
 
+/** Tests reuse one candidate: free a level before booking it afresh (one live round per level). */
+const freeLevel = (applicationId: string, level: number) =>
+  db.execute(
+    sql`update interviews set status = 'cancelled' where application_id = ${applicationId} and level = ${level} and status in ('pending_scheduling', 'scheduled', 'rescheduled')`,
+  );
+
 describe("interview confirmations", () => {
   test("panelAgreed waits for every live panelist", () => {
     expect(conf.panelAgreed([])).toBe(true);
@@ -320,6 +326,10 @@ describe("interview confirmations", () => {
   });
 
   test("no time in common: the offer stops and the coordinator gets the suggestions", async () => {
+    // An earlier test's rejection would count toward the re-offer cap (2 a week).
+    await db.execute(
+      sql`delete from agent_events where subject_id = ${app} and type = 'interview.panel_times_rejected'`,
+    );
     const r = await offerTwo([15, 16]);
     const tok = await tokensOf(r.offerId);
     const sugg = inDays(17, 11).toISOString();
@@ -497,6 +507,7 @@ describe("interview confirmations", () => {
   });
 
   test("going back to an earlier time sends a fresh invite once the panel accepts", async () => {
+    await freeLevel(app, 3);
     const at = inDays(25, 7);
     const book = (when: Date, id?: string) =>
       scheduleInterviewCore(
@@ -531,7 +542,7 @@ describe("interview confirmations", () => {
       );
     expect(briefs).toHaveLength(2);
     // The same time again while they have not answered: no duplicate brief.
-    await book(at);
+    await book(at, id);
     const again = await db
       .select({ key: emailOutbox.idempotencyKey })
       .from(emailOutbox)
@@ -612,6 +623,7 @@ describe("interview confirmations", () => {
   });
 
   test("a time the candidate picked that the panel never approved holds their invite", async () => {
+    await freeLevel(app, 1);
     const r = await scheduleInterviewCore(
       { orgId, actor: "candidate (AI scheduling call)" },
       {
@@ -629,6 +641,159 @@ describe("interview confirmations", () => {
     expect(mails.every((m) => m.status === "held")).toBe(true);
   });
 
+  test("the panel turning down a second set of times stops the coordinator", async () => {
+    await db.execute(
+      sql`delete from agent_events where subject_id = ${app} and type = 'interview.panel_times_rejected'`,
+    );
+    const reject = async (days: number[]) => {
+      const r = await offerTwo(days);
+      const tok = await tokensOf(r.offerId);
+      await conf.answerConfirmation(tok[lead]!, { accept: true, okSlots: [r.slots[0]!] });
+      await conf.answerConfirmation(tok[second]!, { accept: true, okSlots: [r.slots[1]!] });
+    };
+    await reject([50, 51]);
+    await reject([52, 53]);
+    const [{ n }] = (await db.execute(
+      sql`select count(*)::int n from agent_events where subject_id = ${app} and type = 'interview.panel_times_rejected'`,
+    )) as unknown as { n: number }[];
+    expect(conf.REOFFER_LIMIT).toBe(2);
+    expect(n).toBe(1);
+    // The stop is owned: it is recorded so the round is chased until booked.
+    const [{ u }] = (await db.execute(
+      sql`select count(*)::int u from agent_events where subject_id = ${app} and type = 'interview.time_unagreed'`,
+    )) as unknown as { u: number }[];
+    expect(u).toBe(1);
+  });
+
+  test("rejections from before the round last did not happen do not count toward the cap", async () => {
+    await db.execute(
+      sql`delete from agent_events where subject_id = ${app} and type in ('interview.panel_times_rejected', 'interview.time_unagreed', 'interview.missed')`,
+    );
+    const reject = async (days: number[]) => {
+      const r = await offerTwo(days);
+      const tok = await tokensOf(r.offerId);
+      await conf.answerConfirmation(tok[lead]!, { accept: true, okSlots: [r.slots[0]!] });
+      await conf.answerConfirmation(tok[second]!, { accept: true, okSlots: [r.slots[1]!] });
+    };
+    await reject([54, 55]);
+    const { emitAgentEvent } = await import("../src/server/agents/events");
+    await emitAgentEvent({
+      orgId,
+      type: "interview.missed",
+      subjectType: "application",
+      subjectId: app,
+      actorUserId: null,
+      payload: { level: 1, outcome: "cancelled" },
+    });
+    await reject([56, 57]);
+    const [{ n, u }] = (await db.execute(
+      sql`select count(*) filter (where type = 'interview.panel_times_rejected')::int n,
+                 count(*) filter (where type = 'interview.time_unagreed')::int u
+            from agent_events where subject_id = ${app}`,
+    )) as unknown as { n: number; u: number }[];
+    expect(n).toBe(2); // the coordinator was asked again
+    expect(u).toBe(0); // not stopped
+  });
+
+  test("a same-day time the sole panellist suggests still goes to the candidate", async () => {
+    // A real round: the candidate is at L1 with nothing else live there.
+    await freeLevel(app, 1);
+    await db.execute(sql`update applications set stage = 'l1' where id = ${app}`);
+    await db.execute(sql`delete from round_negotiations where application_id = ${app}`);
+    const r = await offers.offerSlotsCore(
+      orgId,
+      { userId, runId: null },
+      {
+        applicationId: app,
+        level: 1,
+        interviewerEmail: lead,
+        slots: [inDays(40, 9).toISOString(), inDays(41, 9).toISOString()],
+        durationMins: 60,
+        mode: "online",
+      },
+    );
+    const tok = await tokensOf(r.offerId);
+    // 7 hours away: under the 12-hour planning lead, over the 2-hour pick lead.
+    const soon = new Date(Math.ceil((Date.now() + 7 * 3600_000) / 900_000) * 900_000).toISOString();
+    await conf.answerConfirmation(tok[lead]!, { accept: false, okSlots: [], suggestedAt: soon });
+    const o = await offerOf(r.offerId);
+    expect(o.status).toBe("offered");
+    expect(o.slots.map((x) => Date.parse(x))).toEqual([Date.parse(soon)]);
+    expect(o.linkEmailedAt).not.toBeNull();
+
+    // The candidate takes it: the panel's own time is their yes, so the
+    // candidate's invite goes out without asking the panel again.
+    await offers.chooseSlot(o.token, soon);
+    const [b] = (await db.execute(
+      sql`select k.state from interview_confirmations k
+            join interview_slot_offers x on x.interview_id = k.interview_id
+           where x.id = ${r.offerId} and k.party = 'panelist' and k.state <> 'superseded'`,
+    )) as unknown as { state: string }[];
+    expect(b?.state).toBe("accepted");
+    // The round's live record followed each step: proposed → panel agreed
+    // (candidate offered the panel's time) → booked, waiting on the candidate.
+    const { roundNegotiations } = await import("../drizzle/schema");
+    const [n] = await db
+      .select()
+      .from(roundNegotiations)
+      .where(and(eq(roundNegotiations.applicationId, app), eq(roundNegotiations.level, 1)));
+    expect(n?.history.map((h) => h.status)).toEqual(["proposed", "panel_agreed", "closed"]);
+    await db.execute(sql`update applications set stage = 'shortlisted' where id = ${app}`);
+    expect(n?.commitment).toBe(4);
+    expect(n?.scheduledAt?.getTime()).toBe(Date.parse(soon));
+  });
+
+  test("a past or too-near suggested time is refused with a reason and nothing is saved", async () => {
+    await freeLevel(app, 1);
+    await db.execute(sql`update applications set stage = 'l1' where id = ${app}`);
+    await db.execute(sql`delete from round_negotiations where application_id = ${app}`);
+    const r = await offers.offerSlotsCore(
+      orgId,
+      { userId, runId: null },
+      {
+        applicationId: app,
+        level: 1,
+        interviewerEmail: lead,
+        slots: [inDays(40, 9).toISOString(), inDays(41, 9).toISOString()],
+        durationMins: 60,
+        mode: "online",
+      },
+    );
+    const tok = await tokensOf(r.offerId);
+    const pageLead = (await conf.publicConfirmation(tok[lead]!))?.suggestLeadHours;
+    expect(pageLead).toBe(2);
+    const stateOf = async () =>
+      (
+        (await db.execute(
+          sql`select state, suggested_at from interview_confirmations
+               where offer_id = ${r.offerId} and party = 'panelist'`,
+        )) as unknown as { state: string; suggested_at: Date | null }[]
+      )[0];
+
+    // 10 Dec case: 19:00 suggested at 22:47 — already past.
+    const past = new Date(Date.now() - 3 * 3600_000).toISOString();
+    const a = await conf.answerConfirmation(tok[lead]!, {
+      accept: false,
+      okSlots: [],
+      suggestedAt: past,
+    });
+    expect(a).toMatchObject({ ok: false });
+    expect(a.ok ? "" : a.error).toMatch(/already passed.*Nothing was sent/);
+    expect(await stateOf()).toMatchObject({ state: "pending", suggested_at: null });
+
+    // An hour and a half away: under the 2-hour lead the candidate needs.
+    const near = new Date(Date.now() + 90 * 60_000).toISOString();
+    const b = await conf.answerConfirmation(tok[lead]!, {
+      accept: false,
+      okSlots: [],
+      suggestedAt: near,
+    });
+    expect(b.ok ? "" : b.error).toMatch(/under 2 hours away.*Nothing was sent/);
+    expect(await stateOf()).toMatchObject({ state: "pending", suggested_at: null });
+    expect((await offerOf(r.offerId)).status).toBe("offered");
+    await db.execute(sql`update applications set stage = 'shortlisted' where id = ${app}`);
+  });
+
   test("silence is never a yes (pure)", () => {
     const t = ["2026-12-03T05:00:00.000Z"];
     expect(conf.panelAgreed([{ party: "panelist", state: "lapsed" }])).toBe(false);
@@ -641,6 +806,7 @@ describe("interview confirmations", () => {
   });
 
   test("a silent panelist on a booked round: a stand-in is asked for, the invite stays held", async () => {
+    await freeLevel(app, 1);
     const r = await scheduleInterviewCore(
       { orgId, actor: "Madhu" },
       {

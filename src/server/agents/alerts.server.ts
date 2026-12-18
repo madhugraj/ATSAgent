@@ -308,7 +308,7 @@ export async function dispatchAgentDigests(
         (a.severity === "critical" ? 0 : 1) - (b.severity === "critical" ? 0 : 1) ||
         a.firstSeenAt.getTime() - b.firstSeenAt.getTime(),
     );
-    const { AGENT_LABEL } = await import("@/lib/agents.catalog");
+    const { agentDisplayName } = await import("@/lib/agents.catalog");
     const short = (d: Date) => {
       try {
         return new Intl.DateTimeFormat("en-GB", {
@@ -325,10 +325,7 @@ export async function dispatchAgentDigests(
     };
     const issueRows = issues.slice(0, 40).map((i) => ({
       severity: i.severity,
-      agent:
-        i.agentType === "*"
-          ? "Orchestrator"
-          : (AGENT_LABEL[i.agentType] ?? i.agentType.replace(/_/g, " ")),
+      agent: i.agentType === "*" ? "Orchestrator" : agentDisplayName(i.agentType),
       title: i.title.slice(0, 200),
       since: short(i.firstSeenAt),
     }));

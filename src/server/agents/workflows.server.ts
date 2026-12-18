@@ -36,6 +36,7 @@ import {
 } from "@db/schema";
 import { db } from "../db";
 import { log } from "../log";
+import { stepDisplayName } from "../../lib/agents.catalog";
 import { AGENT_EVENT_TYPES } from "./events";
 import { CEILING_MESSAGE, LEG_LIMIT_MESSAGE } from "./run-messages";
 
@@ -710,7 +711,11 @@ async function adoptRun(orgId: string, runId: string, conversationId: string): P
       .where(
         and(eq(agentRuns.id, runId), eq(agentRuns.orgId, orgId), isNull(agentRuns.conversationId)),
       )
-      .returning({ agentType: agentRuns.agentType });
+      .returning({
+        agentType: agentRuns.agentType,
+        subjectType: agentRuns.subjectType,
+        subjectId: agentRuns.subjectId,
+      });
     if (!moved.length) return;
     const { agentTasks } = await import("@db/schema");
     const open = await db
@@ -724,8 +729,7 @@ async function adoptRun(orgId: string, runId: string, conversationId: string): P
         ),
       );
     const { onTaskOpened } = await import("../desk/desk.server");
-    for (const t of open)
-      await onTaskOpened({ conversationId, orgId, agentType: moved[0]!.agentType }, t);
+    for (const t of open) await onTaskOpened({ conversationId, orgId, ...moved[0]! }, t);
   } catch (e) {
     log.warn("workflow.adopt_failed", { org_id: orgId, error: e as Error });
   }
@@ -1380,7 +1384,7 @@ export async function workflowRunReport(
   const graph = await versionGraph(wr.workflowId, wr.version);
   const stepName = (id: string) => {
     const n = graph?.nodes.find((x) => x.id === id);
-    return n ? n.data.label?.trim() || n.data.agentType || n.kind : id;
+    return n ? stepDisplayName(n) : "This step";
   };
   const runIds = ctx.runs ?? [];
   const runs = runIds.length
@@ -1481,7 +1485,8 @@ export async function workflowReadiness(
 ): Promise<WorkflowReadiness> {
   const { resolveAiConfig } = await import("../../lib/ai-gateway.server");
   const { loadPolicy } = await import("./policy");
-  const { AGENT_LABEL, AUTONOMY_OPTIONS } = await import("../../lib/agents.catalog");
+  const { AGENT_LABEL, AUTONOMY_OPTIONS, agentDisplayName } =
+    await import("../../lib/agents.catalog");
   const level = (a: string) => AUTONOMY_OPTIONS.find((o) => o.value === a)?.label ?? a;
   const items: ReadinessItem[] = [];
   const cfg = await resolveAiConfig(orgId);
@@ -1493,7 +1498,7 @@ export async function workflowReadiness(
   });
   for (const type of agentsOf(graph)) {
     const name = graph.nodes.find((n) => n.data.agentType === type)?.data.label;
-    const label = AGENT_LABEL[type] ?? name ?? type;
+    const label = agentDisplayName(type, name);
     if (type.startsWith("studio:")) {
       const { publishedStudioAgent, hasGrant } = await import("./blueprints.server");
       const p = await publishedStudioAgent(type);
@@ -1597,7 +1602,8 @@ export async function waitingOnFor(
   const out = new Map<string, WaitingOn>();
   const waiting = rows.filter((r) => r.status === "waiting");
   const runIds = [...new Set(waiting.map((r) => r.waitingRunId).filter(Boolean) as string[])];
-  const { AGENT_LABEL } = await import("../../lib/agents.catalog");
+  const { AGENT_LABEL, agentDisplayName, stepDisplayName } =
+    await import("../../lib/agents.catalog");
   const runs = runIds.length
     ? await db
         .select({ id: agentRuns.id, agentType: agentRuns.agentType, status: agentRuns.status })
@@ -1634,7 +1640,7 @@ export async function waitingOnFor(
         .from(agentRuns)
         .where(eq(agentRuns.id, stoppedId))
         .limit(1);
-      const nm = st ? (AGENT_LABEL[st.agentType] ?? st.agentType) : "The agent";
+      const nm = st ? agentDisplayName(st.agentType) : "The agent";
       out.set(r.id, {
         kind: "stopped",
         text: `${nm} stopped at its run limit — Retry or Skip`,
@@ -1655,7 +1661,7 @@ export async function waitingOnFor(
     }
     const run = runs.find((x) => x.id === r.waitingRunId);
     if (!run) continue;
-    const name = AGENT_LABEL[run.agentType] ?? run.agentType;
+    const name = agentDisplayName(run.agentType);
     const earlier = (r.context as WorkflowContext | null)?.queuedBehind === run.id;
     const open = tasks.filter((t) => t.runId === run.id);
     if (open.length) {

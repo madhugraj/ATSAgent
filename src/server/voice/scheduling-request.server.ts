@@ -161,6 +161,28 @@ export async function checkSchedulingCall(
   if (already)
     return { ok: false, reason: "A scheduling call was already arranged for these times." };
 
+  // Mandatory budget: one scheduling call per round, placed or not answered —
+  // never a reminder call or a second call by an agent. A person may decide to.
+  const [placed] = await db
+    .select({ id: screeningCalls.id })
+    .from(screeningCalls)
+    .innerJoin(interviewSlotOffers, eq(interviewSlotOffers.id, screeningCalls.slotOfferId))
+    .where(
+      and(
+        eq(screeningCalls.orgId, orgId),
+        eq(screeningCalls.applicationId, applicationId),
+        eq(screeningCalls.purpose, "scheduling"),
+        eq(interviewSlotOffers.level, offer.level),
+        ne(screeningCalls.status, "cancelled"),
+      ),
+    )
+    .limit(1);
+  if (placed && !opts.byPerson)
+    return {
+      ok: false,
+      reason: "This round already had its one scheduling call; the e-mailed times stand.",
+    };
+
   // One conversation per round: once the assistant has spoken with them about it,
   // later times go by e-mail only (no call → decline → re-offer → call loop).
   const [spoken] = await db

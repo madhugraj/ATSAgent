@@ -203,6 +203,7 @@ export const NAV_EXEMPT_PREFIXES = [
   "/platform-agent-studio",
   "/platform-agent-workflows",
   "/platform-health",
+  "/platform-soc2",
   "/catalogue",
   "/help",
   // Workflow desk access is already gated per tenant by agent_workflow_grants
@@ -393,6 +394,7 @@ export const SERVER_FN_MODULE_CAPABILITY: Record<string, Capability | null> = {
   // the logged-in, offer-related fns carry recruiting.offers.
   "negotiation.functions.ts": "recruiting.offers",
   "compensation.functions.ts": "recruiting.offers",
+  "document-upload.functions.ts": "recruiting.offers", // public /documents/:token fns stay ungated
   "master.functions.ts": null, // Masters (governance)
   "org-profile.functions.ts": null, // Organisation profile (governance)
   "org-agreements.functions.ts": null, // governance

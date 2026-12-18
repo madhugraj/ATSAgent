@@ -15,7 +15,14 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "../server/db";
-import { applications, candidates, offers, onboardingDocuments } from "@db/schema";
+import {
+  applications,
+  candidates,
+  offers,
+  onboardingDeclarations,
+  onboardingDocuments,
+  organizations,
+} from "@db/schema";
 import {
   aiJson,
   INJECTION_RULES,
@@ -33,6 +40,11 @@ export type DocTypeDef = {
   label: string;
   /** Required documents gate the release of the offer letter. */
   required: boolean;
+  /**
+   * Required, but due once the offer is accepted rather than before release: the
+   * candidate declares the facts first (experience, pay), the proof follows.
+   */
+  afterAcceptance?: boolean;
   hint: string;
   /** What the agent should read out of this kind of document. */
   expects: string[];
@@ -47,24 +59,34 @@ export const DOC_TYPES: DocTypeDef[] = [
     expects: ["holder name", "ID number", "date of birth", "issuing authority"],
   },
   {
+    key: "photo",
+    label: "Passport-size photograph",
+    required: true,
+    hint: "A recent colour photo of your face on a plain background, as a JPG or PNG. It goes on your offer letter.",
+    expects: ["a single person's face", "plain background"],
+  },
+  {
     key: "experience_letter",
     label: "Experience / relieving letter",
     required: true,
-    hint: "One per employer claimed on the CV, on company letterhead.",
+    afterAcceptance: true,
+    hint: "One per employer claimed on the CV, on company letterhead. Due after the offer is accepted.",
     expects: ["employer", "designation", "employed from", "employed to"],
   },
   {
     key: "payslip",
     label: "Recent payslips",
     required: true,
-    hint: "Last three months — this is what proves the last drawn CTC.",
+    afterAcceptance: true,
+    hint: "Last three months — this is what proves the last drawn CTC. Due after the offer is accepted.",
     expects: ["employer", "payslip month", "gross pay", "net pay", "annualised CTC"],
   },
   {
     key: "education_certificate",
     label: "Education certificate",
     required: true,
-    hint: "Highest qualification — degree certificate or final marksheet.",
+    afterAcceptance: true,
+    hint: "Highest qualification — degree certificate or final marksheet. Due after the offer is accepted.",
     expects: ["institution", "qualification", "year of completion"],
   },
   {
@@ -106,9 +128,24 @@ export const DOC_TYPES: DocTypeDef[] = [
 
 export const DOC_TYPE_KEYS = DOC_TYPES.map((d) => d.key) as [string, ...string[]];
 export const REQUIRED_DOC_TYPES = DOC_TYPES.filter((d) => d.required).map((d) => d.key);
+/** Verified before the offer is released. */
+export const BEFORE_RELEASE_DOC_TYPES = DOC_TYPES.filter(
+  (d) => d.required && !d.afterAcceptance,
+).map((d) => d.key);
+/** Required, but due after the candidate accepts. */
+export const AFTER_ACCEPTANCE_DOC_TYPES = DOC_TYPES.filter(
+  (d) => d.required && d.afterAcceptance,
+).map((d) => d.key);
+
+/** Release-gate items that are not documents. */
+const GATE_LABELS: Record<string, string> = {
+  consent: "Candidate's consent",
+  details: "Candidate's education, experience and pay details",
+  declaration: "Candidate's signed declaration",
+};
 
 export function docTypeLabel(key: string): string {
-  return DOC_TYPES.find((d) => d.key === key)?.label ?? key;
+  return DOC_TYPES.find((d) => d.key === key)?.label ?? GATE_LABELS[key] ?? key;
 }
 
 /** Best-guess document type from a file name, used for inbox-collected files. */
@@ -466,10 +503,18 @@ export async function storeOnboardingDocument(input: {
   docType: string;
   fileName: string;
   bytes: Uint8Array;
-  source: "upload" | "careers_inbox";
+  source: "upload" | "careers_inbox" | "upload_link";
   inboxMessageId?: string | null;
   uploadedBy?: string | null;
-}): Promise<{ id: string; extractionStatus: string; note: string | null; duplicate?: boolean }> {
+  /** What the candidate typed with the upload; the full ID number is compared, never stored. */
+  declared?: import("./document-checks").Declared | null;
+}): Promise<{
+  id: string;
+  extractionStatus: string;
+  note: string | null;
+  duplicate?: boolean;
+  checks?: import("./document-checks").DocCheck[];
+}> {
   // The same file twice (a resend, a double upload) is not filed or read again.
   const twins = await db
     .select({
@@ -512,6 +557,58 @@ export async function storeOnboardingDocument(input: {
     candidateId: input.candidateId,
   });
 
+  const { checkDocument, maskId } = await import("./document-checks");
+  const [who] = await db
+    .select({
+      name: candidates.fullName,
+      education: candidates.education,
+      country: organizations.hqCountry,
+    })
+    .from(candidates)
+    .innerJoin(organizations, eq(organizations.id, candidates.orgId))
+    .where(and(eq(candidates.id, input.candidateId), eq(candidates.orgId, input.orgId)))
+    .limit(1);
+  const [decl] = await db
+    .select({
+      experience: onboardingDeclarations.experience,
+      pay: onboardingDeclarations.pay,
+      education: onboardingDeclarations.education,
+    })
+    .from(onboardingDeclarations)
+    .where(
+      and(
+        eq(onboardingDeclarations.orgId, input.orgId),
+        eq(onboardingDeclarations.applicationId, input.applicationId),
+      ),
+    )
+    .limit(1);
+  const { checkAgainstDeclaration } = await import("./document-checks");
+  const checks = [
+    ...checkDocument({
+      docType: input.docType,
+      // A certificate arriving after acceptance is checked against the declared education.
+      declared:
+        input.declared ??
+        (input.docType === "education_certificate"
+          ? ((decl?.education ?? null) as import("./document-checks").Declared | null)
+          : null),
+      reading: (read.extracted ?? null) as never,
+      candidateName: who?.name ?? null,
+      candidateEducation: who?.education ?? null,
+      country: who?.country ?? null,
+    }),
+    ...checkAgainstDeclaration({
+      docType: input.docType,
+      reading: (read.extracted ?? null) as never,
+      experience: (decl?.experience ?? null) as never,
+      pay: (decl?.pay ?? null) as never,
+    }),
+  ];
+  const { idNumber, ...declaredRest } = input.declared ?? {};
+  const declared = input.declared
+    ? { ...declaredRest, ...(idNumber ? { idMasked: maskId(idNumber) } : {}) }
+    : null;
+
   const [row] = await db
     .insert(onboardingDocuments)
     .values({
@@ -532,6 +629,8 @@ export async function storeOnboardingDocument(input: {
       extractionNote: read.note,
       model: read.model,
       uploadedBy: input.uploadedBy ?? null,
+      declared: declared as never,
+      checks: checks as never,
       status: "pending",
     })
     .returning({ id: onboardingDocuments.id });
@@ -546,7 +645,7 @@ export async function storeOnboardingDocument(input: {
     actorUserId: null,
     payload: { documentId: row.id, extractionStatus: read.status },
   });
-  return { id: row.id, extractionStatus: read.status, note: read.note };
+  return { id: row.id, extractionStatus: read.status, note: read.note, checks };
 }
 
 /** Load a stored document's bytes, refusing any path outside the org's folder. */
@@ -570,14 +669,30 @@ export type Readiness = {
   verified: number;
   pending: number;
   rejected: number;
+  /** What blocks release: document types, plus "consent" / "details" (see docTypeLabel). */
   missing: string[];
   ready: boolean;
+  /** Required proof due after the candidate accepts, not yet verified. */
+  dueAfterAcceptance: string[];
 };
 
-/** Pre-onboarding is complete when every required document type has a verified row. */
+/**
+ * Release (and the letter, which carries the photo and ID) needs the
+ * candidate's consent, their declared education, experience and pay, their
+ * signed declaration, and a verified government ID and photograph. Education
+ * certificates, experience letters and payslips are required too, but due
+ * after acceptance — they prove what was declared.
+ */
+/** A photo file the offer letter can print. */
+export const isLetterPhoto = (fileName: string) => /\.(jpe?g|png)$/i.test(fileName);
+
 export async function readinessFor(orgId: string, applicationId: string): Promise<Readiness> {
   const rows = await db
-    .select({ docType: onboardingDocuments.docType, status: onboardingDocuments.status })
+    .select({
+      docType: onboardingDocuments.docType,
+      status: onboardingDocuments.status,
+      fileName: onboardingDocuments.fileName,
+    })
     .from(onboardingDocuments)
     .where(
       and(
@@ -585,9 +700,38 @@ export async function readinessFor(orgId: string, applicationId: string): Promis
         eq(onboardingDocuments.applicationId, applicationId),
       ),
     );
-  const verifiedTypes = new Set(rows.filter((r) => r.status === "verified").map((r) => r.docType));
-  const missing = REQUIRED_DOC_TYPES.filter((t) => !verifiedTypes.has(t));
+  const [decl] = await db
+    .select({
+      consentAt: onboardingDeclarations.consentAt,
+      submittedAt: onboardingDeclarations.submittedAt,
+      education: onboardingDeclarations.education,
+      attestedAt: onboardingDeclarations.attestedAt,
+      sentToHrAt: onboardingDeclarations.sentToHrAt,
+    })
+    .from(onboardingDeclarations)
+    .where(
+      and(
+        eq(onboardingDeclarations.orgId, orgId),
+        eq(onboardingDeclarations.applicationId, applicationId),
+      ),
+    )
+    .limit(1);
+  // A photo counts only as a JPG or PNG — the only kinds the offer letter can print.
+  const verifiedTypes = new Set(
+    rows
+      .filter(
+        (r) => r.status === "verified" && (r.docType !== "photo" || isLetterPhoto(r.fileName)),
+      )
+      .map((r) => r.docType),
+  );
+  const missing = [
+    ...(decl?.consentAt ? [] : ["consent"]),
+    ...(decl?.submittedAt && decl.education ? [] : ["details"]),
+    ...(decl?.attestedAt && decl.sentToHrAt ? [] : ["declaration"]),
+    ...BEFORE_RELEASE_DOC_TYPES.filter((t) => !verifiedTypes.has(t)),
+  ];
   return {
+    dueAfterAcceptance: AFTER_ACCEPTANCE_DOC_TYPES.filter((t) => !verifiedTypes.has(t)),
     applicationId,
     total: rows.length,
     verified: rows.filter((r) => r.status === "verified").length,
@@ -1032,4 +1176,64 @@ export async function compensationReading(
       dated.length >= 3 &&
       evidenceDocs.every((p) => p.status === "verified"),
   };
+}
+
+/**
+ * The photograph and government ID the released letter prints: the latest
+ * HR-verified photo, and the verified ID as "PAN card ••••••234F". Only the last
+ * four characters of an ID number ever appear (Aadhaar must be masked; every ID
+ * is treated the same so full numbers never travel in an emailed PDF).
+ */
+export async function letterIdentity(
+  orgId: string,
+  applicationId: string,
+): Promise<{ photo: { base64: string; contentType: string } | null; idLine: string | null }> {
+  const rows = await db
+    .select({
+      docType: onboardingDocuments.docType,
+      fileName: onboardingDocuments.fileName,
+      filePath: onboardingDocuments.filePath,
+      contentType: onboardingDocuments.contentType,
+      declared: onboardingDocuments.declared,
+      extracted: onboardingDocuments.extracted,
+    })
+    .from(onboardingDocuments)
+    .where(
+      and(
+        eq(onboardingDocuments.orgId, orgId),
+        eq(onboardingDocuments.applicationId, applicationId),
+        eq(onboardingDocuments.status, "verified"),
+        sql`${onboardingDocuments.docType} in ('photo', 'id_proof')`,
+      ),
+    )
+    .orderBy(desc(onboardingDocuments.reviewedAt));
+  const photoRow = rows.find((r) => r.docType === "photo" && isLetterPhoto(r.fileName));
+  let photo: { base64: string; contentType: string } | null = null;
+  if (photoRow) {
+    const file = await readOnboardingFile(orgId, photoRow.filePath);
+    const type = file?.contentType ?? photoRow.contentType ?? "";
+    if (file && /image\/(jpe?g|png)/.test(type))
+      photo = {
+        base64: Buffer.from(file.bytes).toString("base64"),
+        contentType: type.includes("png") ? "image/png" : "image/jpeg",
+      };
+  }
+  const idRow = rows.find((r) => r.docType === "id_proof");
+  let idLine: string | null = null;
+  if (idRow) {
+    const { findIdType, maskId } = await import("./document-checks");
+    const d = (idRow.declared ?? {}) as { idType?: string; idMasked?: string };
+    const read = (idRow.extracted ?? {}) as { id_number?: string | null };
+    const [org] = await db
+      .select({ country: organizations.hqCountry })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    const label = d.idType
+      ? (findIdType(org?.country, d.idType)?.label ?? "Government ID")
+      : "Government ID";
+    const masked = d.idMasked ?? (read.id_number ? maskId(read.id_number) : null);
+    if (masked) idLine = `${label}: ${masked}`;
+  }
+  return { photo, idLine };
 }

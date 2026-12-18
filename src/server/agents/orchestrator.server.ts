@@ -517,6 +517,15 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
     );
   }
 
+  if (e.type === "interview.time_needed" && applicationId) {
+    const p = e.payload as { level?: number; since?: string };
+    await dispatch(
+      "interview",
+      `Candidate application ${applicationId} (${req.code} "${req.title}") has needed an L${p.level ?? "?"} interview time since ${p.since ?? "earlier"} and nothing is booked or on offer — the step is overdue. Offer times for that round now with its panel (find_interview_slots; the panel is asked before the candidate hears). If that is not possible, handoff with the reason so a person books it.`,
+      { type: "application", id: applicationId },
+    );
+  }
+
   if (e.type === "interview.missed" && applicationId) {
     const p = e.payload as {
       level?: number;
@@ -703,6 +712,42 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
     );
   }
 
+  if (applicationId && e.type === "offer.status_changed" && payload.to === "accepted") {
+    await dispatch(
+      "onboarding",
+      `The candidate for application ${applicationId} (${req.code} "${req.title}") accepted the offer. Request the proof that is due after acceptance (education certificate, experience letters and payslips) and cross-check it against what the candidate declared when it arrives.`,
+      { type: "application", id: applicationId },
+    );
+  }
+
+  if (applicationId && e.type === "onboarding.submitted") {
+    await dispatch(
+      "onboarding",
+      `The candidate for application ${applicationId} (${req.code} "${req.title}") submitted their documents and details to HR. Cross-check everything and ask HR to validate, leading with what differs.`,
+      { type: "application", id: applicationId },
+    );
+  }
+
+  if (applicationId && e.type === "onboarding.details_submitted") {
+    const [live] = await db
+      .select({ id: offers.id })
+      .from(offers)
+      .where(
+        and(
+          eq(offers.orgId, e.orgId),
+          eq(offers.applicationId, applicationId),
+          inArray(offers.status, ["approved", "accepted"]),
+        ),
+      )
+      .limit(1);
+    if (live)
+      await dispatch(
+        "onboarding",
+        `The candidate for application ${applicationId} (${req.code} "${req.title}") declared their experience and pay. Compare it with the CV and the pay & availability form and tell HR what differs.`,
+        { type: "application", id: applicationId },
+      );
+  }
+
   if (applicationId && e.type === "onboarding.document_received") {
     // Only once the candidate has an approved offer (documents can arrive earlier).
     const [approved] = await db
@@ -712,7 +757,7 @@ async function handle(e: Event): Promise<{ started: number; synced: number }> {
         and(
           eq(offers.orgId, e.orgId),
           eq(offers.applicationId, applicationId),
-          eq(offers.status, "approved"),
+          inArray(offers.status, ["approved", "accepted"]),
         ),
       )
       .limit(1);
@@ -1132,6 +1177,47 @@ export async function scheduleSweeps(opts: { orgId?: string } = {}): Promise<num
     await sweepHiringSla(opts.orgId);
   } catch (err) {
     log.warn("hiring.sla_sweep_failed", { error: err as Error });
+  }
+  // A scored last round with nothing next waits on a decision; a candidate who
+  // has not confirmed a round starting soon is raised before the panel joins.
+  try {
+    const { sweepDecisionsWaiting, sweepUnconfirmedCandidates } =
+      await import("@/lib/round-followups.server");
+    await sweepDecisionsWaiting(opts.orgId);
+    await sweepUnconfirmedCandidates(opts.orgId);
+  } catch (err) {
+    log.warn("interview.followup_sweep_failed", { error: err as Error });
+  }
+  // Mandatory guardrail: once a day each role's desk gets the candidate-email
+  // report (what every agent sent, and what the budgets blocked).
+  try {
+    const { postEmailReports } = await import("@/lib/agent-email-report.server");
+    if (opts.orgId) await postEmailReports(opts.orgId);
+    else {
+      const { hiringConversations: hc } = await import("@db/schema");
+      const orgs = await db.selectDistinct({ id: hc.orgId }).from(hc);
+      for (const o of orgs) await postEmailReports(o.id);
+    }
+  } catch (err) {
+    log.warn("email.report_failed", { error: err as Error });
+  }
+  // Round negotiations (docs/round-negotiation-plan.md): keep each round's live
+  // record current; the first tick after deploy backfills open rounds.
+  try {
+    const { sweepNegotiations, backfillNegotiations } =
+      await import("@/lib/round-negotiation.server");
+    const { sql: q } = await import("drizzle-orm");
+    const [{ n } = { n: 0 }] = (await db.execute(
+      q`select count(*)::int n from round_negotiations
+          where (${opts.orgId ?? null}::uuid is null or org_id = ${opts.orgId ?? null}::uuid)`,
+    )) as unknown as { n: number }[];
+    if (!n) await backfillNegotiations(opts.orgId);
+    await sweepNegotiations(opts.orgId);
+    // Nothing sits overdue: one rung of the escalation ladder per round.
+    const { driveNegotiations } = await import("@/lib/round-negotiation-drive.server");
+    await driveNegotiations(opts.orgId);
+  } catch (err) {
+    log.warn("interview.negotiation_sweep_failed", { error: err as Error });
   }
   // Scorecards are due 2 hours after a round: reminders, then the HR head.
   try {

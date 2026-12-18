@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { db } from "../server/db";
 import { applications, requisitions } from "@db/schema";
-import { assertRole, requireOrg } from "./auth.middleware";
+import { assertRole, requireOrg, linkScope } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 
 const Token = z.object({ token: z.string().regex(/^[a-f0-9]{32,64}$/) });
@@ -18,6 +18,7 @@ const Token = z.object({ token: z.string().regex(/^[a-f0-9]{32,64}$/) });
 /* ------------------------------------------------------------ candidate (public) */
 
 export const getCompensationForm = createServerFn({ method: "GET" })
+  .middleware([linkScope("compensation")])
   .validator((d: unknown) => Token.parse(d))
   .handler(async ({ data }) => {
     const { publicCompensationView } = await import("./compensation.server");
@@ -25,6 +26,7 @@ export const getCompensationForm = createServerFn({ method: "GET" })
   });
 
 export const submitCompensationForm = createServerFn({ method: "POST" })
+  .middleware([linkScope("compensation")])
   .validator((d: unknown) => Token.extend({ answers: z.unknown() }).parse(d))
   .handler(async ({ data }) => {
     const { submitCompensation, CandidateCompensationForm } = await import("./compensation.server");

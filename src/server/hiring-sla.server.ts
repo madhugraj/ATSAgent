@@ -76,7 +76,7 @@ export async function sweepHiringSla(orgId?: string, now = Date.now()): Promise<
       const desk = await import("./desk/desk.server");
       const conv = await desk.conversationForRequisition(r.orgId, r.requisitionId);
       if (conv) {
-        await desk.postMessage(conv, { role: "desk", body });
+        await desk.postMessage(conv, { role: "desk", body, applicationId: r.id });
         told++;
       }
     } catch {

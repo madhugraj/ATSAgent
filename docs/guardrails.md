@@ -226,6 +226,29 @@ Where the tripwire runs:
 - Training-data capture (`captureFeedback`) needs the organisation's consent,
   never blocks the work, and is linked to the candidate so erasure cascades.
 
+### Candidate email volume (`src/lib/email-outbox.server.ts`)
+
+- Every automated email to a candidate passes one cap in the outbox, so no
+  agent or job can get around it: at most 3 in 24 hours and 6 in 7 days per
+  recipient, counted across every kind. Acknowledgements, released offers,
+  booking invites and moved-interview notices always go (they still count). Mail over the cap is stored `suppressed` (reason in
+  `last_error`), never sent, and the role's hiring desk is told. Invites held
+  for panel confirmation are checked when released. Test:
+  `scripts/candidate-email-cap.test.ts`.
+- Mandatory per-round scheduling budget (`src/lib/round-email-budget.server.ts`),
+  with no exemptions: per interview round (application + level) one booking
+  email and one reschedule email, candidate reminders only 24 h and 2 h before
+  (two per round), and one agent scheduling call
+  (`checkSchedulingCall`; only a person may arrange another). Blocked mail is
+  stored suppressed with a `budget:` reason and reported on the desk. The
+  count started fresh on 12 Dec 2026 and restarts with each scheduling cycle
+  (a newer `round_negotiations` row for the level, opened when a round is
+  cancelled or missed). Test: `scripts/round-email-budget.test.ts`.
+- Mandatory daily report (`src/lib/agent-email-report.server.ts`, run from the
+  agent tick): after 18:00 org time each role's hiring desk gets one table of
+  every candidate email in the last 24 hours, the agent or job that sent it,
+  and what was blocked with the reason. Test: `scripts/agent-email-report.test.ts`.
+
 ### L9. Supply chain and CI (`.github/workflows/ci.yml`)
 
 - `bun install --frozen-lockfile`. Bun runs lifecycle install scripts only for

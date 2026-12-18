@@ -9,7 +9,7 @@
 > A domain diagram shows that domain's tables in full; references into other domains
 > point at a stub entity that is drawn complete in its own domain.
 
-157 tables across 9 domains.
+160 tables across 9 domains.
 
 ## Identity & access
 
@@ -899,8 +899,8 @@ erDiagram
     text content_type "nullable"
     text source
     uuid inbox_message_id "nullable"
-    text extracted_text "nullable"
-    jsonb extracted "nullable"
+    encryptedText extracted_text "nullable"
+    encryptedJson extracted "nullable"
     text extraction_status
     text extraction_note "nullable"
     text model "nullable"
@@ -909,6 +909,8 @@ erDiagram
     uuid reviewed_by "nullable"
     timestamptz reviewed_at "nullable"
     uuid uploaded_by "nullable"
+    encryptedJson declared "nullable"
+    jsonb checks "nullable"
     timestamptz created_at
   }
 
@@ -1332,6 +1334,9 @@ erDiagram
 | `demand_outlooks` | `generated_by` | `users` | no action |
 | `demand_outlooks` | `org_id` | `organizations` | cascade |
 | `departments` | `org_id` | `organizations` | cascade |
+| `document_upload_links` | `application_id` | `applications` | cascade |
+| `document_upload_links` | `candidate_id` | `candidates` | cascade |
+| `document_upload_links` | `org_id` | `organizations` | cascade |
 | `email_outbox` | `application_id` | `applications` | cascade |
 | `email_outbox` | `org_id` | `organizations` | cascade |
 | `email_settings` | `org_id` | `organizations` | cascade |
@@ -1346,6 +1351,7 @@ erDiagram
 | `hiring_conversations` | `requisition_id` | `requisitions` | no action |
 | `hiring_conversations` | `reuse_jd_from` | `requisitions` | no action |
 | `hiring_conversations` | `workflow_run_id` | `workflow_runs` | no action |
+| `hiring_messages` | `application_id` | `applications` | no action |
 | `hiring_messages` | `conversation_id` | `hiring_conversations` | cascade |
 | `hiring_messages` | `org_id` | `organizations` | cascade |
 | `hr_incentive_schemes` | `org_id` | `organizations` | cascade |
@@ -1396,6 +1402,9 @@ erDiagram
 | `offer_negotiations` | `run_id` | `agent_runs` | no action |
 | `offers` | `application_id` | `applications` | cascade |
 | `offers` | `org_id` | `organizations` | cascade |
+| `onboarding_declarations` | `application_id` | `applications` | cascade |
+| `onboarding_declarations` | `candidate_id` | `candidates` | cascade |
+| `onboarding_declarations` | `org_id` | `organizations` | cascade |
 | `onboarding_documents` | `application_id` | `applications` | cascade |
 | `onboarding_documents` | `candidate_id` | `candidates` | cascade |
 | `onboarding_documents` | `offer_id` | `offers` | no action |
@@ -1488,6 +1497,10 @@ erDiagram
 | `role_panels` | `approved_by` | `users` | no action |
 | `role_panels` | `org_id` | `organizations` | cascade |
 | `role_panels` | `requisition_id` | `requisitions` | cascade |
+| `round_negotiations` | `application_id` | `applications` | cascade |
+| `round_negotiations` | `interview_id` | `interviews` | no action |
+| `round_negotiations` | `offer_id` | `interview_slot_offers` | no action |
+| `round_negotiations` | `org_id` | `organizations` | cascade |
 | `round_substitutes` | `application_id` | `applications` | cascade |
 | `round_substitutes` | `approved_by` | `users` | no action |
 | `round_substitutes` | `org_id` | `organizations` | cascade |
@@ -1648,12 +1661,13 @@ erDiagram
 | `copilot_messages` | Intelligence | 7 | — |
 | `demand_outlooks` | — | 4 | — |
 | `departments` | Organisations & masters | 8 | (orgId+name) |
+| `document_upload_links` | — | 12 | (token_hash) |
 | `email_outbox` | Communications & AI settings | 16 | (idempotency_key) |
 | `email_settings` | Communications & AI settings | 11 | (org_id) |
 | `evaluations` | Candidates & pipeline | 15 | — |
 | `exchange_rates` | — | 9 | — |
 | `hiring_conversations` | — | 16 | — |
-| `hiring_messages` | — | 8 | — |
+| `hiring_messages` | — | 9 | — |
 | `hr_incentive_schemes` | Offers & onboarding | 9 | — |
 | `hrms_employees` | — | 15 | (integrationId+externalId) |
 | `hrms_field_mappings` | — | 6 | (integration_id) |
@@ -1674,12 +1688,13 @@ erDiagram
 | `notification_states` | — | 7 | — |
 | `offer_negotiations` | — | 24 | — |
 | `offers` | Offers & onboarding | 24 | — |
-| `onboarding_documents` | Offers & onboarding | 23 | — |
+| `onboarding_declarations` | — | 16 | (orgId+applicationId) |
+| `onboarding_documents` | Offers & onboarding | 25 | — |
 | `ontology_snapshots` | Intelligence | 11 | — |
 | `org_agent_grants` | — | 7 | — |
 | `org_agreements` | Organisations & masters | 10 | — |
 | `org_context_sources` | Organisations & masters | 17 | — |
-| `org_insight_builds` | — | 6 | — |
+| `org_insight_builds` | — | 7 | — |
 | `org_job_distribution` | — | 7 | — |
 | `org_linkedin_connections` | Organisations & masters | 11 | — |
 | `org_members` | Organisations & masters | 12 | (orgId+email) |
@@ -1711,6 +1726,7 @@ erDiagram
 | `requisition_board_postings` | — | 16 | (requisitionId+provider) |
 | `requisitions` | Requisitions & job content | 57 | (orgId+code) |
 | `role_panels` | — | 9 | (requisitionId+level) |
+| `round_negotiations` | — | 22 | — |
 | `round_substitutes` | — | 11 | — |
 | `salary_benchmarks` | Intelligence | 15 | — |
 | `scorecard_chases` | — | 7 | (interviewId+email) |

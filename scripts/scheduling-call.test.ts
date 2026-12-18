@@ -563,7 +563,9 @@ describe("asking for a scheduling call", () => {
     await offer(appId, { ageHours: 30, slots: [weekday(4), weekday(6)] });
     expect(await request.checkSchedulingCall(orgId, appId)).toMatchObject({
       ok: false,
-      reason: expect.stringMatching(/already spoke with them about this round/),
+      reason: expect.stringMatching(
+        /already spoke with them about this round|already had its one scheduling call/,
+      ),
     });
     expect(
       await request.checkSchedulingCall(orgId, appId, Date.now(), { byPerson: true }),

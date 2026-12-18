@@ -24,7 +24,7 @@ import {
   saveAgentCostRate,
   type UtilisationView,
 } from "@/lib/agents-observability.functions";
-import { AGENT_LABEL } from "@/lib/agents.catalog";
+import { AGENT_LABEL, agentDisplayName } from "@/lib/agents.catalog";
 
 /**
  * Utilisation & efficiency: day-wise tokens (or cost at the organisation's own
@@ -44,7 +44,7 @@ const CORE = ["requisition", "jd", "intake", "screening", "evaluation"] as const
 const OTHER = "other";
 
 const seriesConfig: ChartConfig = Object.fromEntries([
-  ...CORE.map((k, i) => [k, { label: AGENT_LABEL[k] ?? k, theme: SLOT[i]! }]),
+  ...CORE.map((k, i) => [k, { label: agentDisplayName(k), theme: SLOT[i]! }]),
   [OTHER, { label: "Other agents", theme: NEUTRAL }],
 ]);
 const timeConfig = {
@@ -348,7 +348,7 @@ function Recommendations({ u }: { u: UtilisationView }) {
                     </Badge>
                   )}
                   <span className="text-xs text-muted-foreground">
-                    {AGENT_LABEL[r.agentType] ?? r.agentType}
+                    {agentDisplayName(r.agentType)}
                   </span>
                   <span className="font-medium">{r.title}</span>
                 </div>
@@ -409,9 +409,7 @@ function EfficiencyTable({ u }: { u: UtilisationView }) {
         <tbody>
           {u.agents.map((a) => (
             <tr key={a.agentType} className="border-b border-border/60 last:border-0">
-              <td className="py-1.5 pr-3 font-sans font-medium">
-                {AGENT_LABEL[a.agentType] ?? a.agentType}
-              </td>
+              <td className="py-1.5 pr-3 font-sans font-medium">{agentDisplayName(a.agentType)}</td>
               <td className="py-1.5 pr-3 text-right">
                 {a.runs} ({a.done} / {a.failed})
               </td>

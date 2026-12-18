@@ -1,3 +1,4 @@
+import { stepDisplayName } from "@/lib/agents.catalog";
 import type React from "react";
 import { Bot, CircleCheck, GitBranch, Hourglass } from "lucide-react";
 
@@ -24,7 +25,7 @@ export function RunFlow({
 }) {
   label ??= (id: string) => {
     const n = graph.nodes.find((x) => x.id === id);
-    return n ? n.data.label || n.data.agentType || n.kind : id;
+    return n ? stepDisplayName(n) : "This step";
   };
   const visited: string[] = [];
   for (const h of run.history) if (h.node && !visited.includes(h.node)) visited.push(h.node);

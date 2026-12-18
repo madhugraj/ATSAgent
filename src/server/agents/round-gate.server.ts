@@ -203,6 +203,7 @@ export async function performRoundGate(
     if (conv)
       await desk.postMessage(conv, {
         role: "desk",
+        applicationId: subject.applicationId,
         body: `Added L${level} · ${round.name} to the interview plan${round.focus ? ` — ${round.focus}` : ""}. Rated on: ${round.competencies.join(", ")}. ${f.candidate} is now in L${level}.`,
       });
   } catch {

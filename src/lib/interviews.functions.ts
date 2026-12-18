@@ -677,6 +677,16 @@ export const markInterviewOutcomeCore = createServerOnlyFn(async function markIn
   ctx: { orgId: string; userId: string; email: string },
   data: z.infer<typeof OutcomeInput>,
 ): Promise<{ ok: true }> {
+  const r = await markInterviewOutcomeCoreImpl(ctx, data);
+  const { touchRound } = await import("./round-negotiation.server");
+  await touchRound(ctx.orgId, { interviewId: data.interviewId });
+  return r;
+});
+
+async function markInterviewOutcomeCoreImpl(
+  ctx: { orgId: string; userId: string; email: string },
+  data: z.infer<typeof OutcomeInput>,
+): Promise<{ ok: true }> {
   const [r] = await db
     .select({
       id: interviews.id,
@@ -723,7 +733,7 @@ export const markInterviewOutcomeCore = createServerOnlyFn(async function markIn
     missed,
   );
   return { ok: true };
-});
+}
 
 /**
  * Record a booked round that did not (or will not) happen, tell the hiring
@@ -800,6 +810,7 @@ export async function recordMissedRound(
     if (conv)
       await desk.postMessage(conv, {
         role: "desk",
+        applicationId: r.applicationId,
         body: `${r.candidateName}'s L${r.level} interview did not happen: ${label}${note ? ` ("${note}")` : ""}.${outcome === "candidate_no_show" ? "" : " The candidate was told, with an apology."}${missed.length ? ` Panel no-show: ${missed.map((m) => m.name).join(", ")} did not join and gave no notice — each was warned and the HR head was told. The Interview coordinator proposes a stand-in for each before offering new times.` : " Nothing about the candidate changed; the Interview coordinator offers new times when it is on."}`,
       });
   } catch {
@@ -840,6 +851,7 @@ async function apologiseToCandidate(
     toEmail: c.email,
     applicationId: r.applicationId,
     idempotencyKey: `interview-moved:${r.id}`,
+    essential: true,
     templateData: {
       candidateName: c.name?.split(" ")[0] ?? undefined,
       orgName: c.orgName,
@@ -963,6 +975,7 @@ export const interviewerUnavailableCore = createServerOnlyFn(
       if (conv)
         await desk.postMessage(conv, {
           role: "desk",
+          applicationId: r.applicationId,
           body: `${name} cannot make ${r.candidateName}'s L${r.level} interview on ${when}${data.note ? ` ("${data.note}")` : ""}. The booking stands for now; the Interview coordinator proposes a stand-in for you to approve.`,
         });
     } catch {
@@ -1017,7 +1030,25 @@ export type ScheduleData = Omit<z.infer<typeof ScheduleInput>, "panel"> & {
 };
 
 export const scheduleInterviewCore = createServerOnlyFn(async function scheduleInterviewCore(
-  ctx: { orgId: string; actor: string },
+  /**
+   * moveBooked: a round already booked at this level is moved to the new time
+   * (the candidate picking from an offer) instead of refused.
+   */
+  ctx: { orgId: string; actor: string; moveBooked?: boolean },
+  data: ScheduleData,
+): Promise<Awaited<ReturnType<typeof scheduleInterviewCoreImpl>>> {
+  const r = await scheduleInterviewCoreImpl(ctx, data);
+  // One source of truth per round: booked or moved, every other open offer for
+  // this round closes (the candidate's own pick has already claimed its offer).
+  const { closeOffersForRound } = await import("./slot-offers.server");
+  await closeOffersForRound(ctx.orgId, data.applicationId, data.level);
+  const { touchRound } = await import("./round-negotiation.server");
+  await touchRound(ctx.orgId, { applicationId: data.applicationId, level: data.level });
+  return r;
+});
+
+async function scheduleInterviewCoreImpl(
+  ctx: { orgId: string; actor: string; moveBooked?: boolean },
   data: ScheduleData,
 ) {
   const actor = ctx.actor;
@@ -1114,11 +1145,45 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
       });
     }
   } else {
-    const [created] = await db
-      .insert(interviews)
-      .values({ ...row, orgId: ctx.orgId })
-      .returning({ id: interviews.id });
-    interviewId = created?.id ?? null;
+    // One live round per application and level: the placeholder a passed round
+    // left ("pending scheduling") is filled, never shadowed by a second row; a
+    // round already booked is re-scheduled, not booked twice.
+    const [open] = await db
+      .select({ id: interviews.id, status: interviews.status })
+      .from(interviews)
+      .where(
+        and(
+          eq(interviews.orgId, ctx.orgId),
+          eq(interviews.applicationId, app.id),
+          eq(interviews.level, data.level),
+          inArray(interviews.status, ["pending_scheduling", "scheduled", "rescheduled"]),
+        ),
+      )
+      .limit(1);
+    if (open && open.status !== "pending_scheduling" && ctx.moveBooked)
+      return scheduleInterviewCoreImpl(ctx, {
+        ...data,
+        interviewId: open.id,
+        rescheduleReason:
+          data.rescheduleReason?.trim() || `${actor}: moved to the newly chosen time`,
+      });
+    if (open && open.status !== "pending_scheduling")
+      throw new Error(
+        `L${data.level} is already booked for this candidate — re-schedule that round instead of booking it again.`,
+      );
+    if (open) {
+      await db
+        .update(interviews)
+        .set({ ...row })
+        .where(and(eq(interviews.orgId, ctx.orgId), eq(interviews.id, open.id)));
+      interviewId = open.id;
+    } else {
+      const [created] = await db
+        .insert(interviews)
+        .values({ ...row, orgId: ctx.orgId })
+        .returning({ id: interviews.id });
+      interviewId = created?.id ?? null;
+    }
   }
 
   /* The silent panel agent: transcription switched on (or off) for this round's call. */
@@ -1330,7 +1395,7 @@ export const scheduleInterviewCore = createServerOnlyFn(async function scheduleI
   }
 
   return { ok: true as const, rescheduled, candidateEmail, interviewId };
-});
+}
 
 export const scheduleInterview = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("recruiting.interviews")])

@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { db } from "../server/db";
 import { applications, candidateAssessments, candidates, requisitions } from "@db/schema";
-import { requireOrg } from "./auth.middleware";
+import { requireOrg, linkScope } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 import { generateQuestions, scoreAnswers, type AssessmentQuestion } from "./assessment.server";
 
@@ -135,6 +135,7 @@ const TokenInput = z.object({ token: z.string().min(16) });
 
 /** Public: load the questionnaire behind a private token (no answers exposed). */
 export const getAssessment = createServerFn({ method: "GET" })
+  .middleware([linkScope("assessment")])
   .validator((data: unknown) => TokenInput.parse(data))
   .handler(async ({ data }) => {
     const [row] = await db
@@ -268,5 +269,6 @@ export const submitAssessmentCore = createServerOnlyFn(async function submitAsse
 
 /** Public: submit answers once, score them, and lock the assessment. */
 export const submitAssessment = createServerFn({ method: "POST" })
+  .middleware([linkScope("assessment")])
   .validator((data: unknown) => SubmitInput.parse(data))
   .handler(async ({ data }) => submitAssessmentCore(data));

@@ -1,7 +1,7 @@
 import { and, asc, eq, ilike, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 
-import { isPanelOnly, requireIdentity, type AppRole } from "./auth.middleware";
+import { isPanelOnly, type AppRole, requireIdentityInOrg } from "./auth.middleware";
 import { db } from "../server/db";
 import { taskIsRemindable } from "../server/agents/task-liveness";
 import {
@@ -78,7 +78,7 @@ export type Notification = {
 };
 
 export const myNotifications = createServerFn({ method: "GET" })
-  .middleware([requireIdentity])
+  .middleware([requireIdentityInOrg])
   .handler(async ({ context }): Promise<Notification[]> => {
     const email = (context.claims?.["email"] as string | undefined)?.toLowerCase() ?? null;
     const out: Notification[] = [];

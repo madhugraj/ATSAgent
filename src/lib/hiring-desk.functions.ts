@@ -178,6 +178,8 @@ export type DeskMessageView = {
   body: string;
   card: DeskCardView | null;
   at: string;
+  /** The candidate (application) this message is about; null = the whole requisition. */
+  applicationId: string | null;
 };
 
 export type DeskConversationView = {
@@ -195,6 +197,8 @@ export type DeskConversationView = {
     expertBriefAt: string | null;
   } | null;
   messages: DeskMessageView[];
+  /** Names and stages of the candidates the messages are about, for the chat's candidate chips. */
+  messageCandidates: Record<string, { name: string; stage: string }>;
   /** Current status of every agent request shown in the thread. */
   tasks: Record<string, string>;
   /** Whether the viewer may decide each request, and who it waits for otherwise. */
@@ -347,7 +351,30 @@ const deskConversationView = createServerOnlyFn(async function deskConversationV
       body: m.role === "user" ? m.body : tidyForPeople(m.body, timeZone),
       card: (m.card as DeskMessageView["card"]) ?? null,
       at: m.createdAt.toISOString(),
+      applicationId: m.applicationId ?? null,
     })),
+    messageCandidates: await (async () => {
+      const ids = [
+        ...new Set(msgs.map((m) => m.applicationId).filter((x): x is string => Boolean(x))),
+      ];
+      if (!ids.length) return {};
+      const { applications, candidates } = await import("@db/schema");
+      const { STAGE_LABEL } = await import("./lifecycle");
+      const rows = await db
+        .select({ id: applications.id, name: candidates.fullName, stage: applications.stage })
+        .from(applications)
+        .innerJoin(candidates, eq(candidates.id, applications.candidateId))
+        .where(and(eq(applications.orgId, context.orgId), inArray(applications.id, ids)));
+      return Object.fromEntries(
+        rows.map((r) => [
+          r.id,
+          {
+            name: r.name ?? "Candidate",
+            stage: STAGE_LABEL[r.stage as keyof typeof STAGE_LABEL] ?? r.stage,
+          },
+        ]),
+      );
+    })(),
     tasks: statuses,
     taskSubjects: await (async () => {
       if (!taskIds.length) return {};
@@ -455,7 +482,11 @@ export const startDeskConversation = createServerFn({ method: "POST" })
 
 export const sendDeskMessage = createServerFn({ method: "POST" })
   .middleware([requireOrg])
-  .validator((d: unknown) => z.object({ id: z.string().uuid(), message: Text }).parse(d))
+  .validator((d: unknown) =>
+    z
+      .object({ id: z.string().uuid(), message: Text, about: z.string().uuid().optional() })
+      .parse(d),
+  )
   .handler(async ({ data, context }) => {
     // A workflow run's intake answers come here too (also in workflows-only organisations).
     const conv = await accessible(context, data.id, { intake: true });
@@ -463,7 +494,8 @@ export const sendDeskMessage = createServerFn({ method: "POST" })
     await needsAiKey(context.orgId);
     await registered();
     const { handleUserMessage } = await import("../server/desk/desk.server");
-    await handleUserMessage(conv, context.userId, data.message);
+    // `about` is checked against the thread's requisition inside the desk.
+    await handleUserMessage(conv, context.userId, data.message, undefined, data.about);
     return { ok: true as const };
   });
 
@@ -528,6 +560,76 @@ export const chooseDeskRole = createServerFn({ method: "POST" })
       });
     }
     return { ok: true as const };
+  });
+
+/**
+ * Hand an existing requisition to the agents without describing it in chat.
+ * A role has one live desk thread: if anyone already has one, that thread is
+ * opened (for its owner or HR leadership) instead of a second one taking over
+ * the role's updates. Otherwise a thread is started on the role and carries
+ * on from its current step (approval, JD, then intake & matching).
+ */
+export const startDeskFromRequisition = createServerFn({ method: "POST" })
+  .middleware([requireOrg])
+  .validator((d: unknown) => z.object({ requisitionId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    await refuseWhenWorkflowsOnly(context.orgId);
+    const { assertRequisitionInOrg } = await import("../server/guards");
+    await assertRequisitionInOrg(data.requisitionId, context.orgId);
+
+    const [live] = await db
+      .select({ id: hiringConversations.id, createdBy: hiringConversations.createdBy })
+      .from(hiringConversations)
+      .where(
+        and(
+          eq(hiringConversations.orgId, context.orgId),
+          eq(hiringConversations.requisitionId, data.requisitionId),
+          eq(hiringConversations.kind, "hiring"),
+          inArray(hiringConversations.status, ["gathering", "confirming", "active"]),
+          isNull(hiringConversations.deletedAt),
+        ),
+      )
+      .orderBy(desc(hiringConversations.updatedAt))
+      .limit(1);
+    if (live) {
+      if (
+        live.createdBy === context.userId ||
+        (await isLeadership(context.userId, context.orgId, context.isOwner))
+      )
+        return { id: live.id, existing: true as const };
+      const [owner] = await db
+        .select({ name: orgMembers.fullName, email: orgMembers.email })
+        .from(orgMembers)
+        .where(and(eq(orgMembers.orgId, context.orgId), eq(orgMembers.userId, live.createdBy)))
+        .limit(1);
+      throw new Error(
+        `${owner?.name || owner?.email || "A colleague"} is already running this role on the Hiring desk.`,
+      );
+    }
+
+    // Refuse a closed or filled role before any thread exists, so nothing has
+    // to be removed once an agent may have started.
+    const [req] = await db
+      .select({ code: requisitions.code, status: requisitions.status })
+      .from(requisitions)
+      .where(and(eq(requisitions.id, data.requisitionId), eq(requisitions.orgId, context.orgId)))
+      .limit(1);
+    const { AGENT_READY_STATUSES } = await import("./desk-agent-ready");
+    if (!req || !AGENT_READY_STATUSES.includes(req.status))
+      throw new Error(
+        `${req?.code ?? "This role"} is ${req?.status ?? "unavailable"} and cannot be handed to the agents.`,
+      );
+
+    await needsAiKey(context.orgId);
+    await registered();
+    const desk = await import("../server/desk/desk.server");
+    const [conv] = await db
+      .insert(hiringConversations)
+      .values({ orgId: context.orgId, createdBy: context.userId, status: "confirming" })
+      .returning();
+    await echoClick(conv!, `Continue with ${req.code}`);
+    await desk.continueWithRole(conv!, context.userId, data.requisitionId);
+    return { id: conv!.id, existing: false as const };
   });
 
 /**

@@ -66,6 +66,15 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { AGENT_READY_STATUSES } from "@/lib/desk-agent-ready";
+import { requisitionsQuery } from "@/lib/data";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -78,7 +87,14 @@ import { InterviewPlanCard } from "@/components/InterviewPlanCard";
 import { getInterviewPlan } from "@/lib/interview-plan.functions";
 import { RolePanelsEditor } from "@/components/RolePanelsEditor";
 import { getPanelChoices } from "@/lib/panels.functions";
-import { AGENT_LABEL } from "@/lib/agents.catalog";
+import { AGENT_LABEL, stepDisplayName } from "@/lib/agents.catalog";
+import {
+  AboutChip,
+  CandidateFilter,
+  GroupedMessages,
+  threadCandidates,
+  type CandidateFilterValue,
+} from "@/components/desk/CandidateThreads";
 import {
   decideAgentTask,
   listWorkflowRunTasks,
@@ -117,6 +133,7 @@ import {
   addDeskPoolCandidates,
   sendDeskMessage,
   startDeskConversation,
+  startDeskFromRequisition,
   type DeskCardView,
   type DeskConversationSummary,
   type DeskConversationView,
@@ -432,7 +449,7 @@ function useWorkflowApp(workflowId: string | undefined) {
 
 const stepName = (graph: WfGraph | null, id: string) => {
   const n = graph?.nodes.find((x) => x.id === id);
-  return n ? n.data.label || n.data.agentType || n.kind : id;
+  return stepDisplayName(n);
 };
 
 function runOutcome(r: AppRun): string {
@@ -845,17 +862,24 @@ function DeskWorkflowRun({ workflowId, runId }: { workflowId: string; runId: str
           ) : null}
         </header>
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
-          {r.need ? <Bubble role="user" body={r.need} /> : null}
+          {r.need ? <Bubble role="user" body={r.need} at={r.createdAt} /> : null}
           {updates.map((u, i) => (
             <Bubble
               key={i}
               role="agent"
               {...(kind(u.node) === "end" ? {} : { who: stepName(graph, u.node) })}
               body={u.text}
+              at={u.at}
             />
           ))}
           {trail.map((t, i) => (
-            <Bubble key={`t${i}`} role="agent" who={r.requisition!.code} body={trailText(t)} />
+            <Bubble
+              key={`t${i}`}
+              role="agent"
+              who={r.requisition!.code}
+              body={trailText(t)}
+              at={t.at}
+            />
           ))}
           {reqId ? (
             <WorkflowCandidates requisitionId={reqId} ended={r.status !== "waiting"} />
@@ -1386,6 +1410,20 @@ function NewThread({ onStarted }: { onStarted: (id: string) => void }) {
       setBusy(false);
     }
   }
+  const reqs = useQuery(requisitionsQuery);
+  const openReqs = (reqs.data ?? []).filter((r) => AGENT_READY_STATUSES.includes(r.status));
+  async function fromRequisition(requisitionId: string) {
+    setBusy(true);
+    try {
+      const { id } = await startDeskFromRequisition({ data: { requisitionId } });
+      qc.invalidateQueries({ queryKey: ["desk_list"] });
+      onStarted(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not hand the role to the agents.");
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section className="panel flex flex-col items-center justify-center gap-4 p-8 text-center">
       <Sparkles className="size-8 text-primary" aria-hidden />
@@ -1403,6 +1441,20 @@ function NewThread({ onStarted }: { onStarted: (id: string) => void }) {
         ))}
       </div>
       <Composer value={text} onChange={setText} busy={busy} onSend={() => start(text)} />
+      {openReqs.length > 0 && (
+        <Select value="" onValueChange={(v) => void fromRequisition(v)} disabled={busy}>
+          <SelectTrigger className="w-full max-w-md">
+            <SelectValue placeholder="Or start from an existing requisition" />
+          </SelectTrigger>
+          <SelectContent>
+            {openReqs.map((r) => (
+              <SelectItem key={r.id} value={r.id}>
+                {r.code} · {r.title} · {r.location}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
     </section>
   );
 }
@@ -1958,6 +2010,7 @@ function Thread({
   const [text, setText] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [about, setAbout] = useState<CandidateFilterValue>("all");
   const list = useRef<HTMLDivElement>(null);
   const count = q.data?.messages.length ?? 0;
   useEffect(() => {
@@ -2058,7 +2111,14 @@ function Thread({
     setPending(message);
     setText("");
     try {
-      await sendDeskMessage({ data: { id, message } });
+      await sendDeskMessage({
+        data: {
+          id,
+          message,
+          // A workflow thread only takes the hiring details: never about one candidate.
+          ...(!workflow && about !== "all" && about !== "req" ? { about } : {}),
+        },
+      });
       refresh();
     } catch (e) {
       setText(message);
@@ -2091,10 +2151,20 @@ function Thread({
   };
   const openTasks = d.messages.filter(isOpenTask).length;
   const superseded = supersededMessages(d);
+  // Read by candidate: the filter narrows the thread to one person (or the role).
+  const who = d.messageCandidates ?? {};
+  const order = threadCandidates(d.messages, who);
+  const aboutOf = (m: DeskMessageView) =>
+    m.applicationId && who[m.applicationId] ? m.applicationId : "req";
+  const filter = order.length && (about === "all" || about === "req" || who[about]) ? about : "all";
+  const waiting: Record<string, number> = {};
+  for (const m of d.messages)
+    if (isOpenTask(m)) waiting[aboutOf(m)] = (waiting[aboutOf(m)] ?? 0) + 1;
+  const inView = filter === "all" ? d.messages : d.messages.filter((m) => aboutOf(m) === filter);
   // Long threads: the latest messages, plus every request still waiting; the rest folds.
-  const hidden = showAll ? 0 : Math.max(0, d.messages.length - RECENT_MESSAGES);
-  const visible = d.messages.filter((m, i) => i >= hidden || isOpenTask(m));
-  const folded = d.messages.length - visible.length;
+  const hidden = showAll ? 0 : Math.max(0, inView.length - RECENT_MESSAGES);
+  const visible = inView.filter((m, i) => i >= hidden || isOpenTask(m));
+  const folded = inView.length - visible.length;
   // The person's message (or a button they pressed — "Research … from the
   // market") is the last word and the desk has not answered yet: it is still
   // working. Shown to every viewer and every pane, not only the one that
@@ -2189,6 +2259,15 @@ function Thread({
             </div>
           </details>
         ) : null}
+        {order.length ? (
+          <CandidateFilter
+            value={filter}
+            onChange={setAbout}
+            order={order}
+            who={who}
+            waiting={waiting}
+          />
+        ) : null}
         <div ref={list} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           {folded > 0 ? (
             <button
@@ -2199,16 +2278,23 @@ function Thread({
               Show {folded} earlier {folded === 1 ? "message" : "messages"}
             </button>
           ) : null}
-          {visible.map((m) => (
-            <Message
-              key={m.id}
-              m={m}
-              conv={d}
-              onChanged={refresh}
-              superseded={superseded.get(m.id) ?? null}
-              compact={compact}
-            />
-          ))}
+          <GroupedMessages
+            messages={visible}
+            who={who}
+            order={order}
+            grouped={filter === "all"}
+            onPick={setAbout}
+            render={(m) => (
+              <Message
+                key={m.id}
+                m={m}
+                conv={d}
+                onChanged={refresh}
+                superseded={superseded.get(m.id) ?? null}
+                compact={compact}
+              />
+            )}
+          />
           {pending ? (
             <>
               <Bubble role="user" body={pending} />
@@ -2254,18 +2340,27 @@ function Thread({
               />
             </>
           ) : (
-            <Composer
-              value={text}
-              onChange={setText}
-              onSend={send}
-              onAttach={(f: File) => void attachFile(f)}
-              busy={pending !== null}
-              placeholder={
-                d.status === "closed"
-                  ? "This role is closed — you can still ask about it"
-                  : undefined
-              }
-            />
+            <>
+              {!workflow && filter !== "all" && filter !== "req" && who[filter] ? (
+                <AboutChip
+                  name={who[filter]!.name}
+                  hue={order.indexOf(filter)}
+                  onClear={() => setAbout("all")}
+                />
+              ) : null}
+              <Composer
+                value={text}
+                onChange={setText}
+                onSend={send}
+                onAttach={(f: File) => void attachFile(f)}
+                busy={pending !== null}
+                placeholder={
+                  d.status === "closed"
+                    ? "This role is closed — you can still ask about it"
+                    : undefined
+                }
+              />
+            </>
           )}
         </footer>
       </section>
@@ -2352,15 +2447,28 @@ function AttachedJd({ body, fileName }: { body: string; fileName: string | null 
   );
 }
 
+/** A message's time in the viewer's zone: "16:45" today, else "Fri 11 Dec, 16:45". */
+function msgWhen(at: string): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return `Today, ${time}`;
+  const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  return `${day}, ${time}`;
+}
+
 function Bubble({
   role,
   body,
   who,
   report,
+  at,
 }: {
   role: DeskMessageView["role"];
   body: string;
   who?: string;
+  /** When it was said (ISO); shown under the bubble. */
+  at?: string | null | undefined;
   /** An agent's report: one line until opened. */
   report?: boolean;
 }) {
@@ -2389,6 +2497,15 @@ function Bubble({
           >
             {expanded ? "Show less" : "Show more"}
           </button>
+        ) : null}
+        {at ? (
+          <time
+            dateTime={at}
+            title={new Date(at).toLocaleString()}
+            className={`mt-1 block text-[0.6875rem] tabular-nums opacity-60 ${mine ? "text-right" : ""}`}
+          >
+            {msgWhen(at)}
+          </time>
         ) : null}
       </div>
       {mine ? (
@@ -2443,6 +2560,7 @@ function Message({
           body={m.body}
           {...(who ? { who } : {})}
           report={m.role === "agent" && !m.card}
+          at={m.at}
         />
       ) : null}
       {isTask && who ? (

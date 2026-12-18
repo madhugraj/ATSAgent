@@ -281,6 +281,30 @@ export const AGENT_LABEL: Record<string, string> = Object.fromEntries(
   AGENT_CATALOG.map((a) => [a.type, a.label]),
 );
 
+/**
+ * The name people see for an agent. Never the internal type id ("panel_l3"):
+ * an agent missing from the catalog (an Agent studio agent without its saved
+ * name) reads as `fallback` or "the agent".
+ */
+/** A workflow step's name for people: its own label, else its agent's — never a type or node id. */
+export function stepDisplayName(
+  n:
+    | { data: { label?: string | null | undefined; agentType?: string | null | undefined } }
+    | null
+    | undefined,
+): string {
+  const own = n?.data.label?.trim();
+  if (own) return own;
+  return n?.data.agentType ? agentDisplayName(n.data.agentType) : "This step";
+}
+
+export function agentDisplayName(
+  type: string | null | undefined,
+  fallback?: string | null,
+): string {
+  return (type ? AGENT_LABEL[type] : undefined) ?? (fallback?.trim() || "the agent");
+}
+
 export const ROLE_NAME: Record<string, string> = {
   recruiter: "Recruiter",
   hiring_manager: "Hiring manager",

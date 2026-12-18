@@ -139,6 +139,7 @@ function RootComponent() {
   const isPublic =
     pathname.startsWith("/assess/") ||
     pathname.startsWith("/pay/") ||
+    pathname.startsWith("/documents/") ||
     pathname.startsWith("/negotiate/") ||
     pathname.startsWith("/schedule/") ||
     pathname.startsWith("/confirm/") ||

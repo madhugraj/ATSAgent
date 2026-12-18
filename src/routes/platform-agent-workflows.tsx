@@ -63,7 +63,7 @@ import { usePlatform } from "@/hooks/usePlatform";
 import { WorkflowRunRequests } from "@/components/agents/AgentTaskCard";
 import { RunFlow } from "@/components/agents/RunFlow";
 import { StoppedStepActions } from "@/components/agents/StoppedStepActions";
-import { AGENT_LABEL } from "@/lib/agents.catalog";
+import { AGENT_LABEL, agentDisplayName, stepDisplayName } from "@/lib/agents.catalog";
 import {
   approveWorkflow,
   assistWorkflow,
@@ -192,9 +192,7 @@ function AgentNode({ data, selected }: NodeProps<FlowNode>) {
       <Box
         tone="border-primary/50"
         icon={<Bot className="size-3.5 text-primary" />}
-        title={
-          data.label || (data.agentType ? (AGENT_LABEL[data.agentType] ?? data.agentType) : "Agent")
-        }
+        title={data.label || (data.agentType ? agentDisplayName(data.agentType) : "Agent")}
         sub={data.goal || "Write the goal"}
         selected={selected}
       />
@@ -1292,8 +1290,7 @@ function Tests({
   const label = (id: string) => {
     const n = nodes.find((x) => x.id === id);
     return n
-      ? n.data.label ||
-          (n.data.agentType ? (AGENT_LABEL[n.data.agentType] ?? n.data.agentType) : n.type)
+      ? n.data.label || (n.data.agentType ? agentDisplayName(n.data.agentType) : n.type)
       : id;
   };
   const outcomesTemplate = () =>
@@ -1575,7 +1572,7 @@ function Runs({
   const startable = view.owned.filter((o) => workflow.grants.includes(o.id));
   const label = (id: string) => {
     const n = nodes.find((x) => x.id === id);
-    return n ? n.data.label || n.data.agentType || n.type : id;
+    return n ? stepDisplayName(n) : "This step";
   };
   const download = async (runId: string, kind: "pdf" | "xlsx") => {
     try {
@@ -1685,7 +1682,7 @@ function Runs({
                 graph={r.graph ?? workflow.graph}
                 label={(id) => {
                   const n = (r.graph ?? workflow.graph).nodes.find((x) => x.id === id);
-                  return n ? n.data.label || n.data.agentType || n.kind : label(id);
+                  return n ? stepDisplayName(n) : label(id);
                 }}
               />
               {r.waitingOn?.kind === "stopped" && view.owned.some((o) => o.id === r.orgId) ? (

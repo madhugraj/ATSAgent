@@ -35,6 +35,7 @@ import { Route as PlatformAgentWorkflowsRouteImport } from './routes/platform-ag
 import { Route as PlatformAgentsRouteImport } from './routes/platform-agents'
 import { Route as PlatformAiUsageRouteImport } from './routes/platform-ai-usage'
 import { Route as PlatformHealthRouteImport } from './routes/platform-health'
+import { Route as PlatformSoc2RouteImport } from './routes/platform-soc2'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as RoiRouteImport } from './routes/roi'
@@ -58,6 +59,7 @@ import { Route as CandidatesIdRouteImport } from './routes/candidates.$id'
 import { Route as CandidatesImportRouteImport } from './routes/candidates.import'
 import { Route as CandidatesMergeReviewRouteImport } from './routes/candidates.merge-review'
 import { Route as ConfirmTokenRouteImport } from './routes/confirm.$token'
+import { Route as DocumentsTokenRouteImport } from './routes/documents.$token'
 import { Route as InterviewsIndexRouteImport } from './routes/interviews.index'
 import { Route as InterviewsMineRouteImport } from './routes/interviews.mine'
 import { Route as NegotiateTokenRouteImport } from './routes/negotiate.$token'
@@ -228,6 +230,11 @@ const PlatformHealthRoute = PlatformHealthRouteImport.update({
   path: '/platform-health',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlatformSoc2Route = PlatformSoc2RouteImport.update({
+  id: '/platform-soc2',
+  path: '/platform-soc2',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
@@ -341,6 +348,11 @@ const CandidatesMergeReviewRoute = CandidatesMergeReviewRouteImport.update({
 const ConfirmTokenRoute = ConfirmTokenRouteImport.update({
   id: '/confirm/$token',
   path: '/confirm/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocumentsTokenRoute = DocumentsTokenRouteImport.update({
+  id: '/documents/$token',
+  path: '/documents/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InterviewsIndexRoute = InterviewsIndexRouteImport.update({
@@ -574,6 +586,7 @@ export interface FileRoutesByFullPath {
   '/platform-agents': typeof PlatformAgentsRoute
   '/platform-ai-usage': typeof PlatformAiUsageRoute
   '/platform-health': typeof PlatformHealthRoute
+  '/platform-soc2': typeof PlatformSoc2Route
   '/privacy': typeof PrivacyRoute
   '/reports': typeof ReportsRoute
   '/roi': typeof RoiRoute
@@ -595,6 +608,7 @@ export interface FileRoutesByFullPath {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
@@ -664,6 +678,7 @@ export interface FileRoutesByTo {
   '/platform-agents': typeof PlatformAgentsRoute
   '/platform-ai-usage': typeof PlatformAiUsageRoute
   '/platform-health': typeof PlatformHealthRoute
+  '/platform-soc2': typeof PlatformSoc2Route
   '/privacy': typeof PrivacyRoute
   '/reports': typeof ReportsRoute
   '/roi': typeof RoiRoute
@@ -685,6 +700,7 @@ export interface FileRoutesByTo {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
@@ -755,6 +771,7 @@ export interface FileRoutesById {
   '/platform-agents': typeof PlatformAgentsRoute
   '/platform-ai-usage': typeof PlatformAiUsageRoute
   '/platform-health': typeof PlatformHealthRoute
+  '/platform-soc2': typeof PlatformSoc2Route
   '/privacy': typeof PrivacyRoute
   '/reports': typeof ReportsRoute
   '/roi': typeof RoiRoute
@@ -776,6 +793,7 @@ export interface FileRoutesById {
   '/candidates/import': typeof CandidatesImportRoute
   '/candidates/merge-review': typeof CandidatesMergeReviewRoute
   '/confirm/$token': typeof ConfirmTokenRoute
+  '/documents/$token': typeof DocumentsTokenRoute
   '/interviews/mine': typeof InterviewsMineRoute
   '/negotiate/$token': typeof NegotiateTokenRoute
   '/offer/$token': typeof OfferTokenRoute
@@ -847,6 +865,7 @@ export interface FileRouteTypes {
     | '/platform-agents'
     | '/platform-ai-usage'
     | '/platform-health'
+    | '/platform-soc2'
     | '/privacy'
     | '/reports'
     | '/roi'
@@ -868,6 +887,7 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
@@ -937,6 +957,7 @@ export interface FileRouteTypes {
     | '/platform-agents'
     | '/platform-ai-usage'
     | '/platform-health'
+    | '/platform-soc2'
     | '/privacy'
     | '/reports'
     | '/roi'
@@ -958,6 +979,7 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
@@ -1027,6 +1049,7 @@ export interface FileRouteTypes {
     | '/platform-agents'
     | '/platform-ai-usage'
     | '/platform-health'
+    | '/platform-soc2'
     | '/privacy'
     | '/reports'
     | '/roi'
@@ -1048,6 +1071,7 @@ export interface FileRouteTypes {
     | '/candidates/import'
     | '/candidates/merge-review'
     | '/confirm/$token'
+    | '/documents/$token'
     | '/interviews/mine'
     | '/negotiate/$token'
     | '/offer/$token'
@@ -1118,6 +1142,7 @@ export interface RootRouteChildren {
   PlatformAgentsRoute: typeof PlatformAgentsRoute
   PlatformAiUsageRoute: typeof PlatformAiUsageRoute
   PlatformHealthRoute: typeof PlatformHealthRoute
+  PlatformSoc2Route: typeof PlatformSoc2Route
   PrivacyRoute: typeof PrivacyRoute
   ReportsRoute: typeof ReportsRoute
   RoiRoute: typeof RoiRoute
@@ -1139,6 +1164,7 @@ export interface RootRouteChildren {
   CandidatesImportRoute: typeof CandidatesImportRoute
   CandidatesMergeReviewRoute: typeof CandidatesMergeReviewRoute
   ConfirmTokenRoute: typeof ConfirmTokenRoute
+  DocumentsTokenRoute: typeof DocumentsTokenRoute
   InterviewsMineRoute: typeof InterviewsMineRoute
   NegotiateTokenRoute: typeof NegotiateTokenRoute
   OfferTokenRoute: typeof OfferTokenRoute
@@ -1366,6 +1392,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/platform-soc2': {
+      id: '/platform-soc2'
+      path: '/platform-soc2'
+      fullPath: '/platform-soc2'
+      preLoaderRoute: typeof PlatformSoc2RouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/privacy': {
       id: '/privacy'
       path: '/privacy'
@@ -1525,6 +1558,13 @@ declare module '@tanstack/react-router' {
       path: '/confirm/$token'
       fullPath: '/confirm/$token'
       preLoaderRoute: typeof ConfirmTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/documents/$token': {
+      id: '/documents/$token'
+      path: '/documents/$token'
+      fullPath: '/documents/$token'
+      preLoaderRoute: typeof DocumentsTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/interviews/': {
@@ -1830,6 +1870,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlatformAgentsRoute: PlatformAgentsRoute,
   PlatformAiUsageRoute: PlatformAiUsageRoute,
   PlatformHealthRoute: PlatformHealthRoute,
+  PlatformSoc2Route: PlatformSoc2Route,
   PrivacyRoute: PrivacyRoute,
   ReportsRoute: ReportsRoute,
   RoiRoute: RoiRoute,
@@ -1851,6 +1892,7 @@ const rootRouteChildren: RootRouteChildren = {
   CandidatesImportRoute: CandidatesImportRoute,
   CandidatesMergeReviewRoute: CandidatesMergeReviewRoute,
   ConfirmTokenRoute: ConfirmTokenRoute,
+  DocumentsTokenRoute: DocumentsTokenRoute,
   InterviewsMineRoute: InterviewsMineRoute,
   NegotiateTokenRoute: NegotiateTokenRoute,
   OfferTokenRoute: OfferTokenRoute,

@@ -317,7 +317,7 @@ export function Copilot() {
           ) : (
             <div key={m.id} className="max-w-[94%] space-y-2">
               <div className="leading-relaxed text-foreground" onClick={followAppLink}>
-                <AgentMarkdown text={m.content} />
+                <AgentMarkdown text={m.content} internalLinksOnly />
               </div>
               {m.handoff ? (
                 <div className="rounded-xl border border-primary/30 bg-primary/5 p-2.5">

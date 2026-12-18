@@ -159,7 +159,12 @@ export const emailReleasedOffer = createServerOnlyFn(async function emailRelease
     if (offerRow?.candidateEmail && offerRow.letter) {
       const { enqueueEmail } = await import("./email-outbox.server");
       const { buildOfferLetterPdf } = await import("./offer-letter-pdf");
-      const pdf = buildOfferLetterPdf(offerRow.letter as OfferLetterPayload);
+      const { letterIdentity } = await import("./onboarding.server");
+      const pdf = buildOfferLetterPdf(
+        offerRow.letter as OfferLetterPayload,
+        null,
+        await letterIdentity(orgId, offerRow.applicationId),
+      );
       await enqueueEmail({
         orgId,
         kind: "offer_released",
@@ -504,6 +509,7 @@ export const sendBackOfferCore = createServerOnlyFn(async function sendBackOffer
     if (conv)
       await desk.postMessage(conv, {
         role: "desk",
+        applicationId: o.applicationId,
         body: `${actor.memberEmail} sent ${a!.name}'s offer back to draft ${
           o.status === "approved"
             ? "after its approval (it was not released)"

@@ -666,6 +666,15 @@ describe("rules", () => {
     }
   });
 
+  test("a run that failed on a rejected thought signature is serious", async () => {
+    await run("panel_l3", { status: "failed", lastError: "Invalid thought signature." });
+    await run("panel_l3", { status: "failed", lastError: "something else" });
+    await evaluate();
+    const issue = (await open()).find((i) => i.rule === "skills.thought_signature");
+    expect(issue).toMatchObject({ agentType: "panel_l3", severity: "serious" });
+    expect(issue!.detail).toMatchObject({ runs: 1 });
+  });
+
   test("audit gap: a completed write tool call without its audit entry is critical", async () => {
     const [def] = await db
       .insert(agentDefinitions)
@@ -1653,6 +1662,87 @@ describe("panel not answering", () => {
   });
 });
 
+describe("round without a time", () => {
+  test("a round left with no agreed time is critical; clears once booked", async () => {
+    const { requisitions, candidates, applications, interviews } =
+      await import("../drizzle/schema");
+    const { sql: q } = await import("drizzle-orm");
+    const [req] = await db
+      .insert(requisitions)
+      .values({ orgId, code: `H-R-${stamp}`, title: "Round Test", status: "approved" } as never)
+      .returning({ id: requisitions.id });
+    const [cand] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: "No Time", email: `nt-${stamp}@cand.local` })
+      .returning({ id: candidates.id });
+    const [app] = await db
+      .insert(applications)
+      .values({ orgId, requisitionId: req!.id, candidateId: cand!.id, stage: "l2" as never })
+      .returning({ id: applications.id });
+    const { emitAgentEvent } = await import("../src/server/agents/events");
+    await emitAgentEvent({
+      orgId,
+      type: "interview.time_unagreed",
+      subjectType: "application",
+      subjectId: app!.id,
+      actorUserId: null,
+      payload: { level: 2 },
+    });
+    await db.execute(
+      q`update agent_events set created_at = now() - interval '30 hours' where subject_id = ${app!.id}`,
+    );
+    const rule = async () => (await open()).find((i) => i.rule === "interview.round_without_time");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "interview", severity: "critical" });
+    await db.insert(interviews).values({
+      orgId,
+      applicationId: app!.id,
+      level: 2,
+      scheduledAt: new Date(Date.now() + 48 * 3600_000),
+      status: "scheduled",
+    } as never);
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+  });
+});
+
+describe("negotiation overdue", () => {
+  test("a round still overdue after escalation is critical; clears once it moves", async () => {
+    const { requisitions, candidates, applications, roundNegotiations } =
+      await import("../drizzle/schema");
+    const [req] = await db
+      .insert(requisitions)
+      .values({ orgId, code: `H-N-${stamp}`, title: "Neg Test", status: "approved" } as never)
+      .returning({ id: requisitions.id });
+    const [cand] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: "Overdue", email: `od-${stamp}@cand.local` })
+      .returning({ id: candidates.id });
+    const [app] = await db
+      .insert(applications)
+      .values({ orgId, requisitionId: req!.id, candidateId: cand!.id, stage: "l2" as never })
+      .returning({ id: applications.id });
+    await db.insert(roundNegotiations).values({
+      orgId,
+      applicationId: app!.id,
+      level: 2,
+      status: "seeking",
+      nextStep: "coordinator offers times",
+      nextStepDue: new Date(Date.now() - 5 * 3600_000),
+      nudges: 2,
+    });
+    const rule = async () => (await open()).find((i) => i.rule === "interview.negotiation_overdue");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "interview", severity: "critical" });
+    await db
+      .update(roundNegotiations)
+      .set({ nudges: 0, nextStepDue: new Date(Date.now() + 3600_000) })
+      .where(eq(roundNegotiations.applicationId, app!.id));
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+  });
+});
+
 describe("panel liberty", () => {
   test("a scorecard proposal left undecided is flagged; cleared once decided", async () => {
     const { planChangeProposals, requisitions } = await import("../drizzle/schema");
@@ -2361,5 +2451,219 @@ describe("AI pay calls (negotiation_call)", () => {
 
     await db.delete(screeningCalls).where(eq(screeningCalls.negotiationId, n!.id));
     await db.delete(requisitions).where(eq(requisitions.id, q!.id));
+  });
+});
+
+describe("interview follow-ups (RCA REQ-2026-003)", () => {
+  async function roleWith(stage: string, tag: string) {
+    const { applications, candidates, requisitions } = await import("../drizzle/schema");
+    const [req] = await db
+      .insert(requisitions)
+      .values({
+        orgId,
+        code: `H-RCA-${tag}-${stamp}`,
+        title: `RCA ${tag}`,
+        status: "approved",
+      } as never)
+      .returning({ id: requisitions.id });
+    const [cand] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: `RCA ${tag}`, email: `rca-${tag}-${stamp}@cand.local` } as never)
+      .returning({ id: candidates.id });
+    const [app] = await db
+      .insert(applications)
+      .values({ orgId, requisitionId: req!.id, candidateId: cand!.id, stage } as never)
+      .returning({ id: applications.id });
+    return { req: req!.id, cand: cand!.id, app: app!.id };
+  }
+  async function drop(x: { req: string; cand: string }) {
+    const { candidates, requisitions } = await import("../drizzle/schema");
+    await db.delete(requisitions).where(eq(requisitions.id, x.req));
+    await db.delete(candidates).where(eq(candidates.id, x.cand));
+  }
+
+  test("a round long past with no outcome (even when re-scheduled) is critical; marking it clears it", async () => {
+    const { interviews } = await import("../drizzle/schema");
+    const x = await roleWith("l2", "stale");
+    const [iv] = await db
+      .insert(interviews)
+      .values({
+        orgId,
+        applicationId: x.app,
+        level: 2,
+        interviewerEmail: "lead@x.test",
+        scheduledAt: new Date(Date.now() - 3 * 86_400_000),
+        status: "rescheduled",
+      } as never)
+      .returning({ id: interviews.id });
+    const rule = async () =>
+      (await open()).find((i) => i.rule === "interview.round_outcome_missing");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "interview", severity: "critical" });
+    await db.update(interviews).set({ status: "cancelled" }).where(eq(interviews.id, iv!.id));
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+    await drop(x);
+  });
+
+  test("a scored last round with nothing next for days waits on a decision", async () => {
+    const { interviews, evaluations } = await import("../drizzle/schema");
+    const x = await roleWith("l3", "decide");
+    const [iv] = await db
+      .insert(interviews)
+      .values({
+        orgId,
+        applicationId: x.app,
+        level: 3,
+        interviewerEmail: "lead@x.test",
+        scheduledAt: new Date(Date.now() - 4 * 86_400_000),
+        completedAt: new Date(Date.now() - 4 * 86_400_000),
+        status: "completed",
+      } as never)
+      .returning({ id: interviews.id });
+    await db
+      .insert(evaluations)
+      .values({ orgId, applicationId: x.app, interviewId: iv!.id, level: 3 } as never);
+    const rule = async () => (await open()).find((i) => i.rule === "interview.decision_waiting");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "evaluation", severity: "warning" });
+    await drop(x);
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+  });
+
+  test("three offers for one round in a day is the re-offer loop", async () => {
+    const { interviewSlotOffers } = await import("../drizzle/schema");
+    const x = await roleWith("l2", "loop");
+    for (let i = 0; i < 3; i++)
+      await db.insert(interviewSlotOffers).values({
+        orgId,
+        applicationId: x.app,
+        level: 2,
+        status: "cancelled",
+        slots: [new Date(Date.now() + 86_400_000).toISOString()],
+        token: `loop-${stamp}-${i}`,
+        interviewerEmail: "lead@x.test",
+        expiresAt: new Date(Date.now() + 86_400_000),
+      } as never);
+    const rule = async () => (await open()).find((i) => i.rule === "interview.reoffer_loop");
+    await evaluate();
+    expect(await rule()).toMatchObject({ agentType: "interview" });
+    await drop(x);
+    await evaluate();
+    expect(await rule()).toBeUndefined();
+  });
+});
+
+describe("pre-onboarding upload link", () => {
+  const ruleOf = async (rule: string) => (await open()).find((i) => i.rule === rule);
+  const day = 24 * 60;
+  async function setup(offerStatus: string) {
+    const { offers, applications, candidates, requisitions } = await import("../drizzle/schema");
+    const [q] = await db
+      .insert(requisitions)
+      .values({ orgId, code: `REQ-DL-${Math.random()}`, title: "Dev", status: "approved" } as never)
+      .returning({ id: requisitions.id });
+    const [c] = await db
+      .insert(candidates)
+      .values({ orgId, fullName: "Doc Link", email: `dl-${Math.random()}@x.local` })
+      .returning({ id: candidates.id });
+    const [a] = await db
+      .insert(applications)
+      .values({ orgId, requisitionId: q!.id, candidateId: c!.id, stage: "offer_released" })
+      .returning({ id: applications.id });
+    await db.insert(offers).values({ orgId, applicationId: a!.id, status: offerStatus } as never);
+    return { reqId: q!.id, applicationId: a!.id, candidateId: c!.id };
+  }
+  async function link(
+    f: { applicationId: string; candidateId: string },
+    v: Record<string, unknown>,
+  ) {
+    const { documentUploadLinks } = await import("../drizzle/schema");
+    await db.insert(documentUploadLinks).values({
+      orgId,
+      applicationId: f.applicationId,
+      candidateId: f.candidateId,
+      tokenHash: `h-${Math.random()}`,
+      docTypes: ["id_proof", "photo"],
+      expiresAt: new Date(Date.now() + 7 * day * 60_000),
+      ...v,
+    } as never);
+  }
+  const drop = async (reqId: string) => {
+    const { requisitions } = await import("../drizzle/schema");
+    await db.delete(requisitions).where(eq(requisitions.id, reqId));
+  };
+
+  test("a link that lapsed before the details reached HR, until a new link or Submit", async () => {
+    const { onboardingDeclarations } = await import("../drizzle/schema");
+    const f = await setup("approved");
+    await link(f, { expiresAt: ago(day) });
+    await evaluate();
+    expect(await ruleOf("onboarding.link_lapsed")).toMatchObject({
+      agentType: "onboarding",
+      severity: "warning",
+    });
+    await link(f, {});
+    await evaluate();
+    expect(await ruleOf("onboarding.link_lapsed")).toBeUndefined();
+    await db.insert(onboardingDeclarations).values({
+      orgId,
+      applicationId: f.applicationId,
+      candidateId: f.candidateId,
+      sentToHrAt: new Date(),
+    } as never);
+    const g = await setup("approved");
+    await link(g, { expiresAt: ago(HEALTH.uploadLinkLapsedDays * day + day) });
+    await evaluate();
+    expect(await ruleOf("onboarding.link_lapsed")).toBeUndefined();
+    await drop(f.reqId);
+    await drop(g.reqId);
+  });
+
+  test("proof asked for before acceptance is serious; after acceptance it is fine", async () => {
+    const { offers } = await import("../drizzle/schema");
+    const f = await setup("released");
+    await link(f, { docTypes: ["payslip"] });
+    await evaluate();
+    expect(await ruleOf("onboarding.proof_before_acceptance")).toMatchObject({
+      severity: "serious",
+    });
+    await db
+      .update(offers)
+      .set({ status: "accepted" } as never)
+      .where(eq(offers.applicationId, f.applicationId));
+    await db.delete(agentIssues).where(eq(agentIssues.orgId, orgId));
+    await evaluate();
+    expect(await ruleOf("onboarding.proof_before_acceptance")).toBeUndefined();
+    await drop(f.reqId);
+  });
+
+  test("a failed check waiting past the limit for HR, not a passing one", async () => {
+    const { onboardingDocuments } = await import("../drizzle/schema");
+    const f = await setup("accepted");
+    const doc = (status: string, created: Date) => ({
+      orgId,
+      applicationId: f.applicationId,
+      candidateId: f.candidateId,
+      docType: "id_proof",
+      fileName: "id.pdf",
+      checks: [{ key: "name", label: "Name", status, detail: "" }],
+      createdAt: created,
+    });
+    await db
+      .insert(onboardingDocuments)
+      .values([
+        doc("pass", ago((HEALTH.docFailedCheckDays + 1) * day)),
+        doc("fail", ago(day)),
+      ] as never);
+    await evaluate();
+    expect(await ruleOf("onboarding.failed_checks_waiting")).toBeUndefined();
+    await db
+      .insert(onboardingDocuments)
+      .values(doc("fail", ago((HEALTH.docFailedCheckDays + 1) * day)) as never);
+    await evaluate();
+    expect(await ruleOf("onboarding.failed_checks_waiting")).toMatchObject({ severity: "warning" });
+    await drop(f.reqId);
   });
 });

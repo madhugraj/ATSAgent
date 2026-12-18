@@ -30,6 +30,12 @@ import { log } from "../log";
 /* ------------------------------------------------------------- thresholds */
 
 export const HEALTH = {
+  /** A booked round this long past its end with no scorecard or transcript (hours). */
+  outcomeMissingHours: 24,
+  /** A scored last round with nothing next this long (hours). */
+  decisionWaitingHours: 48,
+  /** Offers for one round in a day at which the panel re-offer loop is flagged. */
+  reofferLoopOffers: 3,
   /** Human request open longer than this is overdue (hours). */
   hitlSlaHours: 48,
   /** A desk request queued behind a busy agent this long is blocked (hours)… */
@@ -86,6 +92,8 @@ export const HEALTH = {
    * window (4 h) has closed and nobody acted on the stand-in or "Send invite now".
    */
   panelAnswerHours: 8,
+  /** A round left with no time booked or on offer this long. */
+  roundWithoutTimeHours: 24,
   /** A panelist's scorecard proposal left undecided this long. */
   planProposalHours: 8,
   /** Panelists who moved or stepped down from this many rounds in 14 days. */
@@ -186,6 +194,10 @@ export const HEALTH = {
   /** Reviewed calls of one phone agent with a breach in 7 days before it is flagged (serious from the second number). */
   callBreaches7d: 2,
   callBreachesSerious7d: 5,
+  /** Days a document with a failed check may wait for HR's review. */
+  docFailedCheckDays: 3,
+  /** Days back to look for upload links that lapsed unfinished. */
+  uploadLinkLapsedDays: 14,
 } as const;
 
 export type HealthElement =
@@ -625,6 +637,26 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "skills.thought_signature",
+    element: "skills",
+    severity: "serious",
+    description:
+      "An agent run failed because the AI model rejected the reasoning state saved from its earlier steps, even after one retry without it. It happens when a paused run resumes after a long wait or a change to the agent. Start the step again from the hiring desk; if it repeats, export the run trail.",
+    evaluate: async (orgId) => {
+      const r = await rows<{ agent_type: string; n: number }>(sql`
+        select agent_type, count(*)::int n from agent_runs
+        where org_id = ${orgId} and status = 'failed'
+          and last_error ~* 'thought.?signature'
+          and updated_at >= now() - interval '24 hours'
+        group by 1`);
+      return r.map((x) => ({
+        agentType: x.agent_type,
+        title: `${x.n} run(s) failed: saved reasoning state rejected on resume (24 h)`,
+        detail: { runs: x.n },
+      }));
+    },
+  },
+  {
     id: "skills.latency",
     element: "skills",
     severity: "warning",
@@ -856,6 +888,45 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "interview.round_without_time",
+    element: "hitl",
+    severity: "critical",
+    description: `A round that did not happen, or whose times the panel kept turning down, has had no time booked or on offer for more than ${HEALTH.roundWithoutTimeHours} hours — the candidate is waiting and the hiring SLA slips. Book it from the hiring desk chat or the Interviews page.`,
+    evaluate: async (orgId) => {
+      const { roundsWithoutTime } = await import("@/lib/round-followups.server");
+      const r = await roundsWithoutTime(orgId, HEALTH.roundWithoutTimeHours);
+      if (!r.length) return [];
+      return [
+        {
+          agentType: "interview",
+          title: `${r.length} interview round${r.length === 1 ? " has" : "s have"} no agreed time`,
+          detail: { rounds: r.length, candidates: r.map((x) => x.full_name ?? "?").slice(0, 10) },
+        },
+      ];
+    },
+  },
+  {
+    id: "interview.negotiation_overdue",
+    element: "hitl",
+    severity: "critical",
+    description: `An interview round's next step (offering times, the panel's answer, the candidate's pick or confirmation) is overdue and has already been escalated to the people who decide — the time is still not closed. Open the round's hiring desk thread and book it, or answer for the side that is silent.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n from round_negotiations
+         where org_id = ${orgId} and closed_at is null and nudges >= 2
+           and next_step_due < now()`);
+      const n = r[0]?.n ?? 0;
+      if (!n) return [];
+      return [
+        {
+          agentType: "interview",
+          title: `${n} interview round${n === 1 ? " is" : "s are"} overdue after escalation`,
+          detail: { rounds: n },
+        },
+      ];
+    },
+  },
+  {
     id: "interview.panel_not_answering",
     element: "hitl",
     severity: "warning",
@@ -994,6 +1065,83 @@ export const RULES: Rule[] = [
           agentType: "interview",
           title: `${x.n} interview(s) soon with an interviewer who can't make it`,
           detail: { interviews: x.n, firstStartsAt: x.first },
+        },
+      ];
+    },
+  },
+  {
+    id: "interview.round_outcome_missing",
+    element: "hitl",
+    severity: "critical",
+    description: `A booked interview ended more than ${HEALTH.outcomeMissingHours} hours ago with no scorecard and no transcript, and nobody has marked whether it took place. The candidate is stuck: mark it held (and chase the scorecard) or not held (they are offered new times).`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number; first: string }>(sql`
+        select count(*)::int n, min(scheduled_at)::text first from interviews i
+        where org_id = ${orgId} and status in ('scheduled', 'rescheduled')
+          and scheduled_at + make_interval(mins => coalesce(duration_mins, 60))
+              < now() - make_interval(hours => ${HEALTH.outcomeMissingHours})
+          and coalesce(transcription, '') <> 'ready'
+          and not exists (select 1 from evaluations e where e.interview_id = i.id)`);
+      const x = r[0];
+      if (!x?.n) return [];
+      return [
+        {
+          agentType: "interview",
+          title: `${x.n} interview(s) past with no outcome`,
+          detail: { interviews: x.n, earliest: x.first },
+        },
+      ];
+    },
+  },
+  {
+    id: "interview.decision_waiting",
+    element: "hitl",
+    severity: "warning",
+    description: `A candidate's latest round was completed and scored more than ${HEALTH.decisionWaitingHours} hours ago, they are still at that round, and nothing further is booked. Move them to the next round or an offer, or close it.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n from applications a
+        join requisitions r on r.id = a.requisition_id and r.org_id = a.org_id
+        join lateral (
+          select x.* from interviews x where x.application_id = a.id and x.org_id = a.org_id
+            and x.status = 'completed' order by x.level desc, x.completed_at desc nulls last limit 1
+        ) i on true
+        where a.org_id = ${orgId} and r.status in ('approved', 'on_hold')
+          and a.stage::text = 'l' || i.level::text
+          and exists (select 1 from evaluations e where e.interview_id = i.id)
+          and coalesce(i.completed_at, i.scheduled_at)
+              < now() - make_interval(hours => ${HEALTH.decisionWaitingHours})
+          and not exists (select 1 from interviews n where n.application_id = a.id
+            and n.org_id = a.org_id and n.status in ('pending_scheduling', 'scheduled', 'rescheduled'))`);
+      const x = r[0];
+      if (!x?.n) return [];
+      return [
+        {
+          agentType: "evaluation",
+          title: `${x.n} candidate(s) waiting on a decision after their last round`,
+          detail: { candidates: x.n },
+        },
+      ];
+    },
+  },
+  {
+    id: "interview.reoffer_loop",
+    element: "definition",
+    severity: "warning",
+    description: `The Interview coordinator offered times for the same round ${HEALTH.reofferLoopOffers} or more times in a day — the panel keeps turning them down and every offer e-mails the panel again. A person should pick the time with the panel.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n from (
+          select application_id, level from interview_slot_offers
+          where org_id = ${orgId} and created_at > now() - interval '24 hours'
+          group by application_id, level having count(*) >= ${HEALTH.reofferLoopOffers}) x`);
+      const x = r[0];
+      if (!x?.n) return [];
+      return [
+        {
+          agentType: "interview",
+          title: `${x.n} round(s) re-offered ${HEALTH.reofferLoopOffers}+ times in a day`,
+          detail: { rounds: x.n },
         },
       ];
     },
@@ -2064,6 +2212,81 @@ export const RULES: Rule[] = [
           title: `The organisation website could not be read${r[0]!.failures > 1 ? ` (${r[0]!.failures} failures in a row)` : ""}`,
           detail: { failures: r[0]!.failures },
           ...(serious ? { severity: "serious" as const } : {}),
+        },
+      ];
+    },
+  },
+  {
+    id: "onboarding.link_lapsed",
+    element: "hitl",
+    severity: "warning",
+    description: `A candidate's document upload link expired in the last ${HEALTH.uploadLinkLapsedDays} days before they sent their details to HR, and no new link was issued. The offer cannot be released until they finish — send a new link from the pre-onboarding panel or call the candidate.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(distinct l.application_id)::int n from document_upload_links l
+        where l.org_id = ${orgId} and l.revoked_at is null
+          and l.expires_at < now()
+          and l.expires_at >= now() - make_interval(days => ${HEALTH.uploadLinkLapsedDays})
+          and not exists (select 1 from document_upload_links l2
+            where l2.org_id = l.org_id and l2.application_id = l.application_id
+              and l2.revoked_at is null and l2.expires_at >= now())
+          and not exists (select 1 from onboarding_declarations d
+            where d.org_id = l.org_id and d.application_id = l.application_id
+              and d.sent_to_hr_at is not null)`);
+      const n = r[0]?.n ?? 0;
+      if (!n) return [];
+      return [
+        {
+          agentType: "onboarding",
+          title: `${n} candidate upload link${n === 1 ? "" : "s"} expired before the details reached HR`,
+          detail: { lapsed: n },
+        },
+      ];
+    },
+  },
+  {
+    id: "onboarding.proof_before_acceptance",
+    element: "tools",
+    severity: "serious",
+    description:
+      "A live upload link asks for education certificates, experience letters or payslips while the candidate's offer is not accepted. These are due only after acceptance; the agent must never ask for them earlier. Close the link and check the pre-onboarding agent's recent runs.",
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n from document_upload_links l
+        where l.org_id = ${orgId} and l.revoked_at is null and l.expires_at >= now()
+          and l.doc_types ?| array['education_certificate', 'experience_letter', 'payslip']
+          and not exists (select 1 from offers o
+            where o.org_id = l.org_id and o.application_id = l.application_id
+              and o.status = 'accepted')`);
+      const n = r[0]?.n ?? 0;
+      if (!n) return [];
+      return [
+        {
+          agentType: "onboarding",
+          title: `${n} upload link${n === 1 ? "" : "s"} ask${n === 1 ? "s" : ""} for proof before the offer is accepted`,
+          detail: { links: n },
+        },
+      ];
+    },
+  },
+  {
+    id: "onboarding.failed_checks_waiting",
+    element: "hitl",
+    severity: "warning",
+    description: `A candidate's document failed an automatic check (name, ID number, months, employer, dates or pay) and has waited more than ${HEALTH.docFailedCheckDays} days for HR's review. A failed check is a question for HR, not a verdict — verify or reject it in the pre-onboarding panel.`,
+    evaluate: async (orgId) => {
+      const r = await rows<{ n: number }>(sql`
+        select count(*)::int n from onboarding_documents
+        where org_id = ${orgId} and status = 'pending'
+          and jsonb_path_exists(coalesce(checks, '[]'::jsonb), '$.** ? (@.status == "fail")')
+          and created_at < now() - make_interval(days => ${HEALTH.docFailedCheckDays})`);
+      const n = r[0]?.n ?? 0;
+      if (!n) return [];
+      return [
+        {
+          agentType: "onboarding",
+          title: `${n} document${n === 1 ? "" : "s"} with failed checks waiting for HR`,
+          detail: { waiting: n },
         },
       ];
     },

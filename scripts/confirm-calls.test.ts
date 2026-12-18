@@ -433,7 +433,7 @@ describe("panel time checks are arranged", () => {
 /* ------------------------------------------------------------ reminder scheduling call */
 
 describe("a reminder call for unanswered e-mailed times", () => {
-  test("one per offer, even after the assistant spoke about the round", async () => {
+  test("no reminder call once the round had its one scheduling call", async () => {
     const { appId, candidateId } = await candidateApp();
     const slots = [new Date(Date.now() + 30 * H), new Date(Date.now() + 54 * H)].map((d) =>
       d.toISOString(),
@@ -467,13 +467,13 @@ describe("a reminder call for unanswered e-mailed times", () => {
       consentAt: new Date(Date.now() - 5 * H),
     });
     expect((await request.checkSchedulingCall(orgId, appId)).ok).toBe(false);
-    expect(await request.remindUnansweredOffers(orgId)).toBe(1);
+    // Mandatory budget: one scheduling call per round, so no reminder call.
+    expect(await request.remindUnansweredOffers(orgId)).toBe(0);
     const rows = await db
       .select()
       .from(screeningCalls)
       .where(and(eq(screeningCalls.slotOfferId, of!.id), eq(screeningCalls.reminder, true)));
-    expect(rows).toHaveLength(1);
-    expect(await request.remindUnansweredOffers(orgId)).toBe(0);
+    expect(rows).toHaveLength(0);
   });
 });
 
