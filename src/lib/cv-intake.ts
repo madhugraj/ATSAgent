@@ -68,7 +68,7 @@ export async function intakeCvs(opts: {
         }`,
         candidateId: res.candidateId,
       });
-      return { ok: true as const, candidateId: res.candidateId };
+      return { ok: true as const, candidateId: res.candidateId, merged: Boolean(res.merged) };
     } catch (e) {
       const message = e instanceof Error ? e.message : "Failed";
       // Keep the real error visible for debugging, not just the summarised line.
@@ -80,6 +80,9 @@ export async function intakeCvs(opts: {
 
   return {
     ok: results.filter((r) => r.ok).length,
+    /** New people added to the pool (a repeat CV refreshes a profile instead). */
+    added: results.filter((r) => r.ok && !r.merged).length,
+    refreshed: results.filter((r) => r.ok && r.merged).length,
     failed: results.filter((r) => !r.ok).length,
     candidateIds: results.flatMap((r) => (r.ok && r.candidateId ? [r.candidateId] : [])),
   };

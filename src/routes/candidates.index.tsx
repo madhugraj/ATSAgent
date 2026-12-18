@@ -81,6 +81,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { metaLine } from "@/lib/meta-line";
 
 export const Route = createFileRoute("/candidates/")({
   // ?q= opens the pool on a search (links from Aditi and the Talent Brain)
@@ -219,7 +220,7 @@ function educationLabel(raw: string | null | undefined) {
           .join(", "),
       )
       .filter((s) => s.length > 0);
-    return parts.join(" · ");
+    return metaLine(parts);
   } catch {
     return value;
   }
@@ -238,7 +239,9 @@ const SEARCH_NOTICE_TEXT = {
 } as const;
 
 function Candidates() {
-  const { currency } = useOrg();
+  const { currency, roles: myRoles, isOwner } = useOrg();
+  // Mirrors deleteCandidates (candidates.functions.ts): HR head, CBO or the owner.
+  const canDelete = isOwner || myRoles.includes("hr_head") || myRoles.includes("president_cbo");
   const money = (v: number | null) => shortAmount(v, currency);
   const qc = useQueryClient();
   const reqs = useQuery(requisitionsQuery);
@@ -624,7 +627,7 @@ function Candidates() {
         title="Talent pool"
         description="Every candidate, their live pipeline state, next action, match score and authenticity verdict — one table that scales past thousands of rows."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={exportCsv} disabled={matchedCount === 0}>
               <Download className="size-4" /> Export CSV
             </Button>
@@ -863,15 +866,17 @@ function Candidates() {
             <Button size="sm" variant="outline" onClick={resyncSelected} disabled={syncing}>
               <RefreshCw className={"size-4" + (syncing ? " animate-spin" : "")} /> Re-verify
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="text-destructive hover:text-destructive"
-              onClick={() => setDeleteOpen(true)}
-              title="Permanently delete the selected candidates"
-            >
-              <Trash2 className="size-4" /> Delete ({selectedIds.length})
-            </Button>
+            {canDelete ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive hover:text-destructive"
+                onClick={() => setDeleteOpen(true)}
+                title="Permanently delete the selected candidates"
+              >
+                <Trash2 className="size-4" /> Delete ({selectedIds.length})
+              </Button>
+            ) : null}
             <select
               className="h-8 rounded-md border border-input bg-background px-2 text-xs"
               value=""
@@ -1082,8 +1087,10 @@ function Candidates() {
                       )}
                     </div>
                     <div className="mt-0.5 truncate pl-6 text-xs text-muted-foreground">
-                      {c.current_employer || "employer unknown"} ·{" "}
-                      <span className="num">{c.experience_years} yrs</span>
+                      {metaLine([
+                        c.current_employer?.trim() || "employer unknown",
+                        c.experience_years != null ? `${c.experience_years} yrs` : null,
+                      ])}
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6">
                       {r.stage ? (
@@ -1169,7 +1176,10 @@ function Candidates() {
                       <div className="min-w-0">
                         <h2 className="text-2xl font-semibold tracking-tight">{c.full_name}</h2>
                         <p className="mt-1 text-sm text-muted-foreground">
-                          {history[0]?.title || "Role unknown"} · {c.location || "location unknown"}
+                          {metaLine([
+                            history[0]?.title?.trim() || "Role unknown",
+                            c.location?.trim() || "location unknown",
+                          ])}
                         </p>
                         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                           {linkedInUrl ? (
@@ -1307,7 +1317,10 @@ function Candidates() {
                                 className="border-l-2 border-border pl-3"
                               >
                                 <div className="text-sm font-medium">
-                                  {h.title || "role"} · {h.company || "employer"}
+                                  {metaLine([
+                                    h.title?.trim() || "role",
+                                    h.company?.trim() || "employer",
+                                  ])}
                                 </div>
                                 <div className="num text-xs text-muted-foreground">
                                   {h.start ?? "?"} – {h.end ?? "present"}
@@ -1357,9 +1370,9 @@ function Candidates() {
                         <p className="mt-3 text-sm text-muted-foreground">
                           {educationLabel(c.education) || "education unknown"}
                         </p>
-                        {(c.preferred_locations ?? []).length ? (
+                        {metaLine(c.preferred_locations ?? []) ? (
                           <p className="mt-2 text-xs text-muted-foreground">
-                            Prefers: {(c.preferred_locations ?? []).join(" · ")}
+                            Prefers: {metaLine(c.preferred_locations ?? [])}
                           </p>
                         ) : null}
                       </section>
