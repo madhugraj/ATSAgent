@@ -478,14 +478,18 @@ describe("recordStageTransition", () => {
     }
   });
 
-  test("AI transitions only email on shortlisted", async () => {
+  test("AI transitions never email the candidate; a person's move does", async () => {
     const aiL1 = await application("shortlisted");
     await move(aiL1.appId, "l1", { source: "ai", reason: "Cleared screening" });
     expect((await stageEmailsOf(aiL1.appId)).length).toBe(0);
 
     const aiShortlist = await application("applied");
     await move(aiShortlist.appId, "shortlisted", { source: "ai" });
-    expect((await stageEmailsOf(aiShortlist.appId)).length).toBe(1);
+    expect((await stageEmailsOf(aiShortlist.appId)).length).toBe(0);
+
+    const personShortlist = await application("applied");
+    await move(personShortlist.appId, "shortlisted");
+    expect((await stageEmailsOf(personShortlist.appId)).length).toBe(1);
   });
 
   test("scheduling an interview stays silent (the invite email covers it)", async () => {

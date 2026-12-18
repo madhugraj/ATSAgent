@@ -227,10 +227,10 @@ export async function persistMatchCore(orgId: string, input: PersistData): Promi
     (carriedOverride === null || carriedOverride === "select")
   ) {
     // Same shape as autoscore: write the stage, then journal the transition
-    // (which also emails the candidate and enqueues background screening-kit
-    // preparation). The update only applies while the application is still on
-    // "applied", so two saves at once (or a recruiter moving it meanwhile)
-    // journal and e-mail at most once.
+    // (which enqueues background screening-kit preparation; an AI move never
+    // e-mails the candidate — see stage-events.server.ts). The update only
+    // applies while the application is still on "applied", so two saves at
+    // once (or a recruiter moving it meanwhile) journal at most once.
     const now = new Date();
     const moved = await db
       .update(applications)
@@ -292,4 +292,47 @@ export async function scoreAndSaveRow<T extends MatchWire>(
     }
   });
   return out.busy ? { busy: true } : { busy: false, ...out.value };
+}
+
+/**
+ * The application belongs to this organisation (a claim is only taken on its
+ * own rows) and, when a requisition is named, to that requisition — a row is
+ * never scored against another role's JD and saved. Returns who the scoring is
+ * about, for the AI ledger.
+ */
+export async function applicationSubject(
+  orgId: string,
+  applicationId: string,
+  requisitionId?: string | null,
+): Promise<{ applicationId: string; requisitionId: string; candidateId: string }> {
+  const [a] = await db
+    .select({
+      applicationId: applications.id,
+      requisitionId: applications.requisitionId,
+      candidateId: applications.candidateId,
+    })
+    .from(applications)
+    .where(
+      and(
+        eq(applications.id, applicationId),
+        eq(applications.orgId, orgId),
+        ...(requisitionId ? [eq(applications.requisitionId, requisitionId)] : []),
+      ),
+    )
+    .limit(1);
+  if (!a) throw new Error("Application not found");
+  return a;
+}
+
+/**
+ * Run `fn` with its AI calls attributed to this application's role and
+ * candidate, so matching-page scoring shows in per-role and per-candidate AI
+ * cost like every other scoring path.
+ */
+export async function withApplicationSubject<T>(
+  subject: { applicationId: string; requisitionId: string; candidateId: string },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const { withAiSubject } = await import("../server/agents/context");
+  return withAiSubject(subject, fn);
 }

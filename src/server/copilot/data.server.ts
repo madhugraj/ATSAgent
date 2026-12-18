@@ -777,7 +777,7 @@ export async function rankedShortlist(
     .where(and(reqScope(ctx), sql`lower(${requisitions.code}) = lower(${input.code.trim()})`))
     .limit(1);
   if (!r) return { found: false, note: "No requisition with that code that this person can see." };
-  const { loadShortlist } = await import("@/lib/shortlist.functions");
+  const { loadShortlist } = await import("@/lib/shortlist.server");
   const out = await loadShortlist(ctx.orgId, r.id, input.decision ?? "all", input.limit ?? 10);
   if (!out.run)
     return {

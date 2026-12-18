@@ -455,7 +455,7 @@ describe("a ranking run", () => {
   });
 
   test("the funnel and the 60+ list count the same people", async () => {
-    const { matchFunnels, loadShortlist } = await import("../src/lib/shortlist.functions");
+    const { matchFunnels, loadShortlist } = await import("../src/lib/shortlist.server");
     const f = (await matchFunnels(orgA, [reqId])).get(reqId)!;
     const scores = await db
       .select()
