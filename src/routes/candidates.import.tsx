@@ -28,6 +28,7 @@ import {
   stageArchiveFilesFn,
   startArchiveImportFn,
 } from "@/lib/candidates.archive.functions";
+import { useRoles } from "@/hooks/useRoles";
 import { requireRouteCapability } from "@/lib/route-guard";
 import type { ArchiveImportView } from "@/server/candidates/archive-import.server";
 
@@ -40,12 +41,17 @@ export const Route = createFileRoute("/candidates/import")({
 const ALLOWED = /\.(pdf|docx|txt|rtf)$/i;
 const BATCH_BYTES = 5_000_000;
 const BATCH_FILES = 25;
+/** Smaller than this cannot hold a CV (matches the server's staging check). */
+const MIN_FILE_BYTES = 80;
 
 type LocalFile = { name: string; bytes: Uint8Array };
 
-async function expand(files: File[]): Promise<{ files: LocalFile[]; ignored: number }> {
+async function expand(
+  files: File[],
+): Promise<{ files: LocalFile[]; ignored: number; tooSmall: number }> {
   const out: LocalFile[] = [];
   let ignored = 0;
+  let tooSmall = 0;
   for (const f of files) {
     const buf = new Uint8Array(await f.arrayBuffer());
     if (/\.zip$/i.test(f.name)) {
@@ -54,13 +60,17 @@ async function expand(files: File[]): Promise<{ files: LocalFile[]; ignored: num
         filter: (e) => ALLOWED.test(e.name) && !/(^|\/)(__MACOSX|\.)/.test(e.name),
       });
       for (const [path, bytes] of Object.entries(entries)) {
-        if (!bytes.byteLength) continue;
+        if (bytes.byteLength < MIN_FILE_BYTES) {
+          tooSmall++;
+          continue;
+        }
         out.push({ name: path.split("/").pop() ?? path, bytes });
       }
-    } else if (ALLOWED.test(f.name)) out.push({ name: f.name, bytes: buf });
-    else ignored++;
+    } else if (!ALLOWED.test(f.name)) ignored++;
+    else if (buf.byteLength < MIN_FILE_BYTES) tooSmall++;
+    else out.push({ name: f.name, bytes: buf });
   }
-  return { files: out, ignored };
+  return { files: out, ignored, tooSmall };
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -80,6 +90,9 @@ function ArchiveImportPage() {
   const cancel = useServerFn(cancelArchiveImportFn);
   const remove = useServerFn(removeArchiveImportFn);
   const issues = useServerFn(archiveIssuesCsvFn);
+  const { roles, isAdmin } = useRoles();
+  // Mirrors ARCHIVE_ADMINS in candidates.archive.functions.ts (the owner passes too).
+  const canRemoveAny = isAdmin || roles.includes("hr_head");
 
   const imports = useQuery({
     queryKey: ["archive_imports"],
@@ -98,9 +111,13 @@ function ArchiveImportPage() {
   async function upload(fileList: FileList | null) {
     if (!fileList?.length) return;
     try {
-      const { files, ignored } = await expand([...fileList]);
+      const { files, ignored, tooSmall } = await expand([...fileList]);
       if (!files.length) {
-        toast.error("No PDF, DOCX, TXT or RTF files found");
+        toast.error(
+          tooSmall
+            ? "The file is empty or too small to be a CV. Choose a PDF, DOCX, TXT or RTF CV."
+            : "No PDF, DOCX, TXT or RTF files found",
+        );
         return;
       }
       const { id } = await create({
@@ -145,10 +162,12 @@ function ArchiveImportPage() {
         setStaging({ done: i, total: files.length });
       }
       await start({ data: { importId: id } });
+      const skipped = rejected.length + ignored + tooSmall;
       toast.success(
-        `${staged} files queued` +
-          (duplicate ? ` · ${duplicate} duplicates` : "") +
-          (rejected.length + ignored ? ` · ${rejected.length + ignored} skipped` : ""),
+        `${staged} ${staged === 1 ? "file" : "files"} queued` +
+          (duplicate ? ` · ${duplicate} ${duplicate === 1 ? "duplicate" : "duplicates"}` : "") +
+          (skipped ? ` · ${skipped} skipped` : ""),
+        tooSmall ? { description: `${tooSmall} empty or too small to be a CV` } : undefined,
       );
       setName("");
     } catch (e) {
@@ -242,7 +261,19 @@ function ArchiveImportPage() {
               key={imp.id}
               imp={imp}
               busy={act.isPending}
-              onAct={(kind) => act.mutate({ kind, id: imp.id })}
+              canRemoveAny={canRemoveAny}
+              onAct={(kind) => {
+                if (
+                  kind === "remove" &&
+                  !imp.trialRun &&
+                  imp.counts.done + imp.counts.merged + imp.counts.needs_review > 0 &&
+                  !window.confirm(
+                    `Remove "${imp.name}" from this list? The candidates it brought in stay in the talent pool.`,
+                  )
+                )
+                  return;
+                act.mutate({ kind, id: imp.id });
+              }}
               onIssues={() => void downloadIssues(imp)}
             />
           ))}
@@ -257,11 +288,13 @@ function ArchiveImportPage() {
 function ImportCard({
   imp,
   busy,
+  canRemoveAny,
   onAct,
   onIssues,
 }: {
   imp: ArchiveImportView;
   busy: boolean;
+  canRemoveAny: boolean;
   onAct: (k: "start" | "pause" | "cancel" | "remove") => void;
   onIssues: () => void;
 }) {
@@ -308,7 +341,7 @@ function ImportCard({
               <X className="size-4" /> Cancel
             </Button>
           ) : null}
-          {!open && (imp.trialRun || c.done + c.merged + c.needs_review === 0) ? (
+          {!open && (canRemoveAny || imp.trialRun || c.done + c.merged + c.needs_review === 0) ? (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAct("remove")}>
               <Trash2 className="size-4" /> Remove
             </Button>

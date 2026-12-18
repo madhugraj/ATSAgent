@@ -16,7 +16,7 @@
  * Staged files hold personal data with no owning candidate row, so every
  * terminal state deletes them and a finished import sweeps its whole prefix.
  */
-import { and, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 
 import {
   candidateCvVersions,
@@ -37,7 +37,9 @@ export const ARCHIVE_MAX_ATTEMPTS = 3;
 export const ARCHIVE_PARSE_MAX_ATTEMPTS = 8;
 const LEASE_MS = 5 * 60_000;
 /** Text shorter than this is treated as unreadable (scanned or empty). */
-const MIN_TEXT = 80;
+export const MIN_TEXT = 80;
+/** A file smaller than this cannot hold a CV's worth of text: refused at staging. */
+export const ARCHIVE_MIN_FILE_BYTES = MIN_TEXT;
 
 const TERMINAL: ArchiveItemStatus[] = ["done", "merged", "needs_review", "skipped", "failed"];
 
@@ -49,6 +51,7 @@ export const ARCHIVE_REASON = {
   type: "Unsupported file type",
   already: "Already in the talent pool",
   failed: "Could not be processed",
+  tooSmall: "File is empty or too small to be a CV",
   unparsed: "The CV could not be read after repeated tries; upload it again",
 } as const;
 
@@ -66,8 +69,8 @@ export async function stageArchiveFile(input: {
     return { status: "rejected", reason: ARCHIVE_REASON.type };
   if (input.bytes.byteLength > ARCHIVE_MAX_FILE_BYTES)
     return { status: "rejected", reason: ARCHIVE_REASON.tooLarge };
-  if (input.bytes.byteLength === 0)
-    return { status: "rejected", reason: ARCHIVE_REASON.unreadable };
+  if (input.bytes.byteLength < ARCHIVE_MIN_FILE_BYTES)
+    return { status: "rejected", reason: ARCHIVE_REASON.tooSmall };
   const { createHash } = await import("node:crypto");
   const hash = createHash("sha256").update(input.bytes).digest("hex");
   const [dupe] = await db
@@ -164,31 +167,25 @@ export async function drainArchiveImports(
     const queue = [...items];
     const worker = async () => {
       for (let it = queue.shift(); it; it = queue.shift()) {
-        if (capped.get(it.org_id)) {
-          await db
-            .update(candidateArchiveItems)
-            .set({
-              status: "pending",
-              leaseUntil: null,
-              attempts: sql`greatest(${candidateArchiveItems.attempts} - 1, 0)`,
-            })
-            .where(eq(candidateArchiveItems.id, it.id));
-          counts["deferred"]!++;
-          continue;
-        }
-        const outcome = await processItem(it).catch(async (e: unknown) => {
-          log.warn("archive.item_failed", { org_id: it.org_id, item_id: it.id, error: e as Error });
-          const final = it.attempts >= ARCHIVE_MAX_ATTEMPTS;
-          if (final) {
-            await finishItem(it, "failed", { detail: ARCHIVE_REASON.failed });
-            return "failed" as const;
-          }
-          await db
-            .update(candidateArchiveItems)
-            .set({ status: "pending", leaseUntil: null, updatedAt: new Date() })
-            .where(eq(candidateArchiveItems.id, it.id));
-          return "retry" as const;
-        });
+        const outcome = await processItem(it, Boolean(capped.get(it.org_id))).catch(
+          async (e: unknown) => {
+            log.warn("archive.item_failed", {
+              org_id: it.org_id,
+              item_id: it.id,
+              error: e as Error,
+            });
+            const final = it.attempts >= ARCHIVE_MAX_ATTEMPTS;
+            if (final) {
+              await finishItem(it, "failed", { detail: ARCHIVE_REASON.failed });
+              return "failed" as const;
+            }
+            await db
+              .update(candidateArchiveItems)
+              .set({ status: "pending", leaseUntil: null, updatedAt: new Date() })
+              .where(eq(candidateArchiveItems.id, it.id));
+            return "retry" as const;
+          },
+        );
         counts[outcome] = (counts[outcome] ?? 0) + 1;
       }
     };
@@ -199,7 +196,33 @@ export async function drainArchiveImports(
   return counts;
 }
 
-async function processItem(it: Claimed): Promise<ArchiveItemStatus | "retry"> {
+/**
+ * Put an item back in the queue without burning an attempt: the organisation is
+ * at its AI spend cap. Only items that need an AI read wait; a file already
+ * held or with no readable text finishes without one.
+ */
+async function deferItem(it: Claimed): Promise<"deferred"> {
+  await db
+    .update(candidateArchiveItems)
+    .set({
+      status: "pending",
+      leaseUntil: null,
+      attempts: sql`greatest(${candidateArchiveItems.attempts} - 1, 0)`,
+    })
+    .where(eq(candidateArchiveItems.id, it.id));
+  return "deferred";
+}
+
+/** Text that does not depend on the parser: a plain-text file is read as is. */
+function plainText(fileName: string, bytes: Uint8Array): string | null {
+  if (!/\.txt$/i.test(fileName)) return null;
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes).trim();
+}
+
+async function processItem(
+  it: Claimed,
+  capped = false,
+): Promise<ArchiveItemStatus | "retry" | "deferred"> {
   const staged = it.staged_path ? await getObject(it.staged_path) : null;
   if (!staged) {
     await finishItem(it, "failed", { detail: ARCHIVE_REASON.missing });
@@ -226,6 +249,13 @@ async function processItem(it: Claimed): Promise<ArchiveItemStatus | "retry"> {
     return "skipped";
   }
 
+  // Too short to hold a CV, or a plain-text file with too little text: no
+  // parser outage can change that, so it fails at once instead of retrying.
+  const plain = plainText(it.file_name, staged.bytes);
+  if (staged.bytes.byteLength < MIN_TEXT || (plain !== null && plain.length < MIN_TEXT)) {
+    await finishItem(it, "failed", { detail: ARCHIVE_REASON.unreadable });
+    return "failed";
+  }
   const { attachmentText } = await import("@/lib/cv-text.server");
   const text = (await attachmentText(it.file_name, staged.bytes)).trim();
   if (text.length < MIN_TEXT) {
@@ -240,6 +270,8 @@ async function processItem(it: Claimed): Promise<ArchiveItemStatus | "retry"> {
     await finishItem(it, "failed", { detail: ARCHIVE_REASON.unreadable });
     return "failed";
   }
+
+  if (capped) return deferItem(it);
 
   if (it.trial_run) {
     const { parseCv } = await import("@/lib/intake.server");
@@ -419,6 +451,38 @@ export async function finaliseImport(
     entityType: "candidate_archive_import",
     entityId: importId,
   });
+}
+
+/** How many candidates an import created or merged into (they outlive the import). */
+export async function importCandidateCount(orgId: string, importId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(distinct ${candidateArchiveItems.candidateId})::int` })
+    .from(candidateArchiveItems)
+    .where(
+      and(
+        eq(candidateArchiveItems.orgId, orgId),
+        eq(candidateArchiveItems.importId, importId),
+        isNotNull(candidateArchiveItems.candidateId),
+      ),
+    );
+  return row?.n ?? 0;
+}
+
+/**
+ * Delete an import and its per-file rows, and sweep any staged bytes. The
+ * candidates it brought in are left exactly as they are. The caller checks
+ * the role and writes the audit row.
+ */
+export async function removeArchiveImport(orgId: string, importId: string): Promise<void> {
+  await deletePrefix(stagedPrefix(orgId, importId)).catch(() => undefined);
+  await db
+    .delete(candidateArchiveItems)
+    .where(
+      and(eq(candidateArchiveItems.orgId, orgId), eq(candidateArchiveItems.importId, importId)),
+    );
+  await db
+    .delete(candidateArchiveImports)
+    .where(and(eq(candidateArchiveImports.orgId, orgId), eq(candidateArchiveImports.id, importId)));
 }
 
 export type ArchiveImportView = {
