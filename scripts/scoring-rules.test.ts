@@ -18,6 +18,7 @@ import {
   missingMustHaves,
   OVERRIDE_REASON_MIN,
   overrideReasonProblem,
+  sameSkill,
 } from "../src/lib/scoring-rules";
 
 const W = { skills: 40, experience: 15, career: 10, impact: 10, education: 10, social: 15 };
@@ -51,40 +52,87 @@ describe("weights total 100 on the server", () => {
 });
 
 describe("a missing must-have holds the candidate", () => {
-  test("a must-have the scorer lists as missing and nothing covers is a gap", () => {
+  test("a must-have the scorer's matched skills do not cover is a gap", () => {
     expect(
       missingMustHaves(["Java", "Kubernetes"], {
         missing: ["Kubernetes"],
         matched: ["Java"],
-        candidateSkills: ["Java", "SQL"],
       }),
     ).toEqual(["Kubernetes"]);
   });
-  test("a must-have covered by matched or own skills is not a gap, whatever the missing list says", () => {
+  test("a must-have covered by matched skills is not a gap, whatever the missing list says", () => {
     expect(missingMustHaves(["Spring"], { missing: ["Spring"], matched: ["Spring Boot"] })).toEqual(
       [],
     );
+    expect(missingMustHaves(["Spring Boot"], { missing: [], matched: ["Spring"] })).toEqual([]);
     expect(
-      missingMustHaves(["Java"], { missing: ["java"], matched: [], candidateSkills: ["JAVA"] }),
+      missingMustHaves(["Kubernetes"], { missing: [], matched: ["Kubernetes (EKS)"] }),
     ).toEqual([]);
   });
-  test("a must-have the scorer did not list as missing is never held", () => {
-    expect(missingMustHaves(["Java"], { missing: ["Go"], matched: [] })).toEqual([]);
+  // Changed deliberately (NEW-R2 B2): the candidate's own parsed skills list
+  // used to count as cover, so keyword stuffing cleared the hold. Only the
+  // scorer's evidence-based matched skills cover a must-have now, and a
+  // must-have the scorer neither matched nor listed as missing is a gap too.
+  test("keyword stuffing: a skill only listed on the CV never clears the hold", () => {
+    expect(missingMustHaves(["Java"], { missing: ["java"], matched: [] })).toEqual(["Java"]);
+    // The old candidateSkills cover is gone from the contract entirely.
+    expect(missingMustHaves(["Java"], { missing: ["Go"], matched: [] })).toEqual(["Java"]);
   });
   test("whole words only: Java is not covered by JavaScript", () => {
-    expect(
-      missingMustHaves(["Java"], {
-        missing: ["Java"],
-        matched: [],
-        candidateSkills: ["JavaScript"],
-      }),
-    ).toEqual(["Java"]);
+    expect(missingMustHaves(["Java"], { missing: ["Java"], matched: ["JavaScript"] })).toEqual([
+      "Java",
+    ]);
   });
+  test("a generic stem does not cover a longer, specific must-have", () => {
+    expect(
+      missingMustHaves(["SQL Server Administration"], { missing: [], matched: ["SQL"] }),
+    ).toEqual(["SQL Server Administration"]);
+    // But evidence naming the must-have inside a longer phrase does.
+    expect(missingMustHaves(["SQL"], { missing: [], matched: ["SQL Server"] })).toEqual([]);
+  });
+});
+
+describe("skill equivalence uses an explicit alias table (TC-7)", () => {
+  test.each([
+    ["K8s", "Kubernetes"],
+    ["k8s", "kubernetes"],
+    ["JS", "JavaScript"],
+    ["TS", "TypeScript"],
+    ["Postgres", "PostgreSQL"],
+    ["GCP", "Google Cloud"],
+    ["AWS Lambda", "AWS"],
+  ])("%s covers %s", (have, need) => {
+    expect(sameSkill(have, need)).toBe(true);
+    expect(missingMustHaves([need], { missing: [need], matched: [have] })).toEqual([]);
+  });
+  test.each([
+    ["SQL", "SQL Server Administration"],
+    ["Java", "JavaScript"],
+    ["JavaScript", "Java"],
+    ["TS", "Kubernetes"],
+    ["Spring", "Spring Cloud Data Flow"],
+  ])("%s does not cover %s", (have, need) => {
+    expect(sameSkill(have, need)).toBe(false);
+  });
+  test("a specific name still covers its two-word framework", () => {
+    expect(sameSkill("Spring", "Spring Boot")).toBe(true);
+  });
+});
+
+describe("a gate holds the candidate, whatever the score", () => {
   test("the gate holds a high score with a missing must-have", () => {
     expect(gatedRecommendation(92, gate)).toBe("select");
     expect(gatedRecommendation(92, { ...gate, missingMustHave: true })).toBe("hold");
-    // A low score still rejects; the gate never lifts a candidate.
-    expect(gatedRecommendation(40, { ...gate, missingMustHave: true })).toBe("reject");
+    // Changed deliberately (TC-32): a low score with a missing must-have used
+    // to read "reject" while its flag said "held for a person". A gate that
+    // fires now holds at any score; only a gate-free low score is rejected.
+    expect(gatedRecommendation(40, { ...gate, missingMustHave: true })).toBe("hold");
+    expect(gatedRecommendation(10, { ...gate, injectionSuspected: true })).toBe("hold");
+    expect(gatedRecommendation(40, { ...gate, ctcOverBand: true })).toBe("hold");
+    expect(gatedRecommendation(40, { ...gate, levelMismatch: true })).toBe("hold");
+    expect(gatedRecommendation(40, { ...gate, directionMismatch: true })).toBe("hold");
+    expect(gatedRecommendation(40, gate)).toBe("reject");
+    expect(gatedRecommendation(65, gate)).toBe("hold");
   });
   test("the flag reads back", () => {
     const f = missingMustHaveFlag("Kubernetes");
