@@ -20,8 +20,11 @@ migrate:
   enabled: false
 
 # CPU right-sizing (2026-12-18): platform team flagged 3.25 vCPU reserved vs
-# ~1.1 vCPU used in this namespace. Requests now sit near observed use; no CPU
-# limits are set, so pods still burst into idle node CPU (CV parsing, AI calls).
+# ~1.1 vCPU used in this namespace (app ran at ~1% of its request). Pin
+# requests here rather than inheriting values.yaml defaults (500m each), which
+# would raise app and parser on the next upgrade. No CPU limits, so pods burst.
+# GKE Autopilot keeps at least 1 vCPU per 6.5Gi memory requested, so a 1Gi pod
+# cannot go below ~154m.
 app:
   resources:
     requests: { cpu: 250m, memory: 1Gi }
@@ -30,9 +33,7 @@ app:
     enabled: true
     minReplicas: 2
     maxReplicas: 3
-    # Utilisation is measured against the request: 140% of 250m = 350m/pod,
-    # the same scale-out point as the old 70% of 500m.
-    targetCPUUtilizationPercentage: 140
+    targetCPUUtilizationPercentage: 70
   pdb:
     enabled: true
     minAvailable: 1
