@@ -19,10 +19,28 @@ namespace:
 migrate:
   enabled: false
 
+# CPU right-sizing (2026-12-18): platform team flagged 3.25 vCPU reserved vs
+# ~1.1 vCPU used in this namespace. Requests now sit near observed use; no CPU
+# limits are set, so pods still burst into idle node CPU (CV parsing, AI calls).
 app:
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { memory: 2Gi }
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 3
+    # Utilisation is measured against the request: 140% of 250m = 350m/pod,
+    # the same scale-out point as the old 70% of 500m.
+    targetCPUUtilizationPercentage: 140
   pdb:
     enabled: true
     minAvailable: 1
+
+parser:
+  resources:
+    requests: { cpu: 200m, memory: 1Gi }
+    limits: { memory: 1Gi }
 
 # 512Mi crashed the primary during a Talent Brain rebuild (2026-12-07); insight
 # building (concept index, vector inserts) needs the headroom.
@@ -34,4 +52,4 @@ postgres:
 voiceWorker:
   enabled: true
   resources:
-    requests: { cpu: 1, memory: 1Gi }
+    requests: { cpu: 250m, memory: 1Gi }
