@@ -187,7 +187,8 @@ export function experienceScore(years: number, min: number, max: number) {
 export const EXPERIENCE_BAND_GATE = 30;
 
 /**
- * The recommendation, after the hard gates. The weighted overall expresses
+ * The recommendation, after the hard gates. Any gate that fires makes it
+ * "hold", whatever the score. The weighted overall expresses
  * emphasis, not licence: a dimension the band says failed — or an ask the
  * approved compensation band cannot pay — cannot be weighted away into an
  * auto-select. A gated candidate keeps their score (ranking is unchanged) but
@@ -210,15 +211,20 @@ export function gatedRecommendation(
   // A non-finite overall is a broken score: it never earns "select" — a person
   // reads it (hold), whatever the broken number was supposed to be.
   if (!Number.isFinite(overall)) return "hold";
-  if (overall < 75) return overall >= 60 ? "hold" : "reject";
-  return gate.injectionSuspected ||
+  // A gate that fires holds the candidate for a person whatever the score —
+  // high or low. Its flag says "held for a person to decide", so the
+  // recommendation never says "reject" behind it; only a gate-free low score
+  // is rejected (TC-32).
+  const gated =
+    gate.injectionSuspected ||
     gate.levelMismatch ||
     gate.directionMismatch ||
     gate.ctcOverBand ||
     gate.missingMustHave === true ||
-    gate.experienceScore <= EXPERIENCE_BAND_GATE
-    ? "hold"
-    : "select";
+    gate.experienceScore <= EXPERIENCE_BAND_GATE;
+  if (gated) return "hold";
+  if (overall < 75) return overall >= 60 ? "hold" : "reject";
+  return "select";
 }
 
 /**
@@ -298,6 +304,17 @@ export const ScoreAiSchema = z.object({
 export const INJECTION_HOLD_FLAG =
   "Possible prompt injection in the CV or profile — score held for a person to review";
 
+/** Why a score was held for possible injection — shown next to INJECTION_HOLD_FLAG. */
+export function injectionReason(found: { tripwire: boolean; model: boolean }): string {
+  const parts = [
+    found.tripwire
+      ? "the CV or profile contains a sentence addressed to the evaluator (for example telling it to ignore the job description or to award a score)"
+      : null,
+    found.model ? "the scorer reported text trying to instruct it" : null,
+  ].filter(Boolean);
+  return `Why it was held: ${parts.join("; ")}. The score shown is unchanged — check the CV before relying on it.`;
+}
+
 /** Deterministic flag for the model's per-JD level verdict; exact-matched on recompute. */
 export const LEVEL_MISMATCH_FLAG =
   "Career level does not match the level this role is hiring for — held for a person to review";
@@ -305,6 +322,130 @@ export const LEVEL_MISMATCH_FLAG =
 /** Deterministic flag for the model's career-direction verdict; exact-matched on recompute. */
 export const DIRECTION_MISMATCH_FLAG =
   "The candidate's career points at a different kind of role than this one — held for a person to review";
+
+/** Graduation and other calendar years (1950–2099), and ranges of them, in an education line. */
+const YEAR_RANGE =
+  /\(?\s*\b(19[5-9]\d|20\d\d)\b(\s*[-–—]\s*(\b(19[5-9]\d|20\d\d)\b|present|current|now))?\s*\)?/gi;
+
+/**
+ * The education line without years: a graduation year is an age proxy, and
+ * the qualification is judged on degree, field and institution alone.
+ */
+export function stripGraduationYears(education: string | null | undefined): string | null {
+  if (!education) return education ?? null;
+  return education
+    .replace(YEAR_RANGE, " ")
+    .replace(
+      /\b(class\s+of|graduated(\s+in)?|batch(\s+of)?|passed\s+out(\s+in)?)\s*[,:]?\s*(?=[,;]|$)/gi,
+      " ",
+    )
+    .replace(/\s*,\s*(?=[,;]|$)/g, "")
+    .replace(/\s+([,;])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s*;\s*;/g, ";")
+    .trim();
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Placeholder the scorer reads wherever the candidate's own name stood. */
+export const CANDIDATE_NAME_PLACEHOLDER = "[Candidate]";
+
+/**
+ * Text the scorer reads, without the candidate's identity: their full name
+ * (either order, any case, any spacing), email addresses, phone numbers and
+ * profile handles that carry a name (LinkedIn, X/Twitter, GitHub paths).
+ */
+export function redactIdentity(
+  text: string | null | undefined,
+  fullName: string | null | undefined,
+): string | null {
+  if (!text) return text ?? null;
+  // Contact details first, so an email or handle built from the name goes whole.
+  let out = text
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+    .replace(
+      /((?:https?:\/\/)?(?:www\.)?(?:linkedin\.com\/in|github\.com|x\.com|twitter\.com))\/[A-Za-z0-9\-_.%]+/gi,
+      "$1/[profile]",
+    )
+    .replace(/\+?\d[\d\s().-]{8,}\d/g, (m) => {
+      const groups = m.match(/\d+/g) ?? [];
+      const digits = groups.join("").length;
+      // Dates ("2015 - 2019", "2018-01 - 2020-12", "2018.06-2020.03") and grouped
+      // amounts ("1.200.000.000", "1,200,000") are not phone numbers: a match made
+      // only of years and one- or two-digit months/days, with at least one year,
+      // or only thousands groups, is kept as written.
+      const dateLike =
+        groups.some((g) => /^(19|20)\d\d$/.test(g)) &&
+        groups.every((g) => /^(19|20)\d\d$/.test(g) || /^\d{1,2}$/.test(g));
+      const amount = /^\d{1,3}([.,]\d{3})+$/.test(m.trim());
+      return digits >= 10 && digits <= 15 && !dateLike && !amount ? "[phone]" : m;
+    });
+  const parts = (fullName ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter((p) => p.length > 1);
+  // A one-word name ("Ruby", "Go") is also an ordinary word or skill: redacting it
+  // everywhere would erase evidence, so only a full name of two or more parts goes.
+  if (parts.length > 1) {
+    const sep = "[\\s.,]+";
+    const forward = parts.map(escapeRe).join(sep);
+    const reversed =
+      parts.length > 1
+        ? [parts[parts.length - 1]!, ...parts.slice(0, -1)].map(escapeRe).join(sep)
+        : null;
+    out = out.replace(
+      new RegExp(
+        `(?<![\\p{L}\\p{N}])(${forward}${reversed ? `|${reversed}` : ""})(?![\\p{L}\\p{N}])`,
+        "giu",
+      ),
+      CANDIDATE_NAME_PLACEHOLDER,
+    );
+  }
+  return out;
+}
+
+/**
+ * Exactly what the scorer model is shown about a candidate: job-relevant
+ * evidence only. No name, contact details, profile links, location,
+ * compensation or work authorisation (those feed the deterministic logistics
+ * and social checks in code, never the model), and no graduation years.
+ * Two CVs that differ only in the candidate's name, gender or graduation year
+ * produce the same input. Pure — unit-tested (scripts/scoring-fairness.test.ts)
+ * and hashed by the score-reuse fingerprint.
+ */
+export function scorerCandidateInput(candidate: CandidateInputShape) {
+  return {
+    skills: candidate.skills,
+    experienceYears: candidate.experienceYears,
+    education: stripGraduationYears(candidate.education),
+    resumeText: redactIdentity(candidate.resumeText, candidate.name),
+    employmentHistory: candidate.employmentHistory ?? null,
+    linkedinProfileText: redactIdentity(candidate.linkedinProfileText, candidate.name),
+  };
+}
+
+/** The scorer's user prompt: the fenced JD + candidate (+ organisation profile). Pure. */
+export function scorerPrompt(
+  jd: JdInputShape,
+  candidate: CandidateInputShape,
+  organisationContext: string | null,
+): string {
+  return untrusted(
+    "job_description_and_candidate",
+    JSON.stringify({
+      job_description: jd,
+      candidate: scorerCandidateInput(candidate),
+      ...(organisationContext ? { organisation_context: organisationContext } : {}),
+    }),
+  );
+}
+
+/** The fairness rule in the scorer's system prompt. */
+export const SCORER_FAIRNESS_RULE =
+  "Fairness: judge ONLY job-relevant evidence — skills, experience, outcomes and qualifications shown in the CV. " +
+  "Ignore and never infer the candidate's name, gender, age, graduation year, nationality, ethnicity, religion, " +
+  "marital or family status, photos or appearance; they must not change any score, verdict or rationale. ";
 
 /**
  * Score one CV against one JD. Shared by the single-candidate server fn and the
@@ -316,7 +457,7 @@ export const DIRECTION_MISMATCH_FLAG =
  * prompt, the schema or the way parts combine changes, so stored scores are
  * not reused for a scorer that would now answer differently.
  */
-export const SCORER_VERSION = "2026-12-18.1";
+export const SCORER_VERSION = "2026-12-18.3";
 
 export async function scoreCandidate(opts: {
   jd: JdInputShape;
@@ -353,6 +494,7 @@ export async function scoreCandidate(opts: {
     system:
       INJECTION_RULES +
       "\nYou are a rigorous technical recruiter mapping a CV against a job description. " +
+      SCORER_FAIRNESS_RULE +
       "Judge semantic equivalence (e.g. 'EKS' evidences 'Kubernetes'), require evidence from the resume text, " +
       "and never credit a must-have skill that is only listed but never demonstrated — flag that instead. " +
       "skills_score weights must-have coverage far above good-to-have. " +
@@ -400,6 +542,9 @@ export async function scoreCandidate(opts: {
       "'aligned' when the CV's centre of gravity is the JD's family. A stretch across a adjacent family is " +
       "'aligned' — judge direction, not keyword overlap. Cite the evidence in direction_fit_reason " +
       "(1-2 sentences).\n" +
+      "In matched_skills, name each must-have the CV evidences exactly as the JD writes it (for example " +
+      "'Python' when the CV shows Django work), then any other evidenced skills; in missing_skills, name " +
+      "each must-have the CV does not evidence, exactly as the JD writes it.\n" +
       "Return ONLY JSON with keys: skills_score, education_score, matched_skills, missing_skills, " +
       "transferable_skills, risk_flags (short strings), rationale (3-4 sentences, cite evidence), " +
       (reuseHistory ? "" : "employment_history, ") +
@@ -408,24 +553,18 @@ export async function scoreCandidate(opts: {
       "experience_fit, experience_fit_reason, direction_fit, direction_fit_reason" +
       (opts.customDimensions?.length ? ", additional_scores" : "") +
       ".",
-    prompt: untrusted(
-      "job_description_and_candidate",
-      JSON.stringify({
-        job_description: jd,
-        candidate: { ...candidate, cachedSocial: undefined },
-        ...(organisationContext ? { organisation_context: organisationContext } : {}),
-      }),
-    ),
+    // Identity, contact and logistics fields never reach the model (fairness).
+    prompt: scorerPrompt(jd, candidate, organisationContext),
     orgId: opts.orgId,
     ...(opts.aiConfig ? { config: opts.aiConfig } : {}),
     schema: ScoreAiSchema,
   });
   if (!ai.ok) throw new Error(ai.message);
   // The model's own flag, or the tripwire on the raw text it was shown.
-  const injectionSuspected =
-    ai.data.suspected_prompt_injection ||
+  const tripwire =
     looksLikeInjection(candidate.resumeText ?? "") ||
     looksLikeInjection(candidate.linkedinProfileText ?? "");
+  const injectionSuspected = ai.data.suspected_prompt_injection || tripwire;
 
   /* 2 — Social profiling: reuse cached signals when the recruiter has them. */
   const harvested = harvestProfileLinks(candidate.resumeText);
@@ -536,7 +675,13 @@ export async function scoreCandidate(opts: {
   const overall = clamp(contributions.reduce((s, p) => s + p.weighted, 0));
 
   const riskFlags = [...(ai.data.risk_flags ?? []), ...career.flags];
-  if (injectionSuspected) riskFlags.unshift(INJECTION_HOLD_FLAG);
+  // The hold reason is shown, never a silent score change: the score stays as
+  // computed and a person reads why it was held.
+  if (injectionSuspected)
+    riskFlags.unshift(
+      INJECTION_HOLD_FLAG,
+      injectionReason({ tripwire, model: ai.data.suspected_prompt_injection }),
+    );
   const levelMismatch = ai.data.experience_fit !== "within";
   if (levelMismatch) {
     riskFlags.push(LEVEL_MISMATCH_FLAG);
@@ -568,13 +713,13 @@ export async function scoreCandidate(opts: {
   );
   for (const b of otherHolds)
     riskFlags.push(`${b} — held at ai_screened; a person decides before any advance`);
-  // A must-have the scorer listed as missing, and that neither its matched
-  // skills nor the candidate's own skills cover, holds the candidate for a
-  // person, whatever the weighted score (decided here in code, not by the model).
+  // A must-have the scorer's evidence-based matched skills do not cover holds
+  // the candidate for a person, whatever the weighted score (decided here in
+  // code, not by the model). A skill only listed on the CV is not cover.
   const mustHaveGaps = missingMustHaves(jd.mustHave, {
     missing: ai.data.missing_skills ?? [],
     matched: ai.data.matched_skills ?? [],
-    candidateSkills: candidate.skills,
+    skillsScore: ai.data.skills_score,
   });
   for (const m of mustHaveGaps) riskFlags.push(missingMustHaveFlag(m));
   if (socialOn && !signals.some((s) => s.status === "ok"))

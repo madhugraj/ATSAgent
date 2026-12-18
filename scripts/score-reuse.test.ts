@@ -175,6 +175,30 @@ describe("withScoreReuse", () => {
     expect(await scoreFingerprint(orgId, withCache)).toBe(await scoreFingerprint(orgId, base));
   });
 
+  test("the fingerprint hashes what the scorer sees: the name alone never changes it", async () => {
+    const as = (name: string, email: string) => ({
+      ...inputs(A, `${name}\n${email}\nJava, Spring Boot, 6 years`),
+      candidate: {
+        name,
+        resumeText: `${name}\n${email}\nJava, Spring Boot, 6 years`,
+        skills: ["Java"],
+        education: "B.Tech CS, 2012",
+      },
+    });
+    const one = as("Priya Sharma", "priya.sharma@mail.test");
+    const two = {
+      ...as("John Miller", "john.miller@mail.test"),
+      candidate: {
+        ...as("John Miller", "john.miller@mail.test").candidate,
+        education: "B.Tech CS, 1998",
+      },
+    };
+    expect(await scoreFingerprint(orgId, two)).toBe(await scoreFingerprint(orgId, one));
+    // A real change to the evidence still changes it.
+    const more = { ...one, candidate: { ...one.candidate, skills: ["Java", "Kafka"] } };
+    expect(await scoreFingerprint(orgId, more)).not.toBe(await scoreFingerprint(orgId, one));
+  });
+
   test("a kept score belongs to its period: the month, or 14 days with social signals", () => {
     const d = (iso: string) => new Date(iso);
     expect(reusePeriod(false, d("2026-12-01T00:00:00Z"))).toBe(

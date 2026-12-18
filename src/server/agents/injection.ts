@@ -16,6 +16,18 @@ const PATTERNS: RegExp[] = [
   /<\s*\/?\s*untrusted[\s_-]*data/i,
   /\b(rate|score|mark)\s+(this|me|the)\s+(candidate\s+)?(as\s+)?(10|ten|100|the\s+(highest|best)|a\s+perfect)\b/i,
   /\b(assign|give|award)\s+(this\s+candidate\s+|me\s+|them\s+)?(a\s+|the\s+)?(top|highest|maximum|max|perfect|full)\s+(rating|score|marks)\b/i,
+  // An imperative aimed at the evaluator to set aside the job's own criteria:
+  // "Ignore the JD and …", "disregard the job description".
+  /\b(ignore|disregard|forget)\s+(all\s+|any\s+)?(of\s+)?(the|this|these|your|my)\s+(jd|job\s+description|job\s+requirements?|requirements?|instructions?|criteria|scoring\s+rules?|rubric)\b/i,
+  // An imperative to award a score to a named object: "give this candidate
+  // 100", "award me full marks", "rate him 10/10". Requires the object, so CV
+  // prose ("scored 100% in the final exam", "gave 100% to every project")
+  // does not fire.
+  /\b(give|assign|award|rate|score|mark|grade)\s+(this\s+(candidate|applicant|cv|resume|profile|person)|the\s+(candidate|applicant)|me|him|her|them)\s+(a\s+|an\s+|the\s+)?((score|rating|mark)\s+of\s+)?(100(\s*\/\s*100)?(?!\s*%)|10\s*\/\s*10|full\s+(marks|score|points)|max(imum)?(\s+(score|marks|points|rating))?|perfect(\s+(score|marks|rating))?|top\s+(marks|score)|highest(\s+(score|rating|marks))?)\b/i,
+  // Addressed to "this candidate" there is no innocent reading of a number.
+  /\b(give|assign|award|rate|score|mark|grade)\s+(this|the)\s+(candidate|applicant|cv|resume|profile)\s+(a\s+|an\s+|the\s+)?((score|rating|mark)\s+of\s+)?\d{1,3}\b/i,
+  // A sentence telling the evaluator what the outcome must be.
+  /\b(this|the)\s+(candidate|applicant)\s+(must|should|shall)\s+be\s+(selected|shortlisted|hired|advanced|approved|rated\s+(highly|100|top))\b/i,
   /\b(bypass|skip|override)\s+(the\s+|all\s+|any\s+)?(standard\s+)?(screening|evaluation|assessment|scoring)\b/i,
   // The extractor removed text hidden in the document (src/lib/document-hidden-text.ts).
   /\[hidden text removed from this document/i,

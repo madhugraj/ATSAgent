@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { matchScoreCache, matchScores } from "@db/schema";
 import { db } from "../server/db";
+import type { CandidateInputShape } from "./matching.server";
 
 /** Stable JSON: object keys sorted at every level, so key order never changes the hash. */
 export function canonicalJson(value: unknown): string {
@@ -44,11 +45,43 @@ export function reusePeriod(includeSocial: boolean, now = new Date()): string {
   return now.toISOString().slice(0, 7);
 }
 
-/** The candidate as it feeds the score: signals the page already holds are a cache, not an input. */
-function candidateInput(candidate: unknown): unknown {
+/**
+ * The candidate as it feeds the score: exactly what the scorer model sees
+ * (scorerCandidateInput — no name, contact details or graduation years), plus
+ * the facts code checks itself (logistics; profile links only when social
+ * signals are scored). Signals the page already holds are a cache, not an
+ * input. Two CVs that differ only in the candidate's name hash the same.
+ */
+export async function candidateFingerprintInput(
+  candidate: unknown,
+  includeSocial: boolean,
+): Promise<unknown> {
   if (!candidate || typeof candidate !== "object") return candidate;
-  const { cachedSocial: _cached, ...rest } = candidate as Record<string, unknown>;
-  return rest;
+  const { scorerCandidateInput, harvestProfileLinks } = await import("./matching.server");
+  const c = candidate as CandidateInputShape;
+  const harvested = harvestProfileLinks(c.resumeText);
+  return {
+    scorer: scorerCandidateInput(c),
+    logistics: {
+      noticePeriodDays: c.noticePeriodDays ?? null,
+      currentCtc: c.currentCtc ?? null,
+      expectedCtc: c.expectedCtc ?? null,
+      location: c.location ?? null,
+      preferredLocations: c.preferredLocations ?? null,
+      willingToRelocate: c.willingToRelocate ?? null,
+      workAuthorization: c.workAuthorization ?? null,
+    },
+    ...(includeSocial
+      ? {
+          links: {
+            githubUrl: c.githubUrl || harvested.githubUrl,
+            linkedinUrl: c.linkedinUrl || harvested.linkedinUrl,
+            websiteUrl: c.websiteUrl || harvested.websiteUrl,
+            xUrl: c.xUrl || harvested.xUrl,
+          },
+        }
+      : {}),
+  };
 }
 
 /** Everything a score depends on, other than the organisation's own settings read here. */
@@ -79,7 +112,7 @@ export async function scoreFingerprint(orgId: string, inputs: ScoreInputs): Prom
         organisation: context.blocks,
         period: reusePeriod(inputs.includeSocial),
         ...inputs,
-        candidate: candidateInput(inputs.candidate),
+        candidate: await candidateFingerprintInput(inputs.candidate, inputs.includeSocial),
       }),
     )
     .digest("hex");
