@@ -371,15 +371,23 @@ export function redactIdentity(
     .replace(/\+?\d[\d\s().-]{8,}\d/g, (m) => {
       const groups = m.match(/\d+/g) ?? [];
       const digits = groups.join("").length;
-      // Runs of years ("2015 - 2019 2020") are dates, not a phone number.
-      const allYears = groups.every((g) => /^(19|20)\d\d$/.test(g));
-      return digits >= 10 && digits <= 15 && !allYears ? "[phone]" : m;
+      // Dates ("2015 - 2019", "2018-01 - 2020-12", "2018.06-2020.03") and grouped
+      // amounts ("1.200.000.000", "1,200,000") are not phone numbers: a match made
+      // only of years and one- or two-digit months/days, with at least one year,
+      // or only thousands groups, is kept as written.
+      const dateLike =
+        groups.some((g) => /^(19|20)\d\d$/.test(g)) &&
+        groups.every((g) => /^(19|20)\d\d$/.test(g) || /^\d{1,2}$/.test(g));
+      const amount = /^\d{1,3}([.,]\d{3})+$/.test(m.trim());
+      return digits >= 10 && digits <= 15 && !dateLike && !amount ? "[phone]" : m;
     });
   const parts = (fullName ?? "")
     .trim()
     .split(/\s+/)
     .filter((p) => p.length > 1);
-  if (parts.length) {
+  // A one-word name ("Ruby", "Go") is also an ordinary word or skill: redacting it
+  // everywhere would erase evidence, so only a full name of two or more parts goes.
+  if (parts.length > 1) {
     const sep = "[\\s.,]+";
     const forward = parts.map(escapeRe).join(sep);
     const reversed =
@@ -449,7 +457,7 @@ export const SCORER_FAIRNESS_RULE =
  * prompt, the schema or the way parts combine changes, so stored scores are
  * not reused for a scorer that would now answer differently.
  */
-export const SCORER_VERSION = "2026-12-18.2";
+export const SCORER_VERSION = "2026-12-18.3";
 
 export async function scoreCandidate(opts: {
   jd: JdInputShape;
@@ -534,6 +542,9 @@ export async function scoreCandidate(opts: {
       "'aligned' when the CV's centre of gravity is the JD's family. A stretch across a adjacent family is " +
       "'aligned' — judge direction, not keyword overlap. Cite the evidence in direction_fit_reason " +
       "(1-2 sentences).\n" +
+      "In matched_skills, name each must-have the CV evidences exactly as the JD writes it (for example " +
+      "'Python' when the CV shows Django work), then any other evidenced skills; in missing_skills, name " +
+      "each must-have the CV does not evidence, exactly as the JD writes it.\n" +
       "Return ONLY JSON with keys: skills_score, education_score, matched_skills, missing_skills, " +
       "transferable_skills, risk_flags (short strings), rationale (3-4 sentences, cite evidence), " +
       (reuseHistory ? "" : "employment_history, ") +
@@ -708,6 +719,7 @@ export async function scoreCandidate(opts: {
   const mustHaveGaps = missingMustHaves(jd.mustHave, {
     missing: ai.data.missing_skills ?? [],
     matched: ai.data.matched_skills ?? [],
+    skillsScore: ai.data.skills_score,
   });
   for (const m of mustHaveGaps) riskFlags.push(missingMustHaveFlag(m));
   if (socialOn && !signals.some((s) => s.status === "ok"))

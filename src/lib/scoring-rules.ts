@@ -132,14 +132,27 @@ export function sameSkill(have: string, need: string): boolean {
 export function missingMustHaves(
   mustHave: readonly string[],
   evidence: {
-    /** Reported missing by the scorer; kept for the record — coverage alone decides. */
+    /** Reported missing by the scorer; decides only when the matched list is empty (lost). */
     missing: readonly string[];
     matched: readonly string[];
+    /** The scorer's skills score, used to tell a lost matched list from a CV with no evidence. */
+    skillsScore?: number | null;
   },
 ): string[] {
   const out: string[] = [];
+  // An empty matched list beside an empty missing list, or beside a good skills
+  // score, means the scorer's reply lost that list (a broken or partial answer),
+  // not that the CV evidences nothing: then only what the scorer reported
+  // missing holds, instead of holding every candidate.
+  const listLost =
+    evidence.matched.length === 0 &&
+    (evidence.missing.length === 0 || (evidence.skillsScore ?? 0) >= 60);
   for (const m of mustHave) {
     if (!m.trim()) continue;
+    if (listLost) {
+      if (evidence.missing.some((x) => sameSkill(x, m) || sameSkill(m, x))) out.push(m.trim());
+      continue;
+    }
     if (evidence.matched.some((c) => sameSkill(c, m))) continue;
     out.push(m.trim());
   }

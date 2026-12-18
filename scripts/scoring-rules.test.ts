@@ -186,3 +186,22 @@ describe("the server functions apply the rules", () => {
     expect(CLOSED_REQUISITION_MESSAGE).toContain("Reopen it");
   });
 });
+
+describe("a lost matched list does not hold everyone (review finding)", () => {
+  test("both lists empty, or no matched list beside a good skills score: only reported gaps hold", () => {
+    expect(missingMustHaves(["Java", "Kafka"], { missing: [], matched: [] })).toEqual([]);
+    expect(
+      missingMustHaves(["Java", "Kafka"], { missing: ["Kafka"], matched: [], skillsScore: 80 }),
+    ).toEqual(["Kafka"]);
+  });
+  test("no matched list and a low skills score: every unevidenced must-have holds", () => {
+    expect(
+      missingMustHaves(["Java", "Kafka"], { missing: ["Kafka"], matched: [], skillsScore: 20 }),
+    ).toEqual(["Java", "Kafka"]);
+  });
+  test("with a matched list, an unevidenced must-have still holds", () => {
+    expect(missingMustHaves(["Java", "Kafka"], { missing: [], matched: ["Java"] })).toEqual([
+      "Kafka",
+    ]);
+  });
+});

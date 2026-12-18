@@ -935,6 +935,7 @@ export const persistMatchResult = createServerFn({ method: "POST" })
     const gaps = missingMustHaves(mustHave, {
       missing: s.missingSkills,
       matched: s.matchedSkills,
+      skillsScore: s.skillsScore,
     });
     const riskFlags = [
       ...s.riskFlags.filter((f) => !hasMissingMustHaveFlag([f])),

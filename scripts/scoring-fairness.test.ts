@@ -196,3 +196,23 @@ describe("Add candidate's CV parse (B1)", () => {
     expect(none.experience_years).toBe(4);
   });
 });
+
+describe("redaction keeps what the scorer needs (review findings)", () => {
+  test("employment dates and grouped amounts are not phone numbers", () => {
+    for (const t of [
+      "2018-01 - 2020-12",
+      "2018.06-2020.03",
+      "Jan 2015 - 2019 2020",
+      "Revenue 1.200.000.000",
+    ])
+      expect(redactIdentity(t, "Asha Rao")).toBe(t);
+    expect(redactIdentity("Call +91 98400 12345", "Asha Rao")).toBe("Call [phone]");
+    expect(redactIdentity("Tel 044-2345-6789", "Asha Rao")).toBe("Tel [phone]");
+  });
+  test("a one-word name that is also a skill is not erased", () => {
+    expect(redactIdentity("Expert in Ruby and Rails", "Ruby")).toBe("Expert in Ruby and Rails");
+    expect(redactIdentity("Asha Rao led the Ruby team", "Asha Rao")).toBe(
+      "[Candidate] led the Ruby team",
+    );
+  });
+});
