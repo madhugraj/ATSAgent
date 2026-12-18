@@ -606,7 +606,8 @@ export const matchJdToCv = createServerFn({ method: "POST" })
       });
       return wire;
     };
-    if (!data.applicationId) return { ...(await score()), reused: false, current: false };
+    if (!data.applicationId)
+      return { ...(await score()), reused: false, current: false, fingerprint: null };
     const applicationId = data.applicationId;
     await assertApplicationInOrg(context.orgId, applicationId);
     // Nothing changed since a kept score: return it instead of asking the model again.
@@ -626,7 +627,12 @@ export const matchJdToCv = createServerFn({ method: "POST" })
       ),
     );
     if (run.busy) throw new Error(SCORING_IN_FLIGHT_MESSAGE);
-    return { ...run.value.value, reused: run.value.reused, current: run.value.current };
+    return {
+      ...run.value.value,
+      reused: run.value.reused,
+      current: run.value.current,
+      fingerprint: run.value.fingerprint as string | null,
+    };
   });
 
 /* ------------------------------------------- one JD vs many CVs (bulk run) */
@@ -657,8 +663,10 @@ export type PipelineRowResult =
       result: Omit<MatchResult, "model">;
       /** The kept score for unchanged inputs was returned; the model was not called. */
       reused: boolean;
-      /** …and it is the score the application already shows, so there is nothing to save. */
+      /** …and it is the score the application already has saved, so there is nothing to save. */
       current: boolean;
+      /** Fingerprint of the inputs, saved with the score (persistMatchResult inputHash). */
+      fingerprint: string;
     }
   | { applicationId: string; ok: false; message: string };
 
@@ -719,6 +727,7 @@ export const matchPipeline = createServerFn({ method: "POST" })
           result: run.value.value,
           reused: run.value.reused,
           current: run.value.current,
+          fingerprint: run.value.fingerprint,
         };
       } catch (e) {
         return {
@@ -826,6 +835,11 @@ export const listEnabledJobBoards = createServerFn({ method: "POST" })
 
 const PersistInput = z.object({
   applicationId: z.string().uuid(),
+  /** Fingerprint of the inputs the score came from (matchJdToCv / matchPipeline). */
+  inputHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullish(),
   /** Caller decides: overall ≥ 75 and the application sat on "applied". */
   autoShortlist: z.boolean().default(false),
   /** Fresh social signals to persist — omitted when they were served from cache. */
@@ -956,6 +970,7 @@ export const persistMatchResult = createServerFn({ method: "POST" })
     await db.insert(matchScores).values({
       applicationId: application.id,
       orgId: context.orgId,
+      inputHash: data.inputHash ?? null,
       skillsScore: s.skillsScore,
       experienceScore: s.experienceScore,
       careerScore: s.careerScore,

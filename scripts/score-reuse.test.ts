@@ -25,7 +25,7 @@ import { eq } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const S = await import("../drizzle/schema");
-const { withScoreReuse, canonicalJson, scoreFingerprint } =
+const { withScoreReuse, canonicalJson, scoreFingerprint, reusePeriod } =
   await import("../src/lib/score-reuse.server");
 
 const stamp = Date.now();
@@ -100,14 +100,35 @@ describe("canonical fingerprint input", () => {
   });
 });
 
+/** What the page does after a score: save it with its fingerprint (persistMatchResult). */
+async function save(fingerprint: string | null, overall: number) {
+  await db.insert(S.matchScores).values({
+    orgId,
+    applicationId: appId,
+    inputHash: fingerprint,
+    overallScore: overall,
+    computedAt: new Date(Date.now() + ++saves * 1000),
+  });
+}
+let saves = 0;
+
 describe("withScoreReuse", () => {
   test("first score calls the scorer", async () => {
     const r = await withScoreReuse(orgId, appId, inputs(A), scorer());
     expect(r).toMatchObject({ reused: false, current: false, value: { overall_score: 61 } });
+    expect(r.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(calls).toBe(1);
   });
 
-  test("nothing changed: the kept score comes back, the scorer is not called", async () => {
+  test("the save never happened: the kept score comes back but is not 'on record', so the page saves it", async () => {
+    const r = await withScoreReuse(orgId, appId, inputs(A), scorer());
+    expect(r).toMatchObject({ reused: true, current: false, value: { overall_score: 61 } });
+    expect(calls).toBe(1);
+  });
+
+  test("once saved, nothing changed: the kept score, on record, scorer not called", async () => {
+    const fp = (await withScoreReuse(orgId, appId, inputs(A), scorer())).fingerprint;
+    await save(fp, 61);
     for (let i = 0; i < 4; i++) {
       const r = await withScoreReuse(orgId, appId, inputs(A), scorer());
       expect(r).toMatchObject({ reused: true, current: true, value: { overall_score: 61 } });
@@ -115,14 +136,22 @@ describe("withScoreReuse", () => {
     expect(calls).toBe(1);
   });
 
+  test("a newer score from another path (background scorer, no fingerprint) is what is on record", async () => {
+    await save(null, 70);
+    const r = await withScoreReuse(orgId, appId, inputs(A), scorer());
+    expect(r).toMatchObject({ reused: true, current: false });
+    await save(r.fingerprint, 61);
+  });
+
   test("changed weights score afresh; putting them back restores the old score exactly", async () => {
     const changed = await withScoreReuse(orgId, appId, inputs(B), scorer());
     expect(changed).toMatchObject({ reused: false, value: { overall_score: 62 } });
+    await save(changed.fingerprint, 62);
     const back = await withScoreReuse(orgId, appId, inputs(A), scorer());
-    // Kept, but not the score on record any more (B was), so the page saves it again.
+    // Kept, but not the score on record any more (B is), so the page saves it again.
     expect(back).toMatchObject({ reused: true, current: false, value: { overall_score: 61 } });
-    const again = await withScoreReuse(orgId, appId, inputs(A), scorer());
-    expect(again.current).toBe(true);
+    await save(back.fingerprint, 61);
+    expect((await withScoreReuse(orgId, appId, inputs(A), scorer())).current).toBe(true);
     expect(calls).toBe(2);
   });
 
@@ -137,6 +166,28 @@ describe("withScoreReuse", () => {
     expect(calls).toBe(3);
   });
 
+  test("social signals the page already holds do not change the fingerprint", async () => {
+    const base = inputs(A);
+    const withCache = {
+      ...base,
+      candidate: { ...base.candidate, cachedSocial: [{ provider: "github", score: 80 }] },
+    };
+    expect(await scoreFingerprint(orgId, withCache)).toBe(await scoreFingerprint(orgId, base));
+  });
+
+  test("a kept score belongs to its period: the month, or 14 days with social signals", () => {
+    const d = (iso: string) => new Date(iso);
+    expect(reusePeriod(false, d("2026-12-01T00:00:00Z"))).toBe(
+      reusePeriod(false, d("2026-12-31T23:00:00Z")),
+    );
+    expect(reusePeriod(false, d("2026-12-31T23:00:00Z"))).not.toBe(
+      reusePeriod(false, d("2027-01-01T01:00:00Z")),
+    );
+    expect(reusePeriod(true, d("2026-12-01T00:00:00Z"))).not.toBe(
+      reusePeriod(true, d("2026-12-20T00:00:00Z")),
+    );
+  });
+
   test("another organisation never gets this organisation's kept score", async () => {
     const r = await withScoreReuse(otherOrgId, otherAppId, inputs(A), scorer());
     expect(r.reused).toBe(false);
@@ -147,9 +198,9 @@ describe("withScoreReuse", () => {
     expect(rows.every((x) => x.orgId === orgId)).toBe(true);
   });
 
-  test("the fingerprint covers model, organisation context and scorer version", async () => {
+  test("the fingerprint covers model, organisation context, period and scorer version", async () => {
     const src = readFileSync("src/lib/score-reuse.server.ts", "utf8");
-    for (const part of ["SCORER_VERSION", "resolveAiConfig", "orgContextFor"])
+    for (const part of ["SCORER_VERSION", "resolveAiConfig", "orgContextFor", "reusePeriod("])
       expect(src).toContain(part);
     expect(await scoreFingerprint(orgId, inputs(A))).toBe(await scoreFingerprint(orgId, inputs(A)));
   });
@@ -161,8 +212,10 @@ describe("wiring", () => {
   test("single and pipeline scoring go through withScoreReuse inside the scoring claim", () => {
     expect(fns.match(/withScoringClaim\([^)]*\)?[\s\S]{0,120}withScoreReuse\(/g)?.length).toBe(2);
   });
-  test("the page does not re-save a kept score that is already on record", () => {
+  test("the page saves the fingerprint with the score, and skips only a score already on record", () => {
     expect(page).toContain("if (!result.current)");
-    expect(page).toContain("if (!row.current) await persistResult(");
+    expect(page).toContain("if (!row.current)");
+    expect(page).toContain("inputHash: result.fingerprint");
+    expect(fns).toContain("inputHash: data.inputHash ?? null");
   });
 });

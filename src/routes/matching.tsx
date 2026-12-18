@@ -550,6 +550,7 @@ function Matching() {
         await persistMatchResult({
           data: {
             applicationId,
+            inputHash: result.fingerprint,
             autoShortlist: result.recommendation === "select" && row.app.stage === "applied",
             socialSignals: socialInput(result),
             score: scoreInput(result),
@@ -613,10 +614,16 @@ function Matching() {
       }));
   }
 
-  async function persistResult(applicationId: string, stage: string, result: MatchWire) {
+  async function persistResult(
+    applicationId: string,
+    stage: string,
+    result: MatchWire,
+    inputHash: string,
+  ) {
     await persistMatchResult({
       data: {
         applicationId,
+        inputHash,
         autoShortlist: result.recommendation === "select" && stage === "applied",
         socialSignals: result.social.cached ? undefined : socialInput(result),
         score: scoreInput(result),
@@ -714,7 +721,8 @@ function Matching() {
         setResults((prev) => ({ ...prev, [row.applicationId]: row.result }));
         try {
           // Unchanged and already on record: nothing new to save.
-          if (!row.current) await persistResult(row.applicationId, target.app.stage, row.result);
+          if (!row.current)
+            await persistResult(row.applicationId, target.app.stage, row.result, row.fingerprint);
         } catch {
           failures += 1;
         }

@@ -1225,6 +1225,8 @@ export const matchScores = pgTable(
     educationScore: integer("education_score").notNull().default(0),
     socialScore: integer("social_score").notNull().default(0),
     overallScore: integer("overall_score").notNull().default(0),
+    /** Fingerprint of the inputs this score came from (score-reuse.server.ts); null for other scorers. */
+    inputHash: text("input_hash"),
     weights: jsonb("weights")
       .notNull()
       .default(sql`'{"skills":50,"experience":25,"education":10,"social":15}'::jsonb`),
@@ -1278,8 +1280,8 @@ export const matchScores = pgTable(
  * fields, weights and dimensions, organisation context, model and scorer
  * version. A re-score whose fingerprint matches is answered from here instead
  * of asking the model again, so nothing-changed re-scores give the same score
- * (recruiter tests TC-4, TC-31, NEW-R6). last_used_at marks the score the
- * application currently shows.
+ * (recruiter tests TC-4, TC-31, NEW-R6). Which score the application shows is
+ * read from match_scores.input_hash, never from this table.
  */
 export const matchScoreCache = pgTable(
   "match_score_cache",
@@ -1294,7 +1296,6 @@ export const matchScoreCache = pgTable(
     inputHash: text("input_hash").notNull(),
     result: jsonb("result").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("match_score_cache_app_hash_key").on(t.orgId, t.applicationId, t.inputHash)],
 );

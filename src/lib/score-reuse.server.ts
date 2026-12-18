@@ -12,10 +12,14 @@
  * exactly. Change anything that feeds the score — JD text or skills, the CV or
  * candidate fields, weights or dimensions, the organisation profile, the
  * model, or SCORER_VERSION — and it is scored afresh.
+ *
+ * Time also feeds a score (tenure in a current job grows; public profiles
+ * change), so a kept score is only reused within its period: the calendar
+ * month, or SOCIAL_REUSE_DAYS when social signals are scored.
  */
 import { createHash } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
-import { matchScoreCache } from "@db/schema";
+import { and, desc, eq } from "drizzle-orm";
+import { matchScoreCache, matchScores } from "@db/schema";
 import { db } from "../server/db";
 
 /** Stable JSON: object keys sorted at every level, so key order never changes the hash. */
@@ -28,6 +32,23 @@ export function canonicalJson(value: unknown): string {
       .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`)
       .join(",")}}`;
   return JSON.stringify(value ?? null);
+}
+
+/** A kept score with social signals is reused for at most this long (the page's social cache TTL). */
+export const SOCIAL_REUSE_DAYS = 14;
+
+/** The reuse period a score belongs to: its calendar month, or a social-TTL window. */
+export function reusePeriod(includeSocial: boolean, now = new Date()): string {
+  if (includeSocial)
+    return `social-${Math.floor(now.getTime() / (SOCIAL_REUSE_DAYS * 86_400_000))}`;
+  return now.toISOString().slice(0, 7);
+}
+
+/** The candidate as it feeds the score: signals the page already holds are a cache, not an input. */
+function candidateInput(candidate: unknown): unknown {
+  if (!candidate || typeof candidate !== "object") return candidate;
+  const { cachedSocial: _cached, ...rest } = candidate as Record<string, unknown>;
+  return rest;
 }
 
 /** Everything a score depends on, other than the organisation's own settings read here. */
@@ -56,7 +77,9 @@ export async function scoreFingerprint(orgId: string, inputs: ScoreInputs): Prom
         scorer: SCORER_VERSION,
         model: `${cfg.provider}:${cfg.model}`,
         organisation: context.blocks,
+        period: reusePeriod(inputs.includeSocial),
         ...inputs,
+        candidate: candidateInput(inputs.candidate),
       }),
     )
     .digest("hex");
@@ -66,8 +89,15 @@ export type Reused<T> = {
   value: T;
   /** True when the kept score was returned and the model was not called. */
   reused: boolean;
-  /** True when it is also the score the application already shows (nothing to save). */
+  /**
+   * True when the application's latest saved score (match_scores) came from
+   * these same inputs, so there is nothing new to save. Read from the saved
+   * score itself: a save that never happened, or a newer score from another
+   * path, makes this false and the page saves again.
+   */
   current: boolean;
+  /** The inputs' fingerprint; the page saves it with the score (persistMatchResult). */
+  fingerprint: string;
 };
 
 /**
@@ -81,36 +111,39 @@ export async function withScoreReuse<T>(
   inputs: ScoreInputs,
   score: () => Promise<T>,
 ): Promise<Reused<T>> {
-  const hash = await scoreFingerprint(orgId, inputs);
-  const mine = and(
-    eq(matchScoreCache.orgId, orgId),
-    eq(matchScoreCache.applicationId, applicationId),
-  );
-  const [latest] = await db
-    .select({ hash: matchScoreCache.inputHash })
-    .from(matchScoreCache)
-    .where(mine)
-    .orderBy(desc(matchScoreCache.lastUsedAt))
-    .limit(1);
+  const fingerprint = await scoreFingerprint(orgId, inputs);
   const [kept] = await db
-    .select({ id: matchScoreCache.id, result: matchScoreCache.result })
+    .select({ result: matchScoreCache.result })
     .from(matchScoreCache)
-    .where(and(mine, eq(matchScoreCache.inputHash, hash)))
+    .where(
+      and(
+        eq(matchScoreCache.orgId, orgId),
+        eq(matchScoreCache.applicationId, applicationId),
+        eq(matchScoreCache.inputHash, fingerprint),
+      ),
+    )
     .limit(1);
   if (kept) {
-    await db
-      .update(matchScoreCache)
-      .set({ lastUsedAt: sql`now()` })
-      .where(and(eq(matchScoreCache.id, kept.id), eq(matchScoreCache.orgId, orgId)));
-    return { value: kept.result as T, reused: true, current: latest?.hash === hash };
+    const [onRecord] = await db
+      .select({ inputHash: matchScores.inputHash })
+      .from(matchScores)
+      .where(and(eq(matchScores.orgId, orgId), eq(matchScores.applicationId, applicationId)))
+      .orderBy(desc(matchScores.computedAt))
+      .limit(1);
+    return {
+      value: kept.result as T,
+      reused: true,
+      current: onRecord?.inputHash === fingerprint,
+      fingerprint,
+    };
   }
   const value = await score();
   await db
     .insert(matchScoreCache)
-    .values({ orgId, applicationId, inputHash: hash, result: value as never })
+    .values({ orgId, applicationId, inputHash: fingerprint, result: value as never })
     .onConflictDoUpdate({
       target: [matchScoreCache.orgId, matchScoreCache.applicationId, matchScoreCache.inputHash],
-      set: { result: value as never, lastUsedAt: sql`now()` },
+      set: { result: value as never },
     });
-  return { value, reused: false, current: false };
+  return { value, reused: false, current: false, fingerprint };
 }

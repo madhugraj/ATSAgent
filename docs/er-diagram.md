@@ -480,6 +480,7 @@ erDiagram
     integer education_score
     integer social_score
     integer overall_score
+    text input_hash "nullable"
     jsonb weights
     jsonb custom_scores
     text matched_skills
@@ -1686,8 +1687,8 @@ erDiagram
 | `job_descriptions` | Requisitions & job content | 18 | — |
 | `job_index_notifications` | — | 10 | — |
 | `master_items` | Organisations & masters | 8 | — |
-| `match_score_cache` | — | 7 | — |
-| `match_scores` | Candidates & pipeline | 27 | — |
+| `match_score_cache` | — | 6 | — |
+| `match_scores` | Candidates & pipeline | 28 | — |
 | `member_interviewer_profiles` | — | 9 | (member_id) |
 | `notification_states` | — | 7 | — |
 | `offer_negotiations` | — | 24 | — |
