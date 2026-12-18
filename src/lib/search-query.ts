@@ -140,3 +140,57 @@ export function searchTerms(n: SearchNode): string[] {
   if (n.kind === "not") return searchTerms(n.node);
   return [...new Set(n.nodes.flatMap(searchTerms))];
 }
+
+/**
+ * Which candidates a boolean tree selects, with a relevance per candidate.
+ * `hits` maps each phrase to the people it reached and how strongly (higher is
+ * closer; the server's meaning search gives 0–1 plus a small bonus per hit).
+ * AND keeps people every part reached and adds their relevance; OR keeps
+ * anyone a part reached and adds the relevance of every part that did, so a
+ * candidate who answers more of the query ranks higher. NOT selects everyone
+ * the inner part did not reach, with no relevance of its own. Pure.
+ */
+export function evaluateSearch(
+  tree: SearchNode,
+  hits: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  everyone: () => Iterable<string>,
+): Map<string, number> {
+  const walk = (n: SearchNode): Map<string, number> => {
+    if (n.kind === "term") return new Map(hits.get(n.text) ?? []);
+    if (n.kind === "not") {
+      const inner = walk(n.node);
+      const out = new Map<string, number>();
+      for (const id of everyone()) if (!inner.has(id)) out.set(id, 0);
+      return out;
+    }
+    const parts = n.nodes.map(walk);
+    const out = new Map<string, number>();
+    if (n.kind === "or") {
+      for (const p of parts) for (const [id, r] of p) out.set(id, (out.get(id) ?? 0) + r);
+      return out;
+    }
+    const [first, ...rest] = parts;
+    for (const [id, r] of first ?? []) {
+      let sum = r;
+      let all = true;
+      for (const p of rest) {
+        const v = p.get(id);
+        if (v === undefined) {
+          all = false;
+          break;
+        }
+        sum += v;
+      }
+      if (all) out.set(id, sum);
+    }
+    return out;
+  };
+  return walk(tree);
+}
+
+/** True when the tree has a NOT (it then needs the whole pool to subtract from). */
+export function hasNot(n: SearchNode): boolean {
+  if (n.kind === "term") return false;
+  if (n.kind === "not") return true;
+  return n.nodes.some(hasNot);
+}
