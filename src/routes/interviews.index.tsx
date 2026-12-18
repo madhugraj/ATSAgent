@@ -42,6 +42,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { matchesSearch } from "@/lib/search-text";
 
 export const Route = createFileRoute("/interviews/")({
   beforeLoad: requireRouteCapability,
@@ -225,8 +226,7 @@ function Interviews() {
   const filtered = eligible.filter((a) => {
     const c = (cands.data ?? []).find((x) => x.id === a.candidate_id);
     const r = (reqs.data ?? []).find((x) => x.id === a.requisition_id);
-    const q = search.trim().toLowerCase();
-    if (q && ![c?.full_name, r?.title, r?.code].join(" ").toLowerCase().includes(q)) return false;
+    if (!matchesSearch(search, [c?.full_name, r?.title, r?.code])) return false;
     if (stageFilter === "all") return true;
     if (stageFilter === "unscheduled") {
       return (

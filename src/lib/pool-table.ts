@@ -242,15 +242,25 @@ export type TextMode = "semantic" | "boolean";
 export function wordsOf(text: string): string[] {
   const out: string[] = [];
   let cur = "";
-  for (const ch of text.toLowerCase()) {
+  // c++, c#, .net and node.js stay one word; a sentence's full stop does not
+  // join the word ("Pune." is "pune").
+  const push = () => {
+    const w = cur.replace(/\.+$/, "");
+    if (w && w !== "+" && w !== "#") out.push(w);
+    cur = "";
+  };
+  const s = text.toLowerCase();
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
     const letter = ch.toUpperCase() !== ch.toLowerCase() || (ch >= "0" && ch <= "9");
+    const next = s[i + 1] ?? "";
+    const nextLetter = next.toUpperCase() !== next.toLowerCase() || (next >= "0" && next <= "9");
     if (letter) cur += ch;
-    else if (cur) {
-      out.push(cur);
-      cur = "";
-    }
+    else if ((ch === "+" || ch === "#") && cur) cur += ch;
+    else if (ch === "." && nextLetter) cur += ch;
+    else push();
   }
-  if (cur) out.push(cur);
+  push();
   return out;
 }
 
@@ -286,6 +296,9 @@ export function filterPoolRows(
   // skills were read by thesaurus and meaning on the server.
   const fieldWords = (c: PoolCandidate) =>
     hasWords(c.full_name, qWords) ||
+    // A skill on the profile counts even before the CV has been read into the
+    // search index (a manual add, an extraction still queued), as Aditi counts it.
+    (c.skills ?? []).some((s) => hasWords(s, qWords)) ||
     hasWords(c.current_employer, qWords) ||
     hasWords(c.location, qWords) ||
     hasWords(c.education, qWords) ||

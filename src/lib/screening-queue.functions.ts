@@ -18,6 +18,7 @@ import { db } from "../server/db";
 import { applications, candidates, matchScores, requisitions } from "@db/schema";
 import { requireOrg } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
+import { escapeLike, plainSearch } from "./search-text";
 
 /** JSON-safe value — what a server function is allowed to return. */
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -185,9 +186,10 @@ export const listScreeningQueue = createServerFn({ method: "POST" })
     // Only filters inside the org predicate — a client-supplied requisitionId
     // can never widen the scope (the loadPairing discipline).
     const requisitionId = data.requisitionId ?? null;
-    // Users cannot widen the ilike with wildcards; case-insensitive match only.
-    const clean = (data.term ?? "").trim().replace(/[%_\\]/g, "");
-    const termPattern = clean ? `%${clean}%` : "";
+    // Users cannot widen the ilike with wildcards (% and _ match literally);
+    // quotes and spacing as every search reads them; case-insensitive.
+    const clean = plainSearch(data.term);
+    const termPattern = clean ? `%${escapeLike(clean)}%` : "";
 
     const ctes = queueCtes(context.orgId, requisitionId, termPattern);
 

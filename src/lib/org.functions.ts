@@ -1,4 +1,4 @@
-import { and, eq, ilike, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
@@ -15,6 +15,7 @@ import { departments, masterItems, orgMembers, organizations, userRoles } from "
 import { registrableDomain, workEmailProblem } from "@/lib/work-email";
 import { isCurrencyCode } from "@/lib/iso";
 import { AgreementAcceptanceInput } from "@/lib/legal/acceptance";
+import { sameEmail } from "../server/same-email";
 
 export type { AppRole } from "@/lib/auth.middleware";
 
@@ -185,7 +186,7 @@ export const myOrg = createServerFn({ method: "GET" })
                 .innerJoin(organizations, eq(organizations.id, orgMembers.orgId))
                 .where(
                   and(
-                    ilike(orgMembers.email, email),
+                    sameEmail(orgMembers.email, email),
                     isNull(orgMembers.userId),
                     eq(organizations.status, "active"),
                   ),
@@ -244,7 +245,7 @@ export const claimInvite = createServerFn({ method: "POST" })
       const [invite] = await db
         .select({ id: orgMembers.id, orgId: orgMembers.orgId, invitedRole: orgMembers.invitedRole })
         .from(orgMembers)
-        .where(and(ilike(orgMembers.email, email), isNull(orgMembers.userId)))
+        .where(and(sameEmail(orgMembers.email, email), isNull(orgMembers.userId)))
         .orderBy(orgMembers.createdAt)
         .limit(1);
       if (!invite) throw new Error("No pending invitation was found for your email address.");
@@ -728,7 +729,7 @@ export const inviteMemberCore = createServerOnlyFn(async function inviteMemberCo
   const [existingUser] = await db
     .select({ id: orgMembers.id })
     .from(orgMembers)
-    .where(and(eq(orgMembers.orgId, orgId), ilike(orgMembers.email, email)))
+    .where(and(eq(orgMembers.orgId, orgId), sameEmail(orgMembers.email, email)))
     .limit(1);
   if (existingUser) throw new Error("That email is already on the roster.");
 

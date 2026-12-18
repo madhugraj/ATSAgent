@@ -1,3 +1,4 @@
+import { matchesSearch } from "./search-text";
 /**
  * The requisitions list's search, filters, sort and paging (TC-1, TC-42). The
  * page already holds the organisation's whole list, so this runs in the browser.
@@ -49,10 +50,9 @@ export function listRequisitionPage<T extends Row>(
   rows: readonly T[],
   o: RequisitionListOptions,
 ): { rows: T[]; matched: number; total: number; page: number; pages: number } {
-  const q = o.query.trim().toLowerCase();
   const matchedRows = rows.filter(
     (r) =>
-      (!q || r.code.toLowerCase().includes(q) || r.title.toLowerCase().includes(q)) &&
+      matchesSearch(o.query, [r.code, r.title]) &&
       (o.status === "all" || r.status === o.status) &&
       (o.department === "all" ||
         (o.department === "none" ? !r.department_id : r.department_id === o.department)),

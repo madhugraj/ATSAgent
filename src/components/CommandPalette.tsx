@@ -15,6 +15,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { matchesSearch } from "@/lib/search-text";
 
 /**
  * ⌘K global search: jump to any page, candidate or requisition. Server-side
@@ -65,7 +66,15 @@ export function CommandPalette({
     router.history.push(dest);
   }
 
-  const navItems = NAV_GROUPS.flatMap((g) => g.items).filter((i) => i.show(ctx));
+  // Pages and actions narrow to what was typed, like the results below.
+  const navItems = NAV_GROUPS.flatMap((g) => g.items)
+    .filter((i) => i.show(ctx))
+    .filter((i) => matchesSearch(term, [i.label]));
+  const actions = [
+    { label: "Raise requisition", value: "action raise requisition", to: "/requisitions" },
+    { label: "Run JD ↔ CV matching", value: "action run matching", to: "/matching" },
+    { label: "Open the screening queue", value: "action screening queue", to: "/screening" },
+  ].filter((a) => matchesSearch(term, [a.label]));
   const showResults = active && (results !== undefined || q.isFetching);
   const resultCount = (results?.candidates.length ?? 0) + (results?.requisitions.length ?? 0);
 
@@ -100,20 +109,14 @@ export function CommandPalette({
               </CommandGroup>
             ) : null}
 
-            {ctx.recruiterView ? (
+            {ctx.recruiterView && actions.length ? (
               <CommandGroup heading="Actions">
-                <CommandItem value="action raise requisition" onSelect={() => go("/requisitions")}>
-                  <Users className="text-muted-foreground" />
-                  Raise requisition
-                </CommandItem>
-                <CommandItem value="action run matching" onSelect={() => go("/matching")}>
-                  <Users className="text-muted-foreground" />
-                  Run JD ↔ CV matching
-                </CommandItem>
-                <CommandItem value="action screening queue" onSelect={() => go("/screening")}>
-                  <Users className="text-muted-foreground" />
-                  Open the screening queue
-                </CommandItem>
+                {actions.map((a) => (
+                  <CommandItem key={a.value} value={a.value} onSelect={() => go(a.to)}>
+                    <Users className="text-muted-foreground" />
+                    {a.label}
+                  </CommandItem>
+                ))}
               </CommandGroup>
             ) : null}
 

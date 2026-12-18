@@ -52,6 +52,7 @@ import { readReturnOnIndividual } from "@/lib/roi.functions";
 import { listAllOrganizations } from "@/lib/platform.functions";
 import { Button } from "@/components/ui/button";
 import { useServerFn } from "@tanstack/react-start";
+import { matchesSearch } from "@/lib/search-text";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -343,14 +344,14 @@ function Dashboard() {
       })
       .filter((row): row is NonNullable<typeof row> => Boolean(row));
 
-    const term = queueSearch.trim().toLowerCase();
     return rows
       .filter((row) => {
         if (
-          term &&
-          !`${row.candidate.full_name} ${row.requisition.title} ${row.candidate.current_employer ?? ""}`
-            .toLowerCase()
-            .includes(term)
+          !matchesSearch(queueSearch, [
+            row.candidate.full_name,
+            row.requisition.title,
+            row.candidate.current_employer,
+          ])
         )
           return false;
         if (queueView === "matches") return row.score >= 70;

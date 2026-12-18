@@ -78,6 +78,7 @@ async function actionCurrency(orgId: string, args: unknown): Promise<string> {
 }
 import { money as formatMoney } from "@/lib/money";
 import { taskIsLive } from "../agents/task-liveness";
+import { escapeLike } from "../../lib/search-text";
 import {
   agentPolicies,
   agentRuns,
@@ -6454,7 +6455,7 @@ async function pickCandidate(
       .select({ id: applications.id, name: candidates.fullName })
       .from(applications)
       .innerJoin(candidates, eq(candidates.id, applications.candidateId))
-      .where(and(inRole, ...words.map((w) => ilike(candidates.fullName, `%${w}%`))))
+      .where(and(inRole, ...words.map((w) => ilike(candidates.fullName, `%${escapeLike(w)}%`))))
       .limit(5);
   } else if (opts.lastCalled) {
     const { screeningCalls } = await import("@db/schema");

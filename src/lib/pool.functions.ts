@@ -242,6 +242,9 @@ async function searchPool(
   filters: z.infer<typeof poolFiltersSchema>,
 ): Promise<{ matched: PoolRow[]; search: PoolSearch | undefined }> {
   const { poolSearch } = await import("../server/thesaurus/pool-search.server");
+  const { poolQueryText } = await import("./search-query");
+  // The page's own field matching reads the same text the server searched.
+  filters = { ...filters, q: poolQueryText(filters.q) };
   const search = await poolSearch(orgId, filters.q);
   const matched = filterPoolRows(
     rows,

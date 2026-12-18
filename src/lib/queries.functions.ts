@@ -45,6 +45,7 @@ import {
   orgPoolShares,
 } from "@db/schema";
 import { requireOrg } from "./auth.middleware";
+import { escapeLike, plainSearch } from "./search-text";
 
 /** JSON-safe value — what a server function is allowed to return. */
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -247,12 +248,10 @@ export const globalSearch = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .validator((data: unknown) => z.object({ term: z.string().max(80) }).parse(data))
   .handler(async ({ data, context }): Promise<GlobalSearchResult> => {
-    const clean = data.term
-      .trim()
-      .slice(0, 80)
-      .replace(/[%_\\]/g, "");
+    // Quotes and spacing as every search reads them; % and _ match literally.
+    const clean = plainSearch(data.term).slice(0, 80);
     if (clean.length < 2) return { candidates: [], requisitions: [] };
-    const pattern = `%${clean}%`;
+    const pattern = `%${escapeLike(clean)}%`;
 
     const reqRows = await db
       .select({

@@ -16,6 +16,7 @@ import {
   talentRequestSuggestions,
   talentRequests,
 } from "@db/schema";
+import { escapeLike, plainSearch } from "./search-text";
 
 /**
  * Recruiter-to-recruiter collaboration on a shared talent pool: every candidate
@@ -505,7 +506,7 @@ export const offerPoolShare = createServerFn({ method: "POST" })
     const matches = await db
       .select({ id: organizations.id, name: organizations.name })
       .from(organizations)
-      .where(ilike(organizations.name, `%${data.partnerName}%`))
+      .where(ilike(organizations.name, `%${escapeLike(plainSearch(data.partnerName))}%`))
       .limit(5);
     const found = matches.filter((o) => o.id !== me.orgId);
     if (found.length === 0) throw new Error("No active organisation matched that name.");

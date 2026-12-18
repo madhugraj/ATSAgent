@@ -2,7 +2,7 @@
  * Server functions for the organisation's own careers inbox: the address, the
  * mail that has arrived, and the manual retry / remove actions.
  */
-import { and, desc, eq, ilike, ne } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
@@ -10,6 +10,7 @@ import { db } from "../server/db";
 import { inboxMessages, organizations } from "@db/schema";
 import { requireOrg } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
+import { sameEmail } from "../server/same-email";
 
 export type InboxRow = {
   id: string;
@@ -134,7 +135,7 @@ export const saveCareersEmail = createServerFn({ method: "POST" })
     const [taken] = await db
       .select({ id: organizations.id })
       .from(organizations)
-      .where(and(ilike(organizations.careersEmail, email), ne(organizations.id, context.orgId)))
+      .where(and(sameEmail(organizations.careersEmail, email), ne(organizations.id, context.orgId)))
       .limit(1);
     if (taken) throw new Error("Another organisation has already registered that address.");
 

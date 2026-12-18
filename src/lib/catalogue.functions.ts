@@ -1,11 +1,11 @@
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
-import { ilike } from "drizzle-orm";
 import { z } from "zod";
 
 import { requireIdentityInOrg } from "@/lib/auth.middleware";
 import { db } from "../server/db";
 import { platformAdmins, productCatalogueCommercials } from "@db/schema";
 import { CATALOGUE_MODULES, type CatalogueModule } from "@/lib/product-catalogue";
+import { sameEmail } from "../server/same-email";
 
 /**
  * Product catalogue, for the product owner (super admin) only. Module and capability content
@@ -22,7 +22,7 @@ const requireSuperUser = createServerOnlyFn(async function requireSuperUser(cont
   const [row] = await db
     .select({ id: platformAdmins.id })
     .from(platformAdmins)
-    .where(ilike(platformAdmins.email, email))
+    .where(sameEmail(platformAdmins.email, email))
     .limit(1);
   if (!row) throw new Error("Super-user access only.");
   return email;
