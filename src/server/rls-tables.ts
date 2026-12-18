@@ -76,6 +76,7 @@ export const RLS_TABLES: ReadonlySet<string> = new Set([
   "job_descriptions",
   "job_index_notifications",
   "master_items",
+  "match_score_cache",
   "match_scores",
   "member_interviewer_profiles",
   "notification_states",

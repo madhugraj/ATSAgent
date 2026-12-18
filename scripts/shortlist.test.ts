@@ -50,6 +50,64 @@ describe("shortlist server functions", () => {
   });
 });
 
+describe("one shortlist, on screen and in the CSV (Phase 2)", () => {
+  const csv = src.slice(src.indexOf("export const shortlistCsvFn"));
+  test("the CSV reads the page's rows through loadShortlist, with the page's view", () => {
+    expect(csv).toContain("ShortlistView.parse(d)");
+    expect(csv).toContain("await loadShortlist(");
+    expect(csv).toContain("data.filter");
+    expect(csv).toContain("data.minScore");
+    // No second query of its own that could pick other rows or another order.
+    expect(csv.slice(0, csv.indexOf("const esc"))).not.toContain(".from(profileMatchScores)");
+    expect(csv).toContain("r.rank,");
+  });
+  test("the page sends its tab, score floor and length with the CSV request", () => {
+    const page = readFileSync("src/routes/shortlists.$requisitionId.tsx", "utf8");
+    const exp = page.slice(page.indexOf("async function exportCsv"));
+    expect(exp.slice(0, 400)).toContain("filter,");
+    expect(exp.slice(0, 400)).toContain("minScore: floor");
+  });
+});
+
+describe("re-rank only approved requisitions (Phase 2)", () => {
+  test("the server refuses the rest with a reason", () => {
+    const rerank = src.slice(
+      src.indexOf("export const rerankFn"),
+      src.indexOf("export const shortlistCsvFn"),
+    );
+    expect(rerank).toContain("rerankRefusal(req?.status)");
+    expect(rerank.indexOf("throw new Error(refusal)")).toBeLessThan(
+      rerank.indexOf("requestRequisitionMatch(context.orgId"),
+    );
+  });
+  test("refusals say why and what happens next", async () => {
+    const { rerankRefusal, notRankedLabel, isRankable } = await import("../src/lib/shortlist");
+    expect(rerankRefusal("approved")).toBeNull();
+    expect(isRankable("approved")).toBe(true);
+    expect(rerankRefusal("draft")).toBe(
+      "Only approved requisitions are ranked. This one is a draft, so it is not ranked yet; it is ranked once it is approved.",
+    );
+    expect(rerankRefusal("pending_hr")).toContain("waiting for the HR head's approval");
+    expect(rerankRefusal("closed")).toBe(
+      "Only approved requisitions are ranked, and this one is closed.",
+    );
+    expect(rerankRefusal(undefined)).toContain("not approved");
+    expect(notRankedLabel("draft")).toBe("not ranked yet · ranked once approved");
+    expect(notRankedLabel("approved")).toBe("not ranked yet");
+  });
+  test("the Shortlists list includes drafts and roles waiting for approval", () => {
+    const list = src.slice(
+      src.indexOf("export const listRankedRequisitionsFn"),
+      src.indexOf("export type ShortlistRow"),
+    );
+    expect(list).toContain(".leftJoin(");
+    expect(list).toContain('"draft"');
+    expect(list).toContain("ranked:");
+    const page = readFileSync("src/routes/shortlists.index.tsx", "utf8");
+    expect(page).toContain("notRankedLabel(r.status)");
+  });
+});
+
 describe("Candidate Identification template", () => {
   test("its agents resolve the shortlist and pool capabilities", async () => {
     const { WORKFLOW_TEMPLATES } = await import("../src/lib/workflow-templates");

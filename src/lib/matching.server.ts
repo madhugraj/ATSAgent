@@ -23,6 +23,7 @@ import {
   fetchWritingSignal,
   type SocialSignal,
 } from "./social.server";
+import { missingMustHaveFlag, missingMustHaves } from "./scoring-rules";
 
 /** NaN can never enter a score: a broken number degrades to 0, never past a gate. */
 const clamp = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 0);
@@ -202,6 +203,8 @@ export function gatedRecommendation(
     directionMismatch: boolean;
     /** Expected CTC materially above the approved band (logistics blocker). */
     ctcOverBand: boolean;
+    /** A must-have the scorer found missing (src/lib/scoring-rules.ts). */
+    missingMustHave?: boolean;
   },
 ): MatchResult["recommendation"] {
   // A non-finite overall is a broken score: it never earns "select" — a person
@@ -212,6 +215,7 @@ export function gatedRecommendation(
     gate.levelMismatch ||
     gate.directionMismatch ||
     gate.ctcOverBand ||
+    gate.missingMustHave === true ||
     gate.experienceScore <= EXPERIENCE_BAND_GATE
     ? "hold"
     : "select";
@@ -306,6 +310,14 @@ export const DIRECTION_MISMATCH_FLAG =
  * Score one CV against one JD. Shared by the single-candidate server fn and the
  * bulk pipeline run so both produce byte-identical, auditable numbers.
  */
+/**
+ * Version of scoreCandidate's prompt and arithmetic. Part of every score's
+ * reuse fingerprint (src/lib/score-reuse.server.ts): bump it whenever the
+ * prompt, the schema or the way parts combine changes, so stored scores are
+ * not reused for a scorer that would now answer differently.
+ */
+export const SCORER_VERSION = "2026-12-18.1";
+
 export async function scoreCandidate(opts: {
   jd: JdInputShape;
   candidate: CandidateInputShape;
@@ -556,6 +568,15 @@ export async function scoreCandidate(opts: {
   );
   for (const b of otherHolds)
     riskFlags.push(`${b} — held at ai_screened; a person decides before any advance`);
+  // A must-have the scorer listed as missing, and that neither its matched
+  // skills nor the candidate's own skills cover, holds the candidate for a
+  // person, whatever the weighted score (decided here in code, not by the model).
+  const mustHaveGaps = missingMustHaves(jd.mustHave, {
+    missing: ai.data.missing_skills ?? [],
+    matched: ai.data.matched_skills ?? [],
+    candidateSkills: candidate.skills,
+  });
+  for (const m of mustHaveGaps) riskFlags.push(missingMustHaveFlag(m));
   if (socialOn && !signals.some((s) => s.status === "ok"))
     riskFlags.push("No verifiable public profile signal — social score defaulted to 0");
 
@@ -576,14 +597,15 @@ export async function scoreCandidate(opts: {
     rationale: ai.data.rationale,
     risk_flags: [...new Set(riskFlags)],
     // A suspected injection, a level or career direction the JD is not hiring
-    // for, an ask above the approved band, or a candidate far outside the band
-    // never earns "select": a person reads them first.
+    // for, an ask above the approved band, a missing must-have, or a candidate
+    // far outside the band never earns "select": a person reads them first.
     recommendation: gatedRecommendation(overall, {
       injectionSuspected,
       experienceScore: experience,
       levelMismatch,
       directionMismatch,
       ctcOverBand: ctcOverBand || otherHolds.length > 0,
+      missingMustHave: mustHaveGaps.length > 0,
     }),
     experience_fit: ai.data.experience_fit,
     experience_fit_reason: ai.data.experience_fit_reason || null,

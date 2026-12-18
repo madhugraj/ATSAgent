@@ -340,3 +340,32 @@ export function filterPoolRows(
     return true;
   });
 }
+
+/**
+ * Order search results by relevance (stable, so equal people keep the pool's
+ * own order): the person whose name is the query first, then names that hold
+ * the query's words, then how closely each CV answers the query (thesaurus and
+ * meaning, src/server/thesaurus/pool-search.server.ts), then the rest the
+ * field lookup found (employer, place, education). Without a query the rows
+ * come back as they were.
+ */
+export function rankPoolRows(
+  rows: PoolRow[],
+  q: string,
+  relevance: ReadonlyMap<string, number> | undefined,
+): PoolRow[] {
+  const t = q.toLowerCase().trim();
+  if (!t) return rows;
+  const qWords = wordsOf(t);
+  const squashed = t.replace(/\s+/g, "");
+  const score = (r: PoolRow) => {
+    const c = r.candidate;
+    if (c.full_name.toLowerCase().replace(/\s+/g, "") === squashed) return 1_000;
+    const cv = relevance?.get(c.id) ?? 0;
+    return (hasWords(c.full_name, qWords) ? 100 : 0) + cv;
+  };
+  return rows
+    .map((r, i) => ({ r, i, s: score(r) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.r);
+}

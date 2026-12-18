@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 
-import { filterPoolRows, hasWords, wordsOf } from "../src/lib/pool-table";
-import { isBooleanQuery, parseSearchQuery, searchTerms } from "../src/lib/search-query";
+import { filterPoolRows, hasWords, rankPoolRows, wordsOf } from "../src/lib/pool-table";
+import {
+  evaluateSearch,
+  hasNot,
+  isBooleanQuery,
+  parseSearchQuery,
+  searchTerms,
+} from "../src/lib/search-query";
 
 test("plain phrases are not boolean", () => {
   expect(isBooleanQuery("team lead")).toBe(false);
@@ -137,4 +143,68 @@ test("boolean mode with no hits finds nobody", () => {
     textMode: "boolean",
   });
   expect(ids(out)).toEqual([]);
+});
+
+// Known candidates and the phrases their CVs answer (by thesaurus or meaning).
+const HITS = new Map<string, Map<string, number>>([
+  [
+    "Java",
+    new Map([
+      ["alice", 1],
+      ["bob", 1],
+      ["dan", 0.9],
+    ]),
+  ],
+  [
+    "Spring",
+    new Map([
+      ["alice", 1],
+      ["carol", 1],
+      ["dan", 0.8],
+      ["erin", 1],
+    ]),
+  ],
+]);
+const EVERYONE = ["alice", "bob", "carol", "dan", "erin", "frank"];
+const run = (q: string) => evaluateSearch(parseSearchQuery(q)!, HITS, () => EVERYONE);
+
+test('"Java AND Spring" keeps only people who answer both, relevance added', () => {
+  const out = run("Java AND Spring");
+  expect([...out.keys()].sort()).toEqual(["alice", "dan"]);
+  expect(out.get("alice")).toBe(2);
+  expect(out.get("dan")).toBeCloseTo(1.7);
+});
+
+test("OR ranks people answering more phrases higher; NOT subtracts from the pool", () => {
+  const or = run("Java OR Spring");
+  expect([...or.keys()].sort()).toEqual(["alice", "bob", "carol", "dan", "erin"]);
+  expect(or.get("alice")!).toBeGreaterThan(or.get("bob")!);
+  expect([...run("Spring NOT Java").keys()].sort()).toEqual(["carol", "erin"]);
+  expect([...run("NOT Java").keys()].sort()).toEqual(["carol", "erin", "frank"]);
+  expect(hasNot(parseSearchQuery("Java AND (Spring OR NOT Kafka)")!)).toBe(true);
+  expect(hasNot(parseSearchQuery("Java AND Spring")!)).toBe(false);
+});
+
+test("every phrase of a long query is kept (no 12-phrase cap)", () => {
+  const q = Array.from({ length: 20 }, (_, i) => `skill${i}`).join(" OR ");
+  expect(searchTerms(parseSearchQuery(q)!)).toHaveLength(20);
+});
+
+test("search results are ranked by relevance, the exact name first", () => {
+  const mk = (id: string, full_name: string) =>
+    ({ candidate: { id, full_name }, apps: [], primary: null, score: null }) as never;
+  const rows = [mk("a", "Asha K"), mk("b", "Ben Java"), mk("c", "Chen L"), mk("d", "Java")];
+  const ranked = rankPoolRows(
+    rows,
+    "Java",
+    new Map([
+      ["a", 0.6],
+      ["c", 0.95],
+    ]),
+  ) as {
+    candidate: { id: string };
+  }[];
+  expect(ranked.map((r) => r.candidate.id)).toEqual(["d", "b", "c", "a"]);
+  // No query: the pool's own order.
+  expect(rankPoolRows(rows, "", undefined)).toEqual(rows);
 });
