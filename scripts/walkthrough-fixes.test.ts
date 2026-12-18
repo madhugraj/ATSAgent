@@ -28,6 +28,8 @@ describe("hidden or missing pay is never shown as ₹0", () => {
   test("the list card and detail header use it", () => {
     expect(read("src/routes/requisitions.index.tsx")).toContain("budgetLabel(r,");
     expect(read("src/routes/requisitions.$id.tsx")).toContain("budgetLabel(r,");
+    expect(read("src/routes/ijp.tsx")).toContain("budgetLabel(r,");
+    expect(read("src/components/RolePeek.tsx")).toContain("budgetLabel(r,");
   });
 });
 
@@ -47,12 +49,14 @@ describe("a run that does nothing says why", () => {
   test("ranking codes read as plain sentences", () => {
     expect(rankingProblem(null)).toBeNull();
     expect(rankingProblem("no_profile")).toContain("no requirement profile");
+    // Stale once the role is approved again; the page's refusal covers unapproved roles.
+    expect(rankingProblem("not_approved")).toBeNull();
     expect(rankingProblem("spend_cap")).toContain("spend cap");
     expect(rankingProblem("run_failed")).toContain("Try Re-rank again");
   });
   test("the job keeps the reason and the page shows it", () => {
     expect(read("src/server/candidates/profile-match.server.ts")).toContain(
-      'status: "idle", lastError: out.status',
+      "else 'no_profile' end",
     );
     expect(read("src/lib/shortlist.functions.ts")).toContain("rankingProblem(run.lastError)");
     expect(read("src/routes/shortlists.$requisitionId.tsx")).toContain("q.data.run.problem");

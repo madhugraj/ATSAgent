@@ -1556,8 +1556,20 @@ export async function drainProfileMatches(
       if (out.status === "no_profile" || out.status === "not_approved")
         await db
           .update(profileMatchRuns)
-          // Kept so the Shortlists page can say why nothing was ranked.
-          .set({ status: "idle", lastError: out.status, updatedAt: new Date() })
+          .set({
+            status: "idle",
+            // "no_profile" is kept so the Shortlists page can say why nothing was
+            // ranked — unless the JD is known to be unreadable, which is the more
+            // useful reason and keeps the backfill from re-extracting it. Not
+            // approved is not stored: the page's own refusal says so, and a role
+            // re-approved later must not carry a stale reason.
+            ...(out.status === "no_profile"
+              ? {
+                  lastError: sql`case when ${profileMatchRuns.lastError} = ${PROFILE_EXTRACT_FAILED} then ${profileMatchRuns.lastError} else 'no_profile' end`,
+                }
+              : {}),
+            updatedAt: new Date(),
+          })
           .where(eq(profileMatchRuns.requisitionId, r.requisition_id));
     } catch (e) {
       log.warn("profile_match.run_failed", {

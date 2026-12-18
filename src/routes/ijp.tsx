@@ -14,7 +14,7 @@ import { requireRouteCapability } from "@/lib/route-guard";
 import { applyInternally } from "@/lib/requisitions.functions";
 import { EmptyState, PageHeader, SkillPills, money } from "@/components/ats";
 import { Button } from "@/components/ui/button";
-import { PAY_HIDDEN_NOTE, payHidden } from "@/lib/pay-visibility";
+import { budgetLabel, PAY_HIDDEN_NOTE, payHidden } from "@/lib/pay-visibility";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -153,10 +153,9 @@ function Ijp() {
                       {r.experience_max} yrs ·{" "}
                       {payHidden(r)
                         ? PAY_HIDDEN_NOTE
-                        : money(
-                            Number(r.budget_ctc),
-                            (r as { pay_currency?: string }).pay_currency,
-                          )}
+                        : budgetLabel(r, (n) =>
+                            money(n, (r as { pay_currency?: string }).pay_currency),
+                          ).replace(/^Not set$/, "Budget not set")}
                     </p>
                   </div>
                   <Button size="sm" onClick={() => setOpenReq(r.id)}>

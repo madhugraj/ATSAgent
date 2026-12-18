@@ -121,7 +121,9 @@ export function rankingProblem(code: string | null | undefined): string | null {
     case "no_profile":
       return "This role has no requirement profile to rank the pool against. Import its job description (JD import) or draft one on the requisition, then Re-rank.";
     case "not_approved":
-      return "Only approved requisitions are ranked against the pool.";
+      // The page's own refusal explains an unapproved role; a stored value can
+      // only be stale (the role was approved again since).
+      return null;
     case "profile_extract_failed":
       return "The job description could not be read into requirements. Check the JD on the requisition, then Re-rank.";
     case "spend_cap":
