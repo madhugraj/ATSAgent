@@ -15,7 +15,7 @@ const src = readFileSync("src/lib/shortlist.functions.ts", "utf8");
 describe("shortlist server functions", () => {
   test("every function is gated on matching.shortlist after requireOrg", () => {
     const fns = src.match(/createServerFn\(/g)?.length ?? 0;
-    expect(fns).toBe(6);
+    expect(fns).toBe(7);
     expect(
       src.match(/\.middleware\(\[requireOrg, requireCapability\("matching\.shortlist"\)\]\)/g)
         ?.length,
@@ -47,6 +47,86 @@ describe("shortlist server functions", () => {
   });
   test("CSV cells are escaped against formula injection", () => {
     expect(src).toContain(`.replace(/^[=+\\-@]/, "'$&")`);
+  });
+});
+
+describe("one shortlist, on screen and in the CSV (Phase 2)", () => {
+  const csv = src.slice(src.indexOf("export const shortlistCsvFn"));
+  test("the CSV reads the page's rows through loadShortlist, with the page's view", () => {
+    expect(csv).toContain("ShortlistView.parse(d)");
+    expect(csv).toContain("await loadShortlist(");
+    expect(csv).toContain("data.filter");
+    expect(csv).toContain("data.minScore");
+    // No second query of its own that could pick other rows or another order.
+    expect(csv.slice(0, csv.indexOf("const esc"))).not.toContain(".from(profileMatchScores)");
+    expect(csv).toContain("r.rank,");
+  });
+  test("the page sends its tab, score floor and length with the CSV request", () => {
+    const page = readFileSync("src/routes/shortlists.$requisitionId.tsx", "utf8");
+    const exp = page.slice(page.indexOf("async function exportCsv"));
+    expect(exp.slice(0, 400)).toContain("filter,");
+    expect(exp.slice(0, 400)).toContain("view(floor)");
+    // Every floor, Everyone included, asks for the same length (NEW-R12).
+    expect(page).toContain("limit: SHORTLIST_LIMIT,");
+    expect(page).not.toContain("limit: 150");
+  });
+});
+
+describe("Hold, wording and phone layout (TC-37, NEW-R19, NEW-R20)", () => {
+  const page = readFileSync("src/routes/shortlists.$requisitionId.tsx", "utf8");
+  test("cards offer Hold with a reason and say shortlisting sends nothing", () => {
+    expect(page).toContain("Hold");
+    expect(page).toContain("On hold · {row.decisionNote} · Undo");
+    expect(page).toContain('["held", "On hold"]');
+    expect(page).toContain("Nothing is sent to the candidate.");
+  });
+  test("the hold reason is checked on the server, with the same role check", () => {
+    const decide = src.slice(src.indexOf("export const decideShortlistFn"));
+    expect(decide).toContain("holdReasonRefusal(data.decision, data.note)");
+  });
+  test("the filter row and header actions wrap on a phone", () => {
+    expect(page).toContain('<div className="flex flex-wrap gap-2">');
+    expect(page).toContain('<div className="flex flex-wrap items-center gap-1">');
+    expect(page).not.toContain('<div className="flex gap-1">');
+  });
+});
+
+describe("re-rank only approved requisitions (Phase 2)", () => {
+  test("the server refuses the rest with a reason", () => {
+    const rerank = src.slice(
+      src.indexOf("export const rerankFn"),
+      src.indexOf("export const shortlistCsvFn"),
+    );
+    expect(rerank).toContain("rerankRefusal(req?.status)");
+    expect(rerank.indexOf("throw new Error(refusal)")).toBeLessThan(
+      rerank.indexOf("requestRequisitionMatch(context.orgId"),
+    );
+  });
+  test("refusals say why and what happens next", async () => {
+    const { rerankRefusal, notRankedLabel, isRankable } = await import("../src/lib/shortlist");
+    expect(rerankRefusal("approved")).toBeNull();
+    expect(isRankable("approved")).toBe(true);
+    expect(rerankRefusal("draft")).toBe(
+      "Only approved requisitions are ranked. This one is a draft, so it is not ranked yet; it is ranked once it is approved.",
+    );
+    expect(rerankRefusal("pending_hr")).toContain("waiting for the HR head's approval");
+    expect(rerankRefusal("closed")).toBe(
+      "Only approved requisitions are ranked, and this one is closed.",
+    );
+    expect(rerankRefusal(undefined)).toContain("not approved");
+    expect(notRankedLabel("draft")).toBe("not ranked yet · ranked once approved");
+    expect(notRankedLabel("approved")).toBe("not ranked yet");
+  });
+  test("the Shortlists list includes drafts and roles waiting for approval", () => {
+    const list = src.slice(
+      src.indexOf("export const listRankedRequisitionsFn"),
+      src.indexOf("export type ShortlistRow"),
+    );
+    expect(list).toContain(".leftJoin(");
+    expect(list).toContain('"draft"');
+    expect(list).toContain("ranked:");
+    const page = readFileSync("src/routes/shortlists.index.tsx", "utf8");
+    expect(page).toContain("notRankedLabel(r.status)");
   });
 });
 

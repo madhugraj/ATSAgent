@@ -1,5 +1,6 @@
 import { and, eq, inArray, max } from "drizzle-orm";
 
+import { metaLine } from "@/lib/meta-line";
 import { applications, candidates, matchScores } from "@db/schema";
 import { STAGE_LABEL } from "@/lib/lifecycle";
 import { db } from "../db";
@@ -134,7 +135,7 @@ export async function candidatePicks(
       .map((id) => {
         const p = byId.get(id)!;
         const yrs = p.years != null && Number(p.years) > 0 ? `${Number(p.years)} yrs` : null;
-        return { id, name: p.name, detail: [yrs, p.location].filter(Boolean).join(" · ") };
+        return { id, name: p.name, detail: metaLine([yrs, p.location]) };
       });
     if (list.length)
       out.set(taskId, { field: "candidateIds", argsJson: JSON.stringify(w.args), rows: list });

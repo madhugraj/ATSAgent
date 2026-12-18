@@ -30,7 +30,14 @@ import {
 import { findDuplicateRequisitions } from "@/lib/jd-dedupe";
 import { errorToastMessage } from "@/lib/errors";
 import { suggestRoleProfile } from "@/lib/role-profile.functions";
-import { EmptyState, PageHeader, SkillPills, StatusBadge, money } from "@/components/ats";
+import {
+  EmptyState,
+  PageHeader,
+  SkillPills,
+  STATUS_LABEL,
+  StatusBadge,
+  money,
+} from "@/components/ats";
 import { OrgProfileNotice } from "@/components/OrgProfileNotice";
 import { MarketBenchmarkPanel } from "@/components/MarketBenchmark";
 import { CreatableSelect, MasterSelect, TokenPicker } from "@/components/pickers";
@@ -47,6 +54,19 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { metaLine } from "@/lib/meta-line";
+import {
+  REQUISITION_SORTS,
+  listRequisitionPage,
+  type RequisitionSort,
+} from "@/lib/requisition-list";
 export const Route = createFileRoute("/requisitions/")({
   beforeLoad: requireRouteCapability,
   head: () => ({
@@ -158,6 +178,35 @@ function Requisitions() {
   const [deleting, setDeleting] = useState(false);
   const draftProfile = useServerFn(suggestRoleProfile);
   const requisitions = reqs.data ?? [];
+  // List search, filters, sort and paging (all client-side: the whole list is loaded).
+  const [listQuery, setListQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [deptFilter, setDeptFilter] = useState("all");
+  const [sort, setSort] = useState<RequisitionSort>("newest");
+  const [page, setPage] = useState(1);
+  const listed = useMemo(
+    () =>
+      listRequisitionPage(requisitions, {
+        query: listQuery,
+        status: statusFilter,
+        department: deptFilter,
+        sort,
+        page,
+      }),
+    [requisitions, listQuery, statusFilter, deptFilter, sort, page],
+  );
+  const statuses = useMemo(
+    // The chosen status stays listed even when no requisition has it any more
+    // (e.g. the last one was approved), so the filter never shows a blank value.
+    () =>
+      [
+        ...new Set([
+          ...requisitions.map((r) => r.status),
+          ...(statusFilter !== "all" ? [statusFilter] : []),
+        ]),
+      ].sort(),
+    [requisitions, statusFilter],
+  );
   const departments = depts.data ?? [];
   const skills = byKind(masters.data, "skill");
   const locations = byKind(masters.data, "location");
@@ -618,8 +667,8 @@ function Requisitions() {
                     : duplicates.length && !dupAck
                       ? "Check duplicates"
                       : duplicates.length
-                        ? "Raise anyway & send for approval"
-                        : "Raise & send for approval"}
+                        ? "Raise anyway as a draft"
+                        : "Raise as a draft"}
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -639,209 +688,314 @@ function Requisitions() {
           hint="Raise your first requisition to start sourcing."
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {requisitions.map((r) => {
-            const dept = departments.find((d) => d.id === r.department_id);
-            const count = (apps.data ?? []).filter((a) => a.requisition_id === r.id).length;
-            return (
-              <Link
-                key={r.id}
-                to="/requisitions/$id"
-                params={{ id: r.id }}
-                className="panel block p-5 transition-colors hover:border-ring"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="num text-xs text-muted-foreground">{r.code}</div>
-                    <h3 className="mt-1 text-lg font-semibold">{r.title}</h3>
-                    <div className="text-sm text-muted-foreground">
-                      {dept?.name ?? "Unassigned"} · {r.location}
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-                      <span
-                        className={
-                          r.billing_type === "Billable"
-                            ? "rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary"
-                            : "rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground"
-                        }
-                      >
-                        {r.billing_type}
-                      </span>
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
-                        {r.engagement_type}
-                      </span>
-                      {r.client_name ? (
+        <>
+          <div className="mb-4 mt-6 flex flex-wrap items-center gap-2">
+            <Input
+              value={listQuery}
+              onChange={(e) => {
+                setListQuery(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search by code or title…"
+              aria-label="Search requisitions"
+              className="h-9 w-full sm:w-64"
+            />
+            <Select
+              value={statusFilter}
+              onValueChange={(v) => {
+                setStatusFilter(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9 w-full sm:w-48" aria-label="Status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                {statuses.map((st) => (
+                  <SelectItem key={st} value={st}>
+                    {STATUS_LABEL[st] ?? st.replace(/_/g, " ")}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={deptFilter}
+              onValueChange={(v) => {
+                setDeptFilter(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9 w-full sm:w-48" aria-label="Department">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All departments</SelectItem>
+                {departments.map((d) => (
+                  <SelectItem key={d.id} value={d.id}>
+                    {d.name}
+                  </SelectItem>
+                ))}
+                <SelectItem value="none">Unassigned</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={sort}
+              onValueChange={(v) => {
+                setSort(v as RequisitionSort);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9 w-full sm:w-40" aria-label="Sort">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {REQUISITION_SORTS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="num text-sm text-muted-foreground">
+              {listed.matched} of {listed.total} requisitions
+            </span>
+          </div>
+          {listed.matched === 0 ? (
+            <EmptyState
+              title="No requisitions match"
+              hint="Change the search or clear the filters."
+            />
+          ) : null}
+          <div className="grid gap-4 lg:grid-cols-2">
+            {listed.rows.map((r) => {
+              const dept = departments.find((d) => d.id === r.department_id);
+              const count = (apps.data ?? []).filter((a) => a.requisition_id === r.id).length;
+              return (
+                <Link
+                  key={r.id}
+                  to="/requisitions/$id"
+                  params={{ id: r.id }}
+                  className="panel block p-5 transition-colors hover:border-ring"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="num text-xs text-muted-foreground">{r.code}</div>
+                      <h3 className="mt-1 text-lg font-semibold">{r.title}</h3>
+                      <div className="text-sm text-muted-foreground">
+                        {metaLine([dept?.name ?? "Unassigned", r.location])}
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                        <span
+                          className={
+                            r.billing_type === "Billable"
+                              ? "rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary"
+                              : "rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground"
+                          }
+                        >
+                          {r.billing_type}
+                        </span>
                         <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
-                          {r.client_name}
+                          {r.engagement_type}
                         </span>
-                      ) : null}
+                        {r.client_name ? (
+                          <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
+                            {r.client_name}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {(() => {
-                      const jd = jdMap.get(r.id);
-                      const chip = jd ? JD_CHIP[jd] : null;
-                      return chip ? (
-                        <span
-                          className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium ${chip.className}`}
-                        >
-                          {chip.label}
-                        </span>
-                      ) : (
-                        <span className="whitespace-nowrap rounded-full border border-dashed border-border px-2 py-0.5 text-[0.6875rem] text-muted-foreground">
-                          No JD yet
-                        </span>
-                      );
-                    })()}
-                    <StatusBadge status={r.status} />
-                    {r.status === "draft" && canDeleteDraft ? (
-                      deletingDraft?.id === r.id ? (
-                        <span
-                          className="flex items-center gap-1"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                          }}
-                        >
-                          <input
-                            autoFocus
-                            className="h-6 w-36 rounded border border-border bg-background px-1.5 text-[0.6875rem]"
-                            placeholder="Reason (audit trail)"
-                            value={deletingDraft.reason}
-                            onChange={(e) =>
-                              setDeletingDraft({ ...deletingDraft, reason: e.target.value })
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === "Escape") setDeletingDraft(null);
-                            }}
-                          />
-                          <button
-                            type="button"
-                            className="rounded bg-destructive p-1 text-destructive-foreground disabled:opacity-50"
-                            disabled={deleting}
-                            title="Delete this draft permanently"
-                            onClick={async (e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setDeleting(true);
-                              try {
-                                await runDeleteRequisition({
-                                  data: {
-                                    id: r.id,
-                                    reason: deletingDraft.reason.trim() || null,
-                                  },
-                                });
-                                toast.success(`Draft ${r.code} deleted`);
-                                setDeletingDraft(null);
-                                qc.invalidateQueries({ queryKey: ["requisitions"] });
-                              } catch (err) {
-                                toast.error(
-                                  err instanceof Error ? err.message : "Could not delete the draft",
-                                );
-                              } finally {
-                                setDeleting(false);
-                              }
-                            }}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {(() => {
+                        const jd = jdMap.get(r.id);
+                        const chip = jd ? JD_CHIP[jd] : null;
+                        return chip ? (
+                          <span
+                            className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium ${chip.className}`}
                           >
-                            {deleting ? (
-                              <Loader2 className="size-3 animate-spin" />
-                            ) : (
-                              <Check className="size-3" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            className="rounded border border-border p-1 text-muted-foreground"
-                            title="Cancel"
+                            {chip.label}
+                          </span>
+                        ) : (
+                          <span className="whitespace-nowrap rounded-full border border-dashed border-border px-2 py-0.5 text-[0.6875rem] text-muted-foreground">
+                            No JD yet
+                          </span>
+                        );
+                      })()}
+                      <StatusBadge status={r.status} />
+                      {r.status === "draft" && canDeleteDraft ? (
+                        deletingDraft?.id === r.id ? (
+                          <span
+                            className="flex items-center gap-1"
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              setDeletingDraft(null);
                             }}
                           >
-                            <X className="size-3" />
+                            <input
+                              autoFocus
+                              className="h-6 w-36 rounded border border-border bg-background px-1.5 text-[0.6875rem]"
+                              placeholder="Reason (audit trail)"
+                              value={deletingDraft.reason}
+                              onChange={(e) =>
+                                setDeletingDraft({ ...deletingDraft, reason: e.target.value })
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") setDeletingDraft(null);
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="rounded bg-destructive p-1 text-destructive-foreground disabled:opacity-50"
+                              disabled={deleting}
+                              title="Delete this draft permanently"
+                              onClick={async (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDeleting(true);
+                                try {
+                                  await runDeleteRequisition({
+                                    data: {
+                                      id: r.id,
+                                      reason: deletingDraft.reason.trim() || null,
+                                    },
+                                  });
+                                  toast.success(`Draft ${r.code} deleted`);
+                                  setDeletingDraft(null);
+                                  qc.invalidateQueries({ queryKey: ["requisitions"] });
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Could not delete the draft",
+                                  );
+                                } finally {
+                                  setDeleting(false);
+                                }
+                              }}
+                            >
+                              {deleting ? (
+                                <Loader2 className="size-3 animate-spin" />
+                              ) : (
+                                <Check className="size-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded border border-border p-1 text-muted-foreground"
+                              title="Cancel"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDeletingDraft(null);
+                              }}
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="text-muted-foreground/60 transition-colors hover:text-destructive"
+                            title="Delete this draft"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDeletingDraft({ id: r.id, code: r.code, reason: "" });
+                            }}
+                          >
+                            <Trash2 className="size-3.5" />
                           </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="text-muted-foreground/60 transition-colors hover:text-destructive"
-                          title="Delete this draft"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDeletingDraft({ id: r.id, code: r.code, reason: "" });
-                          }}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      )
-                    ) : null}
+                        )
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-                <dl className="num mt-4 grid grid-cols-3 gap-3 text-sm">
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Openings</dt>
-                    <dd className="font-semibold">{r.openings}</dd>
+                  <dl className="num mt-4 grid grid-cols-3 gap-3 text-sm">
+                    <div>
+                      <dt className="text-xs text-muted-foreground">Openings</dt>
+                      <dd className="font-semibold">{r.openings}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">Experience</dt>
+                      <dd className="font-semibold">
+                        {r.experience_min}–{r.experience_max} yrs
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">Budget</dt>
+                      <dd className="font-semibold">
+                        {money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="mt-4">
+                    <SkillPills skills={r.must_have_skills.slice(0, 6)} />
                   </div>
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Experience</dt>
-                    <dd className="font-semibold">
-                      {r.experience_min}–{r.experience_max} yrs
-                    </dd>
+                  {(() => {
+                    const waiting = WAITING_ON[r.status];
+                    if (!waiting) return null;
+                    const days = Math.max(
+                      0,
+                      Math.floor(
+                        (Date.now() - new Date(enteredCurrentStateAt(r)).getTime()) / 86_400_000,
+                      ),
+                    );
+                    return (
+                      <p
+                        className={`mt-3 flex items-center gap-1.5 text-xs ${
+                          days >= 3 ? "font-medium text-warning" : "text-muted-foreground"
+                        }`}
+                      >
+                        <Clock className="size-3.5" />
+                        Waiting {days} day{days === 1 ? "" : "s"} — {waiting}
+                      </p>
+                    );
+                  })()}
+                  <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+                    <span>
+                      Weights —{" "}
+                      {[
+                        `skills ${r.weight_skills}`,
+                        `exp ${r.weight_experience}`,
+                        `career ${r.weight_career}`,
+                        `impact ${r.weight_impact}`,
+                        `edu ${r.weight_education}`,
+                        `social ${r.weight_social}`,
+                        ...(
+                          (r as { custom_weights?: { label: string; weight: number }[] })
+                            .custom_weights ?? []
+                        ).map((d) => `${d.label} ${d.weight}`),
+                      ].join(" · ")}
+                    </span>
+                    <span className="num">{count} applicants</span>
                   </div>
-                  <div>
-                    <dt className="text-xs text-muted-foreground">Budget</dt>
-                    <dd className="font-semibold">
-                      {money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)}
-                    </dd>
-                  </div>
-                </dl>
-                <div className="mt-4">
-                  <SkillPills skills={r.must_have_skills.slice(0, 6)} />
-                </div>
-                {(() => {
-                  const waiting = WAITING_ON[r.status];
-                  if (!waiting) return null;
-                  const days = Math.max(
-                    0,
-                    Math.floor(
-                      (Date.now() - new Date(enteredCurrentStateAt(r)).getTime()) / 86_400_000,
-                    ),
-                  );
-                  return (
-                    <p
-                      className={`mt-3 flex items-center gap-1.5 text-xs ${
-                        days >= 3 ? "font-medium text-warning" : "text-muted-foreground"
-                      }`}
-                    >
-                      <Clock className="size-3.5" />
-                      Waiting {days} day{days === 1 ? "" : "s"} — {waiting}
-                    </p>
-                  );
-                })()}
-                <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
-                  <span>
-                    Weights —{" "}
-                    {[
-                      `skills ${r.weight_skills}`,
-                      `exp ${r.weight_experience}`,
-                      `career ${r.weight_career}`,
-                      `impact ${r.weight_impact}`,
-                      `edu ${r.weight_education}`,
-                      `social ${r.weight_social}`,
-                      ...(
-                        (r as { custom_weights?: { label: string; weight: number }[] })
-                          .custom_weights ?? []
-                      ).map((d) => `${d.label} ${d.weight}`),
-                    ].join(" · ")}
-                  </span>
-                  <span className="num">{count} applicants</span>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
+                </Link>
+              );
+            })}
+          </div>
+          {listed.pages > 1 ? (
+            <div className="mt-4 flex items-center justify-center gap-3 text-sm">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={listed.page <= 1}
+                onClick={() => setPage(listed.page - 1)}
+              >
+                Previous
+              </Button>
+              <span className="num text-muted-foreground">
+                Page {listed.page} of {listed.pages}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={listed.page >= listed.pages}
+                onClick={() => setPage(listed.page + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
     </>
   );

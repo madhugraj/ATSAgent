@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { db } from "../server/db";
 import { applications, candidates, requisitions, sourceIntegrations } from "@db/schema";
-import { requireOrg, requireRole } from "./auth.middleware";
+import { assertRole, requireOrg, requireRole } from "./auth.middleware";
 import {
   clearSecrets,
   importFromProvider,
@@ -49,6 +49,12 @@ function snakeRow(row: Record<string, unknown>): Record<string, Json> {
 export const listSourceIntegrations = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .handler(async ({ context }) => {
+    await assertRole(
+      context.userId,
+      context.orgId,
+      ["hr_head", "president_cbo"],
+      "Only the organisation owner, the HR head or the CBO can see the integration settings.",
+    );
     const rows = await db
       .select()
       .from(sourceIntegrations)

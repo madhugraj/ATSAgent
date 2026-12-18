@@ -177,7 +177,8 @@ We credit reporters in release notes on request.
   with `propose_panel`, a proposal tool that always opens a person's decision), stand-ins for one
   candidate's round (`round_substitute.approved`, same deciders, proposed with `propose_substitute`)
   and interviewers saying they cannot make a round (`interview.interviewer_unavailable`, only
-  someone on that round, before it starts).
+  someone on that round, before it starts), and recruiter overrides of a match score
+  (`match_score.override`, a reason of at least 10 characters required by the server).
 - Observability data: request logs, metrics and SLO tables hold ids, route templates (ids replaced
   by `:id`), status, durations and counts only — never request bodies, candidate content, prompts,
   tokens from URLs or vendor/model names. Metric labels are a fixed low-cardinality set
@@ -502,6 +503,12 @@ head (`forceReview`), even in one-level organisations where the requisition's ap
 drafted JD. Such versions carry `requires_review`, so a later one-level requisition approval never
 sweeps them up. The approver's edited text passes the same internal-line check. Only bulk import
 under the organisation's explicit, audited auto-approve policy skips the review.
+
+## Requisition pay visibility and roster access
+
+- Budget CTC and the CTC band of a requisition leave the server only for its creator (`created_by`), its hiring manager (`hiring_manager_member_id`), department heads, HR heads, the CBO and owners. `listRequisitions` / `getRequisition` (`src/lib/queries.functions.ts`) pass every row through `redactPay` (`src/server/pay-visibility.server.ts`), which nulls those fields and sets `pay_hidden`. `updateRequisitionCompensation` and band edits in `editRequisitionInApprovalCore` refuse anyone who may not see the role's pay. Server-side logic keeps reading the band from the database.
+- The team roster (`listMembers`, names, e-mails and roles) is for the owner, HR head and CBO only (`assertRole`). The same holds for the Integrations page's reads: `listSourceIntegrations`, `getAiSettings` and `captureSetup` (which returns the organisation's capture token).
+- The creator of a requisition may correct it while it is `pending_dh` and no approval was recorded since it was last sent back (`creatorMayCorrect`, `src/lib/requisition-correction.ts`); the trail entry is built server-side (`by: "creator"`) and audited as `requisition.edited_in_approval` with the changed fields. Approval transitions are unchanged.
 
 ## Bulk JD import
 

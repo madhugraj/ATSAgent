@@ -1185,6 +1185,8 @@ export const applications = pgTable(
     lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
     stageReason: text("stage_reason"),
     stageNote: text("stage_note"),
+    /** When a scoring run claimed this application; null when none runs (migration 0140). */
+    scoringStartedAt: timestamp("scoring_started_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("applications_requisition_candidate_key").on(t.requisitionId, t.candidateId)],
 );
@@ -1223,6 +1225,8 @@ export const matchScores = pgTable(
     educationScore: integer("education_score").notNull().default(0),
     socialScore: integer("social_score").notNull().default(0),
     overallScore: integer("overall_score").notNull().default(0),
+    /** Fingerprint of the inputs this score came from (score-reuse.server.ts); null for other scorers. */
+    inputHash: text("input_hash"),
     weights: jsonb("weights")
       .notNull()
       .default(sql`'{"skills":50,"experience":25,"education":10,"social":15}'::jsonb`),
@@ -1248,6 +1252,8 @@ export const matchScores = pgTable(
     model: text("model"),
     recruiterOverride: recommendationEnum("recruiter_override"),
     overrideReason: text("override_reason"),
+    /** The override was carried from the previous score on a re-score (TC-35); a person should review it. */
+    overrideKept: boolean("override_kept").notNull().default(false),
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
     careerMetrics: jsonb("career_metrics"),
     careerFlags: text("career_flags")
@@ -1268,6 +1274,32 @@ export const matchScores = pgTable(
       .default(sql`'{}'::text[]`),
   },
   (t) => [index("match_scores_application_idx").on(t.applicationId)],
+);
+
+/**
+ * Every AI score of an application, keyed by a fingerprint of everything that
+ * score depended on (src/lib/score-reuse.server.ts): JD, CV and candidate
+ * fields, weights and dimensions, organisation context, model and scorer
+ * version. A re-score whose fingerprint matches is answered from here instead
+ * of asking the model again, so nothing-changed re-scores give the same score
+ * (recruiter tests TC-4, TC-31, NEW-R6). Which score the application shows is
+ * read from match_scores.input_hash, never from this table.
+ */
+export const matchScoreCache = pgTable(
+  "match_score_cache",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    inputHash: text("input_hash").notNull(),
+    result: jsonb("result").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("match_score_cache_app_hash_key").on(t.orgId, t.applicationId, t.inputHash)],
 );
 
 export const socialProfiles = pgTable(
@@ -6089,7 +6121,8 @@ export const profileMatchScores = pgTable(
       .default(sql`'[]'::jsonb`),
     rationale: text("rationale"),
     profileStamp: text("profile_stamp").notNull().default(""),
-    decision: text("decision").$type<"shortlisted" | "rejected">(),
+    /** held: on hold, with the reason in decision_note (0143). */
+    decision: text("decision").$type<"shortlisted" | "rejected" | "held">(),
     decidedBy: uuid("decided_by"),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     decisionNote: text("decision_note"),
@@ -6102,7 +6135,7 @@ export const profileMatchScores = pgTable(
     check("profile_match_scores_stage_check", sql`${t.reviewStage} in ('coarse','judged')`),
     check(
       "profile_match_scores_decision_check",
-      sql`${t.decision} is null or ${t.decision} in ('shortlisted','rejected')`,
+      sql`${t.decision} is null or ${t.decision} in ('shortlisted','rejected','held')`,
     ),
   ],
 );

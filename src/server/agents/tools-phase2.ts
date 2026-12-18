@@ -250,7 +250,7 @@ export function registerPhase2Tools(): void {
   registerTool({
     name: "get_ranked_shortlist",
     description:
-      "Read a requisition's ranking against the whole talent pool (profile matching): candidates in score order with each requirement's verdict (met / partial / missing), the CV passage behind it, knock-outs, the rationale and any decision a recruiter already recorded. Read-only — it changes nothing and contacts nobody. ranked=false means the role has not been ranked yet.",
+      "Read a requisition's ranking against the whole talent pool (profile matching): candidates in score order with each requirement's verdict (met / partial / missing), the CV passage behind it, knock-outs, the rationale and any decision a recruiter already recorded (shortlisted, rejected, or held — on hold with a reason). score is the one every page shows: the pipeline score once the person is in the pipeline and scored, otherwise the pool ranking (scoreSource says which). Read-only — it changes nothing and contacts nobody. ranked=false means the role has not been ranked yet.",
     input: ReqId.extend({ limit: z.number().int().min(1).max(25).default(10) }),
     risk: "read",
     untrustedOutput: true,
@@ -269,6 +269,7 @@ export function registerPhase2Tools(): void {
           candidateId: c.candidateId,
           name: c.name,
           score: c.score,
+          scoreSource: c.scoreSource,
           reviewed: c.reviewed,
           currentRole: c.currentRole,
           location: c.location,

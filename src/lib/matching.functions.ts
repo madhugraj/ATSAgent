@@ -1,16 +1,10 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { CV_PARSE_TIMEOUT_MS } from "./ai-timeouts";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { db } from "../server/db";
-import {
-  applications,
-  matchScores,
-  requisitions,
-  socialProfiles,
-  sourceIntegrations,
-} from "@db/schema";
+import { applications, matchScores, requisitions, sourceIntegrations } from "@db/schema";
 import { requireIdentity, requireOrg } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 import { aiJson, INJECTION_RULES, untrusted, type AiConfig } from "./ai-gateway.server";
@@ -21,16 +15,18 @@ import {
   stripUnreplacedPlaceholders,
 } from "./templates.server";
 import {
-  DIRECTION_MISMATCH_FLAG,
-  gatedRecommendation,
-  INJECTION_HOLD_FLAG,
-  LEVEL_MISMATCH_FLAG,
   mapWithConcurrency,
   scoreCandidate,
   type MatchResult,
   type MatchWire,
 } from "./matching.server";
-import { CTC_CEILING_BLOCKER } from "./logistics";
+import {
+  CLOSED_REQUISITION_MESSAGE,
+  matchWeightsProblem,
+  overrideReasonProblem,
+} from "./scoring-rules";
+import { SCORING_IN_FLIGHT_MESSAGE, withScoringClaim } from "./scoring-lease.server";
+import { PersistInput } from "./match-persist";
 import { type SocialSignal } from "./social.server";
 
 export type { MatchWire };
@@ -527,43 +523,145 @@ const MatchInput = z.object({
   requisitionId: z.string().uuid().optional().nullable(),
   /** Per-run weights for those dimensions, by key — numbers only, never labels or hints. */
   customWeights: z.record(z.string(), z.number().min(0).max(100)).optional().nullable(),
+  /** The application being scored, so a second run on it is refused while this one runs. */
+  applicationId: z.string().uuid().optional().nullable(),
 });
 
-/** The requisition's custom dimensions (tenant-scoped), with any per-run weight overrides. */
-async function customDimensionsFor(
+/**
+ * The requisition's custom dimensions (tenant-scoped), with any per-run weight
+ * overrides. Refuses a closed requisition (it is never scored) and weights that
+ * do not total 100 — the browser checks both too, but the server decides.
+ */
+async function scoringSetup(
   orgId: string,
   requisitionId: string | null | undefined,
   overrides: Record<string, number> | null | undefined,
+  weights: Record<string, number>,
 ) {
-  if (!requisitionId) return [];
-  const [r] = await db
-    .select({ customWeights: requisitions.customWeights })
-    .from(requisitions)
-    .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)))
+  let custom: { key: string; label: string; hint: string; weight: number }[] = [];
+  // The pay band is read here, never taken from the browser: people who may not
+  // see a requisition's pay get it blanked on the wire (TC-43), and the "expected
+  // pay above the band" check must still hold for them.
+  let band: {
+    ctcBandMin: number | null;
+    ctcBandMax: number | null;
+    budgetCtc: number | null;
+  } | null = null;
+  if (requisitionId) {
+    const [r] = await db
+      .select({
+        customWeights: requisitions.customWeights,
+        status: requisitions.status,
+        ctcBandMin: requisitions.ctcBandMin,
+        ctcBandMax: requisitions.ctcBandMax,
+        budgetCtc: requisitions.budgetCtc,
+      })
+      .from(requisitions)
+      .where(and(eq(requisitions.id, requisitionId), eq(requisitions.orgId, orgId)))
+      .limit(1);
+    if (!r) throw new Error("Requisition not found");
+    if (r.status === "closed") throw new Error(CLOSED_REQUISITION_MESSAGE);
+    custom = (r.customWeights ?? []).map((d) => ({
+      ...d,
+      weight: overrides?.[d.key] ?? d.weight,
+    }));
+    const num = (v: string | null) => (v == null || Number(v) === 0 ? null : Number(v));
+    band = {
+      ctcBandMin: num(r.ctcBandMin),
+      ctcBandMax: num(r.ctcBandMax),
+      budgetCtc: num(r.budgetCtc),
+    };
+  }
+  const problem = matchWeightsProblem(
+    weights,
+    custom.map((d) => d.weight),
+  );
+  if (problem) throw new Error(problem);
+  return { custom, band };
+}
+
+/** The JD as scored: the requisition's own pay band from the database replaces the browser's copy. */
+function withServerBand<J extends { constraints?: Record<string, unknown> | null | undefined }>(
+  jd: J,
+  band: { ctcBandMin: number | null; ctcBandMax: number | null; budgetCtc: number | null } | null,
+): J {
+  if (!band) return jd;
+  return { ...jd, constraints: { ...(jd.constraints ?? {}), ...band } };
+}
+
+/**
+ * The application belongs to this organisation (a claim is only taken on its
+ * own rows) and, when a requisition is named, to that requisition — a row is
+ * never scored against another role's JD and saved.
+ */
+async function assertApplicationInOrg(
+  orgId: string,
+  applicationId: string,
+  requisitionId?: string | null,
+) {
+  const [a] = await db
+    .select({ id: applications.id })
+    .from(applications)
+    .where(
+      and(
+        eq(applications.id, applicationId),
+        eq(applications.orgId, orgId),
+        ...(requisitionId ? [eq(applications.requisitionId, requisitionId)] : []),
+      ),
+    )
     .limit(1);
-  return (r?.customWeights ?? []).map((d) => ({
-    ...d,
-    weight: overrides?.[d.key] ?? d.weight,
-  }));
+  if (!a) throw new Error("Application not found");
 }
 
 export const matchJdToCv = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => MatchInput.parse(data))
   .handler(async ({ data, context }) => {
-    const { model: _model, ...wire } = await scoreCandidate({
-      orgId: context.orgId,
-      jd: data.jd,
-      candidate: data.candidate as never,
-      weights: data.weights,
-      customDimensions: await customDimensionsFor(
+    const { custom: customDimensions, band } = await scoringSetup(
+      context.orgId,
+      data.requisitionId,
+      data.customWeights,
+      data.weights,
+    );
+    const jd = withServerBand(data.jd, band);
+    const score = async () => {
+      const { model: _model, ...wire } = await scoreCandidate({
+        orgId: context.orgId,
+        jd,
+        candidate: data.candidate as never,
+        weights: data.weights,
+        customDimensions,
+        includeSocial: data.includeSocial,
+      });
+      return wire;
+    };
+    if (!data.applicationId)
+      return { ...(await score()), reused: false, current: false, fingerprint: null };
+    const applicationId = data.applicationId;
+    await assertApplicationInOrg(context.orgId, applicationId, data.requisitionId);
+    // Nothing changed since a kept score: return it instead of asking the model again.
+    const { withScoreReuse } = await import("./score-reuse.server");
+    const run = await withScoringClaim(context.orgId, applicationId, () =>
+      withScoreReuse(
         context.orgId,
-        data.requisitionId,
-        data.customWeights,
+        applicationId,
+        {
+          jd,
+          candidate: data.candidate,
+          weights: data.weights,
+          customDimensions,
+          includeSocial: data.includeSocial,
+        },
+        score,
       ),
-      includeSocial: data.includeSocial,
-    });
-    return wire;
+    );
+    if (run.busy) throw new Error(SCORING_IN_FLIGHT_MESSAGE);
+    return {
+      ...run.value.value,
+      reused: run.value.reused,
+      current: run.value.current,
+      fingerprint: run.value.fingerprint as string | null,
+    };
   });
 
 /* ------------------------------------------- one JD vs many CVs (bulk run) */
@@ -588,8 +686,28 @@ const PipelineInput = z.object({
 });
 
 export type PipelineRowResult =
-  | { applicationId: string; ok: true; result: Omit<MatchResult, "model"> }
-  | { applicationId: string; ok: false; message: string };
+  | {
+      applicationId: string;
+      ok: true;
+      result: Omit<MatchResult, "model">;
+      /** The kept score for unchanged inputs was returned; the model was not called. */
+      reused: boolean;
+      /** …and it is the score the application already has saved, so there is nothing to save. */
+      current: boolean;
+      /** Fingerprint of the inputs, saved with the score (match_scores.input_hash). */
+      fingerprint: string;
+      /** The server saved this score (false when it was already on record). */
+      saved: boolean;
+      /** A recruiter override on the previous score was carried onto this one. */
+      overrideKept: boolean;
+    }
+  | {
+      applicationId: string;
+      ok: false;
+      /** Another run holds this application: not a failure, it is being scored. */
+      busy: boolean;
+      message: string;
+    };
 
 /**
  * Score one JD against many CVs in a single call: bounded concurrency, cached
@@ -600,30 +718,89 @@ export const matchPipeline = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => PipelineInput.parse(data))
   .handler(async ({ data, context }): Promise<PipelineRowResult[]> => {
-    const customDimensions = await customDimensionsFor(
+    const { custom: customDimensions, band } = await scoringSetup(
       context.orgId,
       data.requisitionId,
       data.customWeights,
+      data.weights,
     );
+    const jd = withServerBand(data.jd, band);
+    const { scoreAndSaveRow } = await import("./match-persist.server");
     return mapWithConcurrency(data.rows, data.concurrency, async (row) => {
       try {
-        const { model: _model, ...wire } = await scoreCandidate({
-          orgId: context.orgId,
-          jd: data.jd,
-          candidate: row.candidate as never,
-          weights: data.weights,
-          customDimensions,
-          includeSocial: data.includeSocial,
-        });
-        return { applicationId: row.applicationId, ok: true as const, result: wire };
+        // A row that is not one of this organisation's applications, or that
+        // another run is scoring right now, is refused on its own.
+        await assertApplicationInOrg(context.orgId, row.applicationId, data.requisitionId);
+        // Scored and saved here, inside the claim: the page only displays, so
+        // a closed tab, a lost connection or an expired session loses nothing.
+        const out = await scoreAndSaveRow(
+          context.orgId,
+          row.applicationId,
+          {
+            jd,
+            candidate: row.candidate,
+            weights: data.weights,
+            customDimensions,
+            includeSocial: data.includeSocial,
+          },
+          async () => {
+            const { model: _model, ...wire } = await scoreCandidate({
+              orgId: context.orgId,
+              jd,
+              candidate: row.candidate as never,
+              weights: data.weights,
+              customDimensions,
+              includeSocial: data.includeSocial,
+            });
+            return wire;
+          },
+        );
+        if (out.busy)
+          return {
+            applicationId: row.applicationId,
+            ok: false as const,
+            busy: true,
+            message: SCORING_IN_FLIGHT_MESSAGE,
+          };
+        if (out.saveError)
+          return {
+            applicationId: row.applicationId,
+            ok: false as const,
+            busy: false,
+            message: `Scored but not saved: ${out.saveError}`,
+          };
+        return {
+          applicationId: row.applicationId,
+          ok: true as const,
+          result: out.run.value,
+          reused: out.run.reused,
+          current: out.run.current,
+          fingerprint: out.run.fingerprint,
+          saved: out.saved,
+          overrideKept: out.overrideKept,
+        };
       } catch (e) {
         return {
           applicationId: row.applicationId,
           ok: false as const,
+          busy: false,
           message: e instanceof Error ? e.message : "Scoring failed",
         };
       }
     });
+  });
+
+/**
+ * Applications of a requisition that a scoring run holds right now (their
+ * claim is younger than the lease). The Matching page shows "Scoring is in
+ * progress" and keeps its Score buttons off until none is left (TC-14).
+ */
+export const scoringInProgress = createServerFn({ method: "POST" })
+  .middleware([requireOrg, requireCapability("matching.pool")])
+  .validator((data: unknown) => z.object({ requisitionId: z.string().uuid() }).parse(data))
+  .handler(async ({ data, context }) => {
+    const { scoringInProgressFor } = await import("./scoring-lease.server");
+    return scoringInProgressFor(context.orgId, data.requisitionId);
   });
 
 /* --------------------------------------------------- resume text parsing */
@@ -634,35 +811,25 @@ export const parseResume = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => ParseInput.parse(data))
   .handler(async ({ data, context }) => {
-    const result = await aiJson<{
-      full_name: string;
-      email: string;
-      phone: string | null;
-      location: string | null;
-      experience_years: number;
-      education: string | null;
-      skills: string[];
-      linkedin_url: string | null;
-      github_url: string | null;
-      website_url: string | null;
-    }>({
-      orgId: context.orgId,
-      feature: "resume_parse",
-      timeoutMs: CV_PARSE_TIMEOUT_MS,
-      system:
-        "Extract structured candidate data from a resume. Return ONLY JSON with keys: full_name, email, phone, " +
-        "location, experience_years (number), education, skills (string array), linkedin_url, github_url, website_url. " +
-        "education: every degree or diploma the resume states, each with degree, field, institution and year where " +
-        "given, joined into one string with '; '. Read the whole resume before answering — an EDUCATION section is " +
-        "usually near the end. Use null for education ONLY when the resume states no degree, diploma or certification " +
-        "at all. location: the city (with state or country) the candidate is based in, kept short — never a full " +
-        "street address. Prefer an explicit address or contact-city line; otherwise use the city of the newest " +
-        "employer or, failing that, of their most recent institution. Return null only when the resume names no city " +
-        "anywhere. Use null when a field is genuinely absent. Never invent values.",
-      prompt: data.resumeText.slice(0, 20000),
-    });
-    if (!result.ok) throw new Error(result.message);
-    return result.data;
+    // The shared intake parser: the CV is fenced with untrusted() under
+    // INJECTION_RULES, the answer is zod-validated, and years of experience are
+    // recomputed from the job dates instead of trusting the model's total.
+    const { parseCv } = await import("./intake.server");
+    const p = await parseCv(data.resumeText, context.orgId);
+    if (!p) throw new Error("The CV could not be read. Try again, or fill the fields in by hand.");
+    // Only the fields the form uses; nothing about the engine reaches the client.
+    return {
+      full_name: p.full_name,
+      email: p.email,
+      phone: p.phone,
+      location: p.location,
+      experience_years: p.experience_years,
+      education: p.education,
+      skills: p.skills ?? [],
+      linkedin_url: p.linkedin_url,
+      github_url: p.github_url,
+      website_url: p.website_url,
+    };
   });
 
 /* ---------------------------------------------- AI screening interview */
@@ -720,164 +887,17 @@ export const listEnabledJobBoards = createServerFn({ method: "POST" })
       );
   });
 
-const PersistInput = z.object({
-  applicationId: z.string().uuid(),
-  /** Caller decides: overall ≥ 75 and the application sat on "applied". */
-  autoShortlist: z.boolean().default(false),
-  /** Fresh social signals to persist — omitted when they were served from cache. */
-  socialSignals: z
-    .array(
-      z.object({
-        provider: z.string(),
-        profileUrl: z.string().nullish(),
-        handle: z.string().nullish(),
-        score: z.number(),
-        signals: z.record(z.string(), z.unknown()),
-        rationale: z.string().nullish(),
-        status: z.string(),
-      }),
-    )
-    .nullish(),
-  score: z.object({
-    skillsScore: z.number(),
-    experienceScore: z.number(),
-    careerScore: z.number(),
-    impactScore: z.number(),
-    innovationScore: z.number(),
-    educationScore: z.number(),
-    socialScore: z.number(),
-    overallScore: z.number(),
-    weights: z.record(z.string(), z.number()),
-    customScores: z
-      .array(z.object({ key: z.string(), score: z.number(), evidence: z.string() }))
-      .nullish(),
-    matchedSkills: z.array(z.string()),
-    missingSkills: z.array(z.string()),
-    rationale: z.string().nullish(),
-    riskFlags: z.array(z.string()),
-    recommendation: z.enum(["select", "reject", "hold"]).nullish(),
-    careerMetrics: z.unknown(),
-    careerFlags: z.array(z.string()),
-    logisticsFlags: z.array(z.string()),
-    impactHighlights: z.array(z.string()),
-    innovationSignals: z.array(z.string()),
-  }),
-});
-
 /**
- * Persist one scored candidate: the match_scores row (org-scoped via the
- * application row), a multi-row upsert of fresh social signals on the
- * (candidate_id, provider) unique index, and the optional applied →
- * shortlisted promotion. Single-score and bulk-pipeline runs share this.
+ * Persist one scored candidate (the single-score path; the bulk run saves on
+ * the server itself). The work is persistMatchCore (match-persist.server.ts),
+ * shared with matchPipeline so both save the same way.
  */
 export const persistMatchResult = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => PersistInput.parse(data))
   .handler(async ({ data, context }) => {
-    const [application] = await db
-      .select({
-        id: applications.id,
-        candidateId: applications.candidateId,
-        stage: applications.stage,
-      })
-      .from(applications)
-      .where(and(eq(applications.id, data.applicationId), eq(applications.orgId, context.orgId)))
-      .limit(1);
-    if (!application) throw new Error("Application not found");
-
-    const s = data.score;
-    // The model id never travels through the client; resolve it here so the
-    // score row still records which engine produced the result.
-    const { resolveAiConfig } = await import("./ai-gateway.server");
-    const cfg = await resolveAiConfig(context.orgId);
-    // The recommendation is recomputed here from the deterministic dimensions —
-    // the client's copy is display-only, never the basis for stage logic.
-    const recommendation = gatedRecommendation(s.overallScore, {
-      injectionSuspected: s.riskFlags.includes(INJECTION_HOLD_FLAG),
-      experienceScore: s.experienceScore,
-      levelMismatch: s.riskFlags.includes(LEVEL_MISMATCH_FLAG),
-      directionMismatch: s.riskFlags.includes(DIRECTION_MISMATCH_FLAG),
-      ctcOverBand: s.logisticsFlags.includes(CTC_CEILING_BLOCKER),
-    });
-    await db.insert(matchScores).values({
-      applicationId: application.id,
-      orgId: context.orgId,
-      skillsScore: s.skillsScore,
-      experienceScore: s.experienceScore,
-      careerScore: s.careerScore,
-      impactScore: s.impactScore,
-      innovationScore: s.innovationScore,
-      careerMetrics: s.careerMetrics,
-      careerFlags: s.careerFlags,
-      logisticsFlags: s.logisticsFlags,
-      impactHighlights: s.impactHighlights,
-      innovationSignals: s.innovationSignals,
-      educationScore: s.educationScore,
-      socialScore: s.socialScore,
-      overallScore: s.overallScore,
-      weights: s.weights,
-      customScores: s.customScores ?? [],
-      matchedSkills: s.matchedSkills,
-      missingSkills: s.missingSkills,
-      rationale: s.rationale ?? null,
-      riskFlags: s.riskFlags,
-      recommendation,
-      model: cfg.model,
-    });
-
-    if (data.socialSignals?.length) {
-      await db
-        .insert(socialProfiles)
-        .values(
-          data.socialSignals.map((signal) => ({
-            candidateId: application.candidateId,
-            orgId: context.orgId,
-            provider: signal.provider,
-            profileUrl: signal.profileUrl ?? null,
-            handle: signal.handle ?? null,
-            score: signal.score,
-            signals: signal.signals,
-            rationale: signal.rationale ?? null,
-            status: signal.status,
-            fetchedAt: new Date(),
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [socialProfiles.candidateId, socialProfiles.provider],
-          set: {
-            profileUrl: sql`excluded.profile_url`,
-            handle: sql`excluded.handle`,
-            score: sql`excluded.score`,
-            signals: sql`excluded.signals`,
-            rationale: sql`excluded.rationale`,
-            status: sql`excluded.status`,
-            fetchedAt: sql`excluded.fetched_at`,
-          },
-        });
-    }
-
-    if (data.autoShortlist && application.stage === "applied" && recommendation === "select") {
-      // Same shape as autoscore: write the stage, then journal the transition
-      // (which also emails the candidate and enqueues background screening-kit
-      // preparation). This path previously skipped the stage_events audit row.
-      const now = new Date();
-      await db
-        .update(applications)
-        .set({ stage: "shortlisted", lastActivityAt: now })
-        .where(and(eq(applications.id, application.id), eq(applications.orgId, context.orgId)));
-      const { recordStageTransition } = await import("./stage-events.server");
-      await recordStageTransition({
-        orgId: context.orgId,
-        applicationId: application.id,
-        fromStage: application.stage,
-        toStage: "shortlisted",
-        actor: "ai",
-        reason: `Auto-shortlisted by matching score ${s.overallScore}/100`,
-        source: "ai",
-      });
-    }
-
-    return { ok: true as const };
+    const { persistMatchCore } = await import("./match-persist.server");
+    return persistMatchCore(context.orgId, data);
   });
 
 /** Record the recruiter's verdict over the AI recommendation, with a reason. */
@@ -893,9 +913,28 @@ export const saveRecruiterOverride = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data, context }) => {
-    await db
+    const problem = overrideReasonProblem(data.reason);
+    if (problem) throw new Error(problem);
+    const reason = data.reason!.trim();
+    const [row] = await db
       .update(matchScores)
-      .set({ recruiterOverride: data.verdict, overrideReason: data.reason || null })
-      .where(and(eq(matchScores.id, data.id), eq(matchScores.orgId, context.orgId)));
+      .set({ recruiterOverride: data.verdict, overrideReason: reason, overrideKept: false })
+      .where(and(eq(matchScores.id, data.id), eq(matchScores.orgId, context.orgId)))
+      .returning({
+        id: matchScores.id,
+        applicationId: matchScores.applicationId,
+        recommendation: matchScores.recommendation,
+      });
+    if (!row) throw new Error("Score not found");
+    const { writeAudit } = await import("../server/audit");
+    await writeAudit({
+      actor: context.memberEmail,
+      orgId: context.orgId,
+      actorUserId: context.userId,
+      action: "match_score.override",
+      entityType: "application",
+      entityId: row.applicationId,
+      detail: { scoreId: row.id, ai: row.recommendation, verdict: data.verdict, reason },
+    });
     return { ok: true as const };
   });

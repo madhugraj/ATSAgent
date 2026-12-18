@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 
 import type { AgentStepResult } from "../src/lib/ai-gateway.server";
@@ -900,7 +900,8 @@ describe("hiring need, waits and reports", () => {
     const [first] = await db
       .select()
       .from(hiringMessages)
-      .where(eq(hiringMessages.conversationId, thread!.id));
+      .where(eq(hiringMessages.conversationId, thread!.id))
+      .orderBy(asc(hiringMessages.createdAt));
     expect(first!.body).toBe("Two AI engineers in Chennai");
 
     // The Requisition agent drafts a role (its own event links the flow to it).
@@ -994,7 +995,8 @@ describe("hiring need, waits and reports", () => {
       const msgs = await db
         .select()
         .from(hiringMessages)
-        .where(eq(hiringMessages.conversationId, thread!.id));
+        .where(eq(hiringMessages.conversationId, thread!.id))
+        .orderBy(asc(hiringMessages.createdAt));
       expect(msgs.map((m) => m.role)).toEqual(["user", "desk"]);
       expect(msgs[1]!.body).toBe("Which location is this role based in?");
 

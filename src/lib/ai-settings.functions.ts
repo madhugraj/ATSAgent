@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { db } from "../server/db";
 import { aiSettings } from "@db/schema";
-import { requireOrg, requireRole } from "./auth.middleware";
+import { assertRole, requireOrg, requireRole } from "./auth.middleware";
 
 const Provider = z.enum(["openai", "anthropic", "google"]);
 
@@ -24,6 +24,12 @@ const SaveInput = z.object({
 export const getAiSettings = createServerFn({ method: "POST" })
   .middleware([requireOrg])
   .handler(async ({ context }) => {
+    await assertRole(
+      context.userId,
+      context.orgId,
+      ["hr_head", "president_cbo"],
+      "Only the organisation owner, the HR head or the CBO can see the integration settings.",
+    );
     const { DEFAULT_MODEL, hasProviderKey } = await import("./ai-gateway.server");
     const [data] = await db
       .select({

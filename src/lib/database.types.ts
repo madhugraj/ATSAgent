@@ -1474,6 +1474,7 @@ export type Database = {
           model: string | null;
           org_id: string | null;
           overall_score: number;
+          override_kept: boolean;
           override_reason: string | null;
           rationale: string | null;
           recommendation: Database["public"]["Enums"]["recommendation"] | null;
@@ -1502,6 +1503,7 @@ export type Database = {
           model?: string | null;
           org_id?: string | null;
           overall_score?: number;
+          override_kept?: boolean;
           override_reason?: string | null;
           rationale?: string | null;
           recommendation?: Database["public"]["Enums"]["recommendation"] | null;
@@ -1530,6 +1532,7 @@ export type Database = {
           model?: string | null;
           org_id?: string | null;
           overall_score?: number;
+          override_kept?: boolean;
           override_reason?: string | null;
           rationale?: string | null;
           recommendation?: Database["public"]["Enums"]["recommendation"] | null;

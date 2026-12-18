@@ -19,6 +19,11 @@ export function useRoles() {
     return Boolean(required && roles.includes(required));
   }
 
+  /** Mirrors JD_REVIEWERS in requisitions.server.ts (the owner passes assertRole too). */
+  const canReviewJd =
+    isAdmin ||
+    roles.some((r) => r === "department_head" || r === "hr_head" || r === "president_cbo");
+
   function requiredRoleFor(status: string) {
     return (
       {
@@ -30,5 +35,5 @@ export function useRoles() {
     )[status];
   }
 
-  return { roles, isAdmin, canApprove, requiredRoleFor, isLoading };
+  return { roles, isAdmin, canApprove, canReviewJd, requiredRoleFor, isLoading };
 }

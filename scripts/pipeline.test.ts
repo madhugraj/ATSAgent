@@ -532,7 +532,7 @@ describe("recordStageTransition", () => {
  *  - pipeline.server.ts       moveStageCore / recordOfferStageCore updates
  *  - stage-events.server.ts   the stage_events trail (brief-listed, not the column itself)
  *  - autoscore.server.ts      auto-advance after scoring
- *  - matching.functions.ts    shortlist writer
+ *  - match-persist.server.ts  shortlist writer (moved from matching.functions.ts)
  *  - interviews.functions.ts  round-scheduled and AI-screen-completion writers
  *  - offer-response.server.ts offer accept/decline writer
  *  - lifecycle.functions.ts   bulk stage move (found by this grep)
@@ -559,7 +559,7 @@ const KNOWN_STAGE_WRITERS = [
   "pipeline.server.ts",
   "stage-events.server.ts",
   "autoscore.server.ts",
-  "matching.functions.ts",
+  "match-persist.server.ts",
   "interviews.functions.ts",
   "offer-response.server.ts",
   "lifecycle.functions.ts",

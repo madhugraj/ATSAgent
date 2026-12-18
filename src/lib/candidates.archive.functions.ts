@@ -5,7 +5,7 @@
  * only; every query is org-scoped; lifecycle changes are audited.
  */
 import { createServerFn } from "@tanstack/react-start";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { candidateArchiveImports, candidateArchiveItems } from "@db/schema";
@@ -14,6 +14,8 @@ import { assertRole, requireOrg, type AppRole } from "./auth.middleware";
 import { requireCapability } from "./capabilities.server";
 
 const RECRUITER_SIDE: AppRole[] = ["recruiter", "hr_head", "president_cbo"];
+/** May remove an import that brought candidates in (the owner always passes). */
+const ARCHIVE_ADMINS: AppRole[] = ["hr_head", "president_cbo"];
 /** Per staging call: keeps request bodies well under the server limit. */
 const MAX_BATCH_BYTES = 8_000_000;
 
@@ -173,9 +175,10 @@ export const cancelArchiveImportFn = createServerFn({ method: "POST" })
   });
 
 /**
- * Remove a finished trial run, or a cancelled import that created nobody, from
- * the list. Candidates are never touched: an import that created or merged a
- * candidate stays as the record of where they came from.
+ * Remove a finished or cancelled import from the list. Candidates are never
+ * touched. Recruiters may remove a trial run or an import that created nobody;
+ * an import that brought candidates in can be removed only by the HR head, the
+ * CBO or the owner (the candidates stay in the talent pool).
  */
 export const removeArchiveImportFn = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
@@ -185,43 +188,21 @@ export const removeArchiveImportFn = createServerFn({ method: "POST" })
     const imp = await importInOrg(context.orgId, data.importId);
     if (imp.status !== "done" && imp.status !== "cancelled")
       throw new Error("Only a finished or cancelled import can be removed.");
-    if (!imp.trialRun) {
-      const [linked] = await db
-        .select({ id: candidateArchiveItems.id })
-        .from(candidateArchiveItems)
-        .where(
-          and(
-            eq(candidateArchiveItems.orgId, context.orgId),
-            eq(candidateArchiveItems.importId, imp.id),
-            isNotNull(candidateArchiveItems.candidateId),
-          ),
-        )
-        .limit(1);
-      if (linked)
-        throw new Error("This import brought candidates in, so it stays as their record.");
-    }
-    const { deletePrefix } = await import("../server/storage");
-    const { stagedPrefix } = await import("../server/candidates/archive-import.server");
-    await deletePrefix(stagedPrefix(context.orgId, imp.id)).catch(() => undefined);
-    await db
-      .delete(candidateArchiveItems)
-      .where(
-        and(
-          eq(candidateArchiveItems.orgId, context.orgId),
-          eq(candidateArchiveItems.importId, imp.id),
-        ),
+    const { importCandidateCount, removeArchiveImport } =
+      await import("../server/candidates/archive-import.server");
+    const kept = imp.trialRun ? 0 : await importCandidateCount(context.orgId, imp.id);
+    if (kept > 0)
+      await assertRole(
+        context.userId,
+        context.orgId,
+        ARCHIVE_ADMINS,
+        "This import brought candidates in. Only the HR head or the CBO can remove it.",
       );
-    await db
-      .delete(candidateArchiveImports)
-      .where(
-        and(
-          eq(candidateArchiveImports.orgId, context.orgId),
-          eq(candidateArchiveImports.id, imp.id),
-        ),
-      );
+    await removeArchiveImport(context.orgId, imp.id);
     await audit(context, "candidate.archive_import.removed", imp.id, {
       name: imp.name,
       trial: imp.trialRun,
+      candidatesKept: kept,
     });
     return { ok: true as const };
   });

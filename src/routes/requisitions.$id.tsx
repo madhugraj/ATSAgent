@@ -2,6 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { jdIncompleteReason } from "@/lib/jd-quality";
 import { requireRouteCapability } from "@/lib/route-guard";
 import { placeLabel } from "@/lib/work-mode";
+import { errorToastMessage } from "@/lib/errors";
+import { PAY_HIDDEN_NOTE, payHidden } from "@/lib/pay-visibility";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
@@ -55,6 +57,7 @@ import { HiringManagerPicker } from "@/components/HiringManagerPicker";
 import { HandToAgentsButton } from "@/components/HandToAgentsButton";
 import { RequisitionPayTermsCard } from "@/components/RequisitionPayTermsCard";
 import { RoleCostCard } from "@/components/HiringCost";
+import { RequisitionCorrectCard } from "@/components/RequisitionCorrectCard";
 import { CvUpload } from "@/components/CvUpload";
 import { rankPool } from "@/lib/shortlist";
 import { publishToLinkedIn } from "@/lib/linkedin.functions";
@@ -113,7 +116,15 @@ export const Route = createFileRoute("/requisitions/$id")({
   component: RequisitionDetail,
 });
 
-type TrailEntry = { from?: string; to?: string; at?: string; comment?: string | null };
+type TrailEntry = {
+  from?: string;
+  to?: string;
+  at?: string;
+  comment?: string | null;
+  /** Approver e-mail, written server-side by advanceRequisitionCore. */
+  actor?: string | null;
+  via?: string | null;
+};
 
 const APPROVALS: Record<string, { next: string; label: string }> = {
   draft: { next: "pending_dh", label: "Send to Department Head" },
@@ -131,7 +142,7 @@ function RequisitionDetail() {
   const apps = useQuery(applicationsQuery);
   const cands = useQuery(candidatesQuery);
   const scores = useQuery(matchScoresQuery);
-  const { roles, canApprove, requiredRoleFor, isAdmin } = useRoles();
+  const { roles, canApprove, canReviewJd, requiredRoleFor, isAdmin } = useRoles();
 
   const [busy, setBusy] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
@@ -361,7 +372,7 @@ function RequisitionDetail() {
       qc.invalidateQueries({ queryKey: ["requisition", id] });
       qc.invalidateQueries({ queryKey: ["requisitions"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not update the requisition");
+      toast.error(errorToastMessage(e, "Could not update the requisition"));
     } finally {
       setBusy(false);
     }
@@ -374,26 +385,16 @@ function RequisitionDetail() {
       return;
     }
     setBusy(true);
-    const trail = [
-      ...(Array.isArray(r!.approval_trail) ? (r!.approval_trail as unknown[]) : []),
-      {
-        from: r!.status,
-        to: step.next,
-        comment: comment || null,
-        at: new Date().toISOString(),
-        by_role: roles[0] ?? null,
-      },
-    ];
     let landed: string = step.next;
     try {
       landed = (
         await advanceRequisition({
-          data: { id: r!.id, status: step.next, approvalTrail: trail },
+          data: { id: r!.id, status: step.next, comment: comment || null },
         })
       ).to;
     } catch (e) {
       setBusy(false);
-      toast.error(e instanceof Error ? e.message : "Could not advance the requisition");
+      toast.error(errorToastMessage(e, "Could not advance the requisition"));
       return;
     }
     setBusy(false);
@@ -407,7 +408,7 @@ function RequisitionDetail() {
     try {
       await setRequisitionIjp({ data: { id: r!.id, enabled } });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not update the internal posting");
+      toast.error(errorToastMessage(e, "Could not update the internal posting"));
       return;
     }
     toast.success(
@@ -445,7 +446,7 @@ function RequisitionDetail() {
       qc.invalidateQueries({ queryKey: ["jd", id] });
       qc.invalidateQueries({ queryKey: ["jd_statuses"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "JD generation failed");
+      toast.error(errorToastMessage(e, "JD generation failed"));
     } finally {
       setBusy(false);
     }
@@ -471,7 +472,7 @@ function RequisitionDetail() {
       qc.invalidateQueries({ queryKey: ["jd_statuses"] });
       qc.invalidateQueries({ queryKey: ["requisition", id] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "JD import failed");
+      toast.error(errorToastMessage(e, "JD import failed"));
     } finally {
       setBusy(false);
     }
@@ -485,7 +486,7 @@ function RequisitionDetail() {
       setJdPaste(text);
       await importExistingJd(text);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not read that file");
+      toast.error(errorToastMessage(e, "Could not read that file"));
       setBusy(false);
     }
   }
@@ -497,7 +498,7 @@ function RequisitionDetail() {
         data: { id: latestJd.id, fullText: jdText ?? latestJd.full_text },
       });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not approve the JD");
+      toast.error(errorToastMessage(e, "Could not approve the JD"));
       return;
     }
     toast.success("JD approved — sourcing can begin");
@@ -512,7 +513,7 @@ function RequisitionDetail() {
     try {
       await requestJdChanges({ data: { id: latestJd.id, comment } });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not send the JD back");
+      toast.error(errorToastMessage(e, "Could not send the JD back"));
       return;
     }
     toast.success("Sent back with your comments");
@@ -541,10 +542,12 @@ function RequisitionDetail() {
         void qc.invalidateQueries({ queryKey: ["ranked-requisitions"] });
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save the weights");
+      toast.error(errorToastMessage(e, "Could not save the weights"));
       return false;
     }
     qc.invalidateQueries({ queryKey: ["requisition", id] });
+    // The Matching page reads weights from the requisition list (TC-8).
+    qc.invalidateQueries({ queryKey: ["requisitions"] });
     return true;
   }
 
@@ -567,7 +570,7 @@ function RequisitionDetail() {
       });
       setAdvice(a);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not analyse the JD");
+      toast.error(errorToastMessage(e, "Could not analyse the JD"));
     } finally {
       setAdvising(false);
     }
@@ -656,7 +659,7 @@ function RequisitionDetail() {
           : "No gaps — the card matches the template",
       );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Validation failed");
+      toast.error(errorToastMessage(e, "Validation failed"));
     } finally {
       setValidatingCard(false);
     }
@@ -687,7 +690,7 @@ function RequisitionDetail() {
       setCardEditing(false);
       qc.invalidateQueries({ queryKey: ["requisition", id] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save the corrections");
+      toast.error(errorToastMessage(e, "Could not save the corrections"));
     } finally {
       setSavingCard(false);
     }
@@ -714,7 +717,7 @@ function RequisitionDetail() {
       toast.success("Budget CTC updated from the market benchmark");
       qc.invalidateQueries({ queryKey: ["requisition", id] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not update the budget CTC");
+      toast.error(errorToastMessage(e, "Could not update the budget CTC"));
     }
   }
 
@@ -734,7 +737,7 @@ function RequisitionDetail() {
         data: { requisitionId: r!.id, candidateIds: fresh, source: "talent_pool" },
       });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not add the candidates");
+      toast.error(errorToastMessage(e, "Could not add the candidates"));
       return;
     }
     setPicked([]);
@@ -771,7 +774,7 @@ function RequisitionDetail() {
         `${p.headline}\n\n${p.body}\n\n${p.call_to_action}\n\n${p.hashtags.map((h) => `#${h}`).join(" ")}`,
       );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not draft the post");
+      toast.error(errorToastMessage(e, "Could not draft the post"));
     } finally {
       setPostBusy(false);
     }
@@ -784,7 +787,7 @@ function RequisitionDetail() {
       await runPublishPost({ data: { requisitionId: r!.id, text: postText } });
       toast.success("Posted to LinkedIn — it is live on the company feed");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not publish to LinkedIn");
+      toast.error(errorToastMessage(e, "Could not publish to LinkedIn"));
     } finally {
       setPublishing(false);
     }
@@ -802,7 +805,7 @@ function RequisitionDetail() {
       <PageHeader
         eyebrow={r.code}
         title={r.title}
-        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${r.experience_min}–${r.experience_max} yrs · ${money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)}`}
+        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${r.experience_min}–${r.experience_max} yrs · ${payHidden(r) ? PAY_HIDDEN_NOTE : money(Number(r.budget_ctc), (r as { pay_currency?: string }).pay_currency)}`}
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={r.status} />
@@ -988,16 +991,20 @@ function RequisitionDetail() {
                 {latestJd.status !== "approved" && jdIncompleteReason(latestJd) ? (
                   <p className="text-sm text-destructive">{jdIncompleteReason(latestJd)}</p>
                 ) : null}
+                {latestJd.status !== "approved" && !canReviewJd ? (
+                  <p className="text-xs text-muted-foreground">
+                    A Department Head, HR Head or the President / CBO approves this JD.
+                  </p>
+                ) : null}
                 <div className="flex gap-2">
-                  <Button
-                    onClick={approveJd}
-                    disabled={
-                      latestJd.status === "approved" || Boolean(jdIncompleteReason(latestJd))
-                    }
-                  >
-                    {latestJd.status === "approved" ? "JD approved" : "Approve JD"}
-                  </Button>
-                  {latestJd.status === "pending_dh" ? (
+                  {latestJd.status === "approved" ? (
+                    <Button disabled>JD approved</Button>
+                  ) : canReviewJd ? (
+                    <Button onClick={approveJd} disabled={Boolean(jdIncompleteReason(latestJd))}>
+                      Approve JD
+                    </Button>
+                  ) : null}
+                  {latestJd.status === "pending_dh" && canReviewJd ? (
                     <Button variant="outline" onClick={requestChanges}>
                       Request changes
                     </Button>
@@ -1616,6 +1623,7 @@ function RequisitionDetail() {
         </div>
 
         <div className="space-y-6">
+          {r.creator_can_correct ? <RequisitionCorrectCard r={r} /> : null}
           <section className="panel p-5">
             <h2 className="font-semibold">Pay terms</h2>
             <p className="mb-3 text-xs text-muted-foreground">
@@ -1656,16 +1664,23 @@ function RequisitionDetail() {
             />
           </section>
 
-          <MarketBenchmark
-            title={r.title}
-            location={r.location}
-            experienceMin={r.experience_min}
-            experienceMax={r.experience_max}
-            requisitionId={r.id}
-            panel
-            preload
-            onApply={applyBenchmark}
-          />
+          {payHidden(r) ? (
+            <section className="panel p-5">
+              <h2 className="font-semibold">Budget and pay band</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{PAY_HIDDEN_NOTE}.</p>
+            </section>
+          ) : (
+            <MarketBenchmark
+              title={r.title}
+              location={r.location}
+              experienceMin={r.experience_min}
+              experienceMax={r.experience_max}
+              requisitionId={r.id}
+              panel
+              preload
+              onApply={applyBenchmark}
+            />
+          )}
 
           <section className="panel p-5">
             <h2 className="font-semibold">Internal job posting (IJP)</h2>
@@ -1719,6 +1734,8 @@ function RequisitionDetail() {
                   </div>
                   <div className="num text-xs text-muted-foreground">
                     {t.at ? new Date(t.at).toLocaleString() : ""}
+                    {t.actor ? ` · by ${t.actor}` : ""}
+                    {t.via ? ` (via ${t.via})` : ""}
                   </div>
                   {t.comment ? <p className="mt-1 text-xs">{t.comment}</p> : null}
                 </li>
@@ -1863,7 +1880,7 @@ function WeightsPanel({
       setConfirm(null);
       await save(w, custom, rerank ?? false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save the weights");
+      toast.error(errorToastMessage(e, "Could not save the weights"));
     } finally {
       setBusy(false);
     }
