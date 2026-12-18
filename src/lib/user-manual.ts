@@ -225,6 +225,7 @@ const SECTIONS: ManualSection[] = [
       "Open Matching engine (/matching) and pick a requisition.",
       "'Suggested from pool' pre-ranks existing talent-pool candidates against that JD; add the ones worth pursuing to the pipeline.",
       "Select candidates (or the whole pipeline) and run scoring in bulk.",
+      "Two sets of numbers sit on this page. The counters under Probable CVs from the pool (Scanned, Keyword match, AI-checked, Probable 60+, Strong 75+) come from the role's pool ranking, which runs only once the role is approved; until then the panel says the role is not ranked yet. The applicants you score here are counted beside In pipeline (scored, probable 60+, strong 75+).",
       "Each score breaks down into skills, experience, career history, impact/ownership, innovation/learning, education and social, with matched and missing skills, rationale and risk flags.",
       "Your own dimensions are scored in the same pass, with cited CV evidence, and roll up into the score like the built-in ones.",
       "Some checks hold a candidate for a person to decide instead of advancing them automatically: a missing must-have, a career pointing at a different role family from the JD (for example an AI career against a backend JD — the skills still count in the score), or an expected salary more than 20% above the approved band. A missing salary never holds anyone, and experience above or below the band lowers the score either way.",

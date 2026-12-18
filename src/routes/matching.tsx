@@ -391,6 +391,23 @@ function Matching() {
     );
   }, [pipeline, minFit, evidence.data]);
 
+  /**
+   * The applicants' own match scores (the "In pipeline" list). The pool funnel
+   * counts the role's ranking, which only exists once the role is approved and
+   * ranked; these count what was scored here, so the two never look like one
+   * number that disagrees (recruiter test TC-31).
+   */
+  const pipelineCounts = useMemo(() => {
+    const scores = pipeline
+      .map((row) => row.live?.overall_score ?? row.stored?.overall_score)
+      .filter((v): v is number => typeof v === "number");
+    return {
+      scored: scores.length,
+      probable: scores.filter((v) => v >= 60).length,
+      strong: scores.filter((v) => v >= 75).length,
+    };
+  }, [pipeline]);
+
   /** Probable people (at this floor) already in the role's pipeline. */
   const inPipeline = useMemo(() => {
     const attached = new Set(pipeline.map((row) => row.app.candidate_id));
@@ -903,7 +920,14 @@ function Matching() {
 
           <section className="panel p-5">
             <h2 className="font-semibold">Probable CVs from the pool</h2>
-            {evidence.data ? (
+            {evidence.data && !evidence.data.run ? (
+              <p className="mt-3 rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">
+                {requisition?.status === "approved"
+                  ? "Not ranked yet: the pool ranking for this role has not run, so its counters are empty."
+                  : "Not ranked yet: the pool ranking runs once this role is approved, so its counters are empty."}{" "}
+                Applicants scored here are counted under In pipeline.
+              </p>
+            ) : evidence.data ? (
               <div className="mt-3 space-y-2">
                 <MatchFunnelStatus
                   funnel={evidence.data.funnel}
@@ -1180,6 +1204,12 @@ function Matching() {
                     ? pipeline.length
                     : `${shownPipeline.length} of ${pipeline.length}`}
                 </span>
+                {pipelineCounts.scored ? (
+                  <span className="num ml-2 text-xs font-normal text-muted-foreground">
+                    · {pipelineCounts.scored} scored · {pipelineCounts.probable} probable 60+ ·{" "}
+                    {pipelineCounts.strong} strong 75+
+                  </span>
+                ) : null}
               </h2>
               {shownPipeline.map(({ app, candidate, stored, live }) => {
                 const result = live;
