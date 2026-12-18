@@ -6119,7 +6119,7 @@ export const profileMatchScores = pgTable(
       .default(sql`'[]'::jsonb`),
     rationale: text("rationale"),
     profileStamp: text("profile_stamp").notNull().default(""),
-    /** held: on hold, with the reason in decision_note (0142). */
+    /** held: on hold, with the reason in decision_note (0143). */
     decision: text("decision").$type<"shortlisted" | "rejected" | "held">(),
     decidedBy: uuid("decided_by"),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
