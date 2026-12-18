@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { intakeCvs, type IntakeStatus } from "@/lib/cv-intake";
+import { intakeSummaryText } from "@/lib/intake-summary";
 
 export function CvUpload({
   label,
@@ -42,9 +43,9 @@ export function CvUpload({
       });
       await qc.invalidateQueries({ queryKey: ["candidates"] });
       await qc.invalidateQueries({ queryKey: ["applications"] });
-      if (summary.failed === 0)
-        toast.success(`${summary.ok} CV${summary.ok === 1 ? "" : "s"} added to ${destination}`);
-      else toast.warning(`${summary.ok} parsed · ${summary.failed} failed — see the list`);
+      const line = intakeSummaryText(summary);
+      if (summary.failed === 0) toast.success(`${line} in ${destination}`);
+      else toast.warning(`${line} — see the list`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {

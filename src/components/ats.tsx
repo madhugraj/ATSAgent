@@ -209,7 +209,7 @@ export function StageBadge({ stage }: { stage: string }) {
   );
 }
 
-const STATUS_LABEL: Record<string, string> = {
+export const STATUS_LABEL: Record<string, string> = {
   draft: "Draft",
   pending_dh: "Pending Dept Head",
   pending_hr: "Pending HR Head",
