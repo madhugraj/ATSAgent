@@ -108,6 +108,8 @@ export async function poolSkillSearch(orgId: string, q: PoolSkillQuery, exclude?
     partial: 0,
     /** Internal employees among the matches. */
     internal: 0,
+    /** Matching CVs a portal limits to their own role: counted, never listed. */
+    roleOnly: 0,
     byCvLanguage: {} as Record<string, number>,
     offset: 0,
     rows: [] as PoolSkillRow[],
@@ -127,6 +129,7 @@ export async function poolSkillSearch(orgId: string, q: PoolSkillQuery, exclude?
       location: candidates.location,
       cvLanguage: candidates.cvLanguage,
       internal: candidates.isInternal,
+      poolUse: candidates.poolUse,
       flags: sql<boolean[]>`array[${sql.join(
         predicates.map((p) => sql`coalesce(${p}, false)`),
         sql`, `,
@@ -138,8 +141,8 @@ export async function poolSkillSearch(orgId: string, q: PoolSkillQuery, exclude?
         eq(candidates.orgId, orgId),
         // Absorbed rows are tombstones after a merge.
         isNull(candidates.mergedIntoId),
-        // CVs a portal limited to their own role are never reused (migration 0045).
-        eq(candidates.poolUse, "pool"),
+        // CVs a portal limited to their own role are never reused (migration
+        // 0045): read here only to say how many were left out, never listed.
         ...(filters.experienceMin != null
           ? [sql`${candidates.experienceYears} >= ${filters.experienceMin}`]
           : []),
@@ -155,20 +158,27 @@ export async function poolSkillSearch(orgId: string, q: PoolSkillQuery, exclude?
     );
 
   const n = skills.length;
-  const all: PoolSkillRow[] = found.map((r) => {
-    const matched = skills.filter((_, i) => r.flags[i] === true);
-    return {
-      candidateId: r.candidateId,
-      name: r.name,
-      experienceYears: r.experienceYears == null ? null : Number(r.experienceYears),
-      location: r.location,
-      cvLanguage: r.cvLanguage ? (CV_LANGUAGE_NAMES[r.cvLanguage] ?? r.cvLanguage) : "unclear",
-      internal: r.internal === true,
-      matched,
-      coverage: matched.length / n,
-    };
-  });
   const need = needed(mode, n);
+  // Role-only CVs are counted, never listed or ranked: the talent pool page
+  // shows them (badged), so Aditi says how many it left out.
+  const roleOnly = found.filter(
+    (r) => r.poolUse === "role_only" && skills.filter((_, i) => r.flags[i] === true).length >= need,
+  ).length;
+  const all: PoolSkillRow[] = found
+    .filter((r) => r.poolUse !== "role_only")
+    .map((r) => {
+      const matched = skills.filter((_, i) => r.flags[i] === true);
+      return {
+        candidateId: r.candidateId,
+        name: r.name,
+        experienceYears: r.experienceYears == null ? null : Number(r.experienceYears),
+        location: r.location,
+        cvLanguage: r.cvLanguage ? (CV_LANGUAGE_NAMES[r.cvLanguage] ?? r.cvLanguage) : "unclear",
+        internal: r.internal === true,
+        matched,
+        coverage: matched.length / n,
+      };
+    });
   const hits = all.filter((r) => r.matched.length >= need).sort(comparePoolRows);
   const byCvLanguage: Record<string, number> = {};
   for (const r of hits) byCvLanguage[r.cvLanguage] = (byCvLanguage[r.cvLanguage] ?? 0) + 1;
@@ -181,6 +191,7 @@ export async function poolSkillSearch(orgId: string, q: PoolSkillQuery, exclude?
     strong: all.filter((r) => r.coverage >= FIT.strong).length,
     partial: all.filter((r) => r.coverage >= FIT.partial && r.coverage < FIT.strong).length,
     internal: hits.filter((r) => r.internal).length,
+    roleOnly,
     byCvLanguage,
     offset,
     rows,

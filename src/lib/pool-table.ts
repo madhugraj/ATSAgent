@@ -25,6 +25,7 @@ export const SAVED_VIEWS = [
   { id: "incomplete", label: "Incomplete parsing" },
   { id: "duplicates", label: "Possible duplicates" },
   { id: "stale", label: "Stale CVs (1yr+)" },
+  { id: "role_only", label: "Role-only CVs" },
 ] as const;
 
 export type ViewId = (typeof SAVED_VIEWS)[number]["id"];
@@ -373,6 +374,9 @@ export function filterPoolRows(
     if (f.view === "incomplete") return gaps(c).length > 0;
     if (f.view === "duplicates") return r.dup !== null;
     if (f.view === "stale") return freshness(c).tier === "stale";
+    // A portal's terms limit these CVs to the role they came for; Aditi and
+    // matching for other roles leave them out.
+    if (f.view === "role_only") return c.pool_use === "role_only";
     if (f.view === "flagged") {
       const v = r.verification;
       return !!v && (v.authenticity_score < 60 || (v.red_flags ?? []).length > 0);

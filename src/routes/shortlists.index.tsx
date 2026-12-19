@@ -42,7 +42,8 @@ function ShortlistsPage() {
               params={{ requisitionId: r.id }}
               className="flex flex-wrap items-center gap-3 p-4 hover:bg-muted/50"
             >
-              <div className="min-w-0 flex-1">
+              {/* On a phone the status wraps below the title instead of cutting it short. */}
+              <div className="min-w-[12rem] flex-1">
                 <div className="truncate font-medium">{r.title}</div>
                 <div className="num text-xs text-muted-foreground">{r.code}</div>
               </div>

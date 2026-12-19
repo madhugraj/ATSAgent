@@ -219,6 +219,8 @@ beforeAll(async () => {
       cv("Ravi Shankar", "Sales lead.", ["Sales"]),
       cv("Anita Rao", "Front end in JavaScript; .NET services.", ["JavaScript", ".NET"]),
       cv("Sean O’Brien", "Read O’Reilly books on Go.", ["Go"]),
+      cv("Kavya Pool", "Kotlin services on Android.", ["Kotlin"]),
+      { ...cv("Rohan Portal", "Kotlin backend at a bank.", ["Kotlin"]), poolUse: "role_only" },
     ] as never);
 });
 
@@ -268,6 +270,32 @@ describe("Aditi keyword counts on real rows", () => {
     expect(many.notFound).toEqual(["Ravi"]);
     const quoted = await candidateProfiles(orgId, ["“Anita Rao”"]);
     expect(quoted.profiles).toHaveLength(1);
+  });
+});
+
+describe("Aditi and the talent pool page agree on role-only CVs", () => {
+  test("Aditi counts pool CVs and says how many role-only CVs it left out", async () => {
+    const { cvKeywordSearch } = await import("../src/server/candidates/cv-language.server");
+    const r = await cvKeywordSearch(orgId, { keywords: ["kotlin"] });
+    expect(r.cvs).toBe(1);
+    expect(r.candidates.map((c: { name: string }) => c.name)).toEqual(["Kavya Pool"]);
+    expect(r.roleOnlyCvs).toBe(1);
+  });
+  test("the pool page lists both and has a Role-only view", () => {
+    const row = (id: string, pool_use: string) =>
+      ({
+        candidate: { id, full_name: `P ${id}`, skills: [], source: "manual", pool_use },
+        apps: [],
+        primary: null,
+        stage: null,
+      }) as never;
+    const rows = [row("a", "pool"), row("b", "role_only")];
+    const ids = (view: string) =>
+      filterPoolRows(rows, poolFiltersSchema.parse({ view }), { userId: "u" }).map(
+        (r: { candidate: { id: string } }) => r.candidate.id,
+      );
+    expect(ids("all")).toEqual(["a", "b"]);
+    expect(ids("role_only")).toEqual(["b"]);
   });
 });
 

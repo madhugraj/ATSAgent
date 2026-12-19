@@ -44,6 +44,12 @@ export type PoolPage = {
   total: number;
   /** Candidates matching the filters. */
   matched: number;
+  /**
+   * Of those, CVs a job portal limits to the role they came for (pool_use
+   * role_only): listed here, but left out of Aditi's counts and every other
+   * role's matching — so the two numbers always reconcile.
+   */
+  roleOnly: number;
   rows: PoolRow[];
   /** Filter options; only on the first page (offset 0), later pages reuse them. */
   options: ReturnType<typeof poolColumnOptions> | null;
@@ -132,6 +138,7 @@ export const poolPage = createServerFn({ method: "POST" })
     return {
       total: rows.length,
       matched: matched.length,
+      roleOnly: matched.filter((r) => r.candidate.pool_use === "role_only").length,
       rows: matched.slice(data.offset, data.offset + data.limit).map(listRow),
       options: data.offset === 0 ? poolColumnOptions(rows) : null,
       search: search
