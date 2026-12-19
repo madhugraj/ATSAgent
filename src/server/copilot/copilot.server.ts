@@ -153,7 +153,7 @@ export const COPILOT_TOOLS: CopilotTool[] = [
   {
     name: "talent_availability",
     description:
-      'How many people in the talent pool fit a role by skill coverage: strong (at least 80% of the skills), partial (50–79%), how many of them are internal, and the best five by name. Counts the whole pool; the title is only a label. Give the must-have skills in the person\'s own words, and minimum/maximum years and location as filters. For the full list, use cv_keyword_search with match "most" (the same people as strong + partial).',
+      'How many people in the talent pool fit a role by skill coverage: strong (at least 80% of the skills), partial (50–79%), how many of them are internal, and the best five by name, each with its candidate page path. Counts the whole pool; the title is only a label. Give the must-have skills in the person\'s own words, and minimum/maximum years and location as filters. For the full list, use cv_keyword_search with match "most" (the same people as strong + partial).',
     input: z.object({
       title: z.string().min(2).max(120),
       skills: z.array(z.string().min(1).max(80)).min(1).max(12),
@@ -315,20 +315,89 @@ export function copilotSystem(base: string, injectionRules: string, scope: Copil
 /** Page names that rightly link to the whole Talent pool. */
 const POOL_PAGE = /^(the )?talent ?pool$|^candidates$/i;
 
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const RECORD_PAGE = new RegExp(`^/(candidates|requisitions)/${UUID}$`, "i");
+
 /**
- * A link to the bare Talent pool whose text names something specific (a
- * candidate, a skill, a count of CVs) opens the pool on that search instead.
+ * Record pages a tool returned this turn: every page, and each one by the
+ * name (candidate) or code (requisition) the tool gave with it. A name two
+ * records share is ambiguous and maps to null, so it is never linked to either.
  */
-export function poolLinks(text: string): string {
-  return text.replace(/\[([^\]\n]{1,80})\]\(\/candidates\/?\)/g, (all, label: string) => {
-    const term = label
-      .replace(/\*\*/g, "")
-      .replace(/^\d+\s+(cvs?|candidates?|people|profiles?)\s+(with|for|in|mentioning)\s+/i, "")
-      .trim();
-    // a bare count ("12 CVs") names no search: keep the page link
-    if (!term || POOL_PAGE.test(term) || /^\d+\s+\w+$/.test(term)) return all;
-    return `[${label}](/candidates?q=${encodeURIComponent(term)})`;
-  });
+export type RecordPages = { pages: Set<string>; byLabel: Map<string, string | null> };
+
+export const recordPages = (): RecordPages => ({ pages: new Set(), byLabel: new Map() });
+
+const pageKey = (label: string) =>
+  label.replace(/\*\*/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+
+function addPage(found: RecordPages, label: unknown, page: string) {
+  found.pages.add(page);
+  if (typeof label !== "string" || !label.trim()) return;
+  const key = pageKey(label);
+  const had = found.byLabel.get(key);
+  found.byLabel.set(key, had === undefined || had === page ? page : null);
+}
+
+/** Collect every `{ name | code, page }` pair in a tool result, at any depth. */
+export function collectRecordPages(out: unknown, found: RecordPages = recordPages()): RecordPages {
+  const seen = new Set<unknown>();
+  const walk = (v: unknown, depth: number) => {
+    if (!v || typeof v !== "object" || depth > 6 || seen.has(v)) return;
+    seen.add(v);
+    if (Array.isArray(v)) {
+      for (const item of v) walk(item, depth + 1);
+      return;
+    }
+    const { page, name, code } = v as { page?: unknown; name?: unknown; code?: unknown };
+    if (typeof page === "string" && RECORD_PAGE.test(page)) {
+      if (page.startsWith("/candidates/")) addPage(found, name, page);
+      else addPage(found, code, page);
+    }
+    for (const child of Object.values(v)) walk(child, depth + 1);
+  };
+  walk(out, 0);
+  return found;
+}
+
+/** The one record page a link label names: exact name or code, else a unique CV number. */
+function pageFor(label: string, found: RecordPages): string | null {
+  const key = pageKey(label);
+  const exact = found.byLabel.get(key);
+  if (exact !== undefined) return exact;
+  const digits = /^\D*?(\d{1,7})$/.exec(key)?.[1];
+  if (!digits) return null;
+  const sameNumber = new RegExp(`(^|\\D)${digits}$`);
+  const hits = new Set<string>();
+  for (const [name, page] of found.byLabel) {
+    if (page?.startsWith("/candidates/") && sameNumber.test(name)) hits.add(page);
+  }
+  return hits.size === 1 ? [...hits][0]! : null;
+}
+
+/**
+ * Point record links at the pages tools returned (Aditi opens only in-app
+ * pages it was given). A link to the Talent pool or requisition list, a pool
+ * search, or a record page no tool returned is re-pointed by its text: a name
+ * or code a tool returned goes to that record's page; a count or the list's
+ * own name keeps the list page; anything else keeps its text without a link,
+ * so nothing invented is clickable. Other app pages are left alone.
+ */
+export function groundLinks(text: string, found: RecordPages = recordPages()): string {
+  return text.replace(
+    /\[([^\]\n]{1,80})\]\((\/(candidates|requisitions)(\/[^\s)?]*)?(\?[^\s)]*)?)\)/g,
+    (all, label: string, href: string, list: string, sub?: string) => {
+      const record = RECORD_PAGE.test(href);
+      const bare = !sub || sub === "/";
+      if (record ? found.pages.has(href) : !bare) return all;
+      const page = pageFor(label, found);
+      if (page) return `[${label}](${page})`;
+      const term = pageKey(label);
+      // the list itself, or a count ("12 CVs with RAN"): the list page is the honest link
+      if (POOL_PAGE.test(term) || term === list || /^\d+\s+\D/.test(term))
+        return `[${label}](/${list})`;
+      return label;
+    },
+  );
 }
 
 /** Prior turns as agent messages, oldest first, starting with the person. */
@@ -336,8 +405,8 @@ export function poolLinks(text: string): string {
  * The chat renders markdown only: turn stray HTML line breaks into a middle
  * dot (keeps table rows on one line) and drop other simple tags.
  */
-export function plainMarkdown(text: string): string {
-  return poolLinks(text)
+export function plainMarkdown(text: string, found?: RecordPages): string {
+  return groundLinks(text, found)
     .replace(/\s*<br\s*\/?>\s*/gi, " · ")
     .replace(/<\/?(?:b|strong|i|em|p|span|div)\b[^>]*>/gi, "")
     .trim();
@@ -369,6 +438,7 @@ export async function runCopilotTurn(input: {
   const system = copilotSystem(input.system, INJECTION_RULES, input.ctx.scope);
   const messages: AgentMessage[] = [...input.history];
   const state: TurnState = { handoff: null };
+  const found = recordPages();
 
   for (let step = 0; step < COPILOT_MAX_STEPS; step++) {
     const last = step === COPILOT_MAX_STEPS - 1;
@@ -384,7 +454,7 @@ export async function runCopilotTurn(input: {
     });
     if (!res.ok) return { answer: "", handoff: null, failed: res.message };
     if (!res.toolCalls.length || last) {
-      const answer = plainMarkdown(res.text);
+      const answer = plainMarkdown(res.text, found);
       if (!answer)
         return {
           answer: "",
@@ -408,6 +478,7 @@ export async function runCopilotTurn(input: {
         const parsed = tool.input.safeParse(call.args ?? {});
         if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.message}`);
         const out = await tool.run(input.ctx, parsed.data as never, state);
+        collectRecordPages(out, found);
         const json = JSON.stringify(out).slice(0, 20_000);
         content = tool.untrusted ? untrusted(call.name, json) : json;
       } catch (e) {

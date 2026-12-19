@@ -431,16 +431,49 @@ describe("copilot answers are plain markdown", () => {
     );
   });
 
-  test("a bare Talent pool link naming something opens that search", async () => {
-    const { poolLinks } = await import("../src/server/copilot/copilot.server");
-    expect(poolLinks("see [MGCV 1156](/candidates)")).toBe(
-      "see [MGCV 1156](/candidates?q=MGCV%201156)",
+  test("record links go only to pages a tool returned", async () => {
+    const { groundLinks, collectRecordPages, plainMarkdown } =
+      await import("../src/server/copilot/copilot.server");
+    const a = "/candidates/afde120a-26f5-46a7-9d24-af75bf4c0d6f";
+    const b = "/candidates/0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d";
+    const r = "/requisitions/5f6e7d8c-9b0a-4c1d-8e2f-3a4b5c6d7e8f";
+    const found = collectRecordPages({
+      profiles: [{ name: "MGCV 1156", page: a }],
+      best: [{ candidateId: "x", name: "Priya Raman", page: b }],
+      requisitions: [{ code: "REQ-42", title: "Data engineer", page: r }],
+    });
+    // a name or CV number a tool returned opens that candidate
+    expect(groundLinks("see [MGCV 1156](/candidates)", found)).toBe(`see [MGCV 1156](${a})`);
+    expect(groundLinks("[**Priya Raman**](/candidates?q=Priya%20Raman)", found)).toBe(
+      `[**Priya Raman**](${b})`,
     );
-    expect(poolLinks("[12 CVs with RAN](/candidates)")).toBe(
-      "[12 CVs with RAN](/candidates?q=RAN)",
+    expect(groundLinks("[1156](/candidates)", found)).toBe(`[1156](${a})`);
+    expect(groundLinks("[REQ-42](/requisitions)", found)).toBe(`[REQ-42](${r})`);
+    // a returned page stays; one no tool returned is re-pointed by its name
+    expect(groundLinks(`[MGCV 1156](${a})`, found)).toBe(`[MGCV 1156](${a})`);
+    expect(groundLinks(`[MGCV 1156](${b.replace("0b1c", "ffff")})`, found)).toBe(
+      `[MGCV 1156](${a})`,
     );
-    expect(poolLinks("open [Talent pool](/candidates)")).toBe("open [Talent pool](/candidates)");
-    expect(poolLinks("[12 CVs](/candidates)")).toBe("[12 CVs](/candidates)");
-    expect(poolLinks("[MGCV 1156](/candidates/abc)")).toBe("[MGCV 1156](/candidates/abc)");
+    // nothing returned for it: the text stays, the link goes
+    expect(groundLinks("[Abhinav](/candidates?q=Abhinav)", found)).toBe("Abhinav");
+    expect(groundLinks(`[Someone](${b.replace("0b1c", "ffff")})`, found)).toBe("Someone");
+    // a count or the list itself keeps the list page; other app pages are untouched
+    expect(groundLinks("[12 CVs with RAN](/candidates?q=RAN)")).toBe(
+      "[12 CVs with RAN](/candidates)",
+    );
+    expect(groundLinks("open [Talent pool](/candidates)")).toBe("open [Talent pool](/candidates)");
+    expect(groundLinks("[Import CVs](/candidates/import)")).toBe(
+      "[Import CVs](/candidates/import)",
+    );
+    expect(groundLinks("[Agent settings](/agents/settings)")).toBe(
+      "[Agent settings](/agents/settings)",
+    );
+    // the same name on two records links to neither
+    const twice = collectRecordPages([
+      { name: "Arun K", page: a },
+      { name: "Arun K", page: b },
+    ]);
+    expect(groundLinks("[Arun K](/candidates)", twice)).toBe("Arun K");
+    expect(plainMarkdown("[MGCV 1156](/candidates)<br>x", found)).toBe(`[MGCV 1156](${a}) · x`);
   });
 });

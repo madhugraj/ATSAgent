@@ -131,5 +131,7 @@ describe("pool skill search", () => {
     expect(b).toEqual(a);
     expect([a.strong, a.partial, a.internal]).toEqual([2, 2, 1]);
     expect(a.best.map((x) => x.coverage)).toEqual(["100%", "100%", "75%", "50%"]);
+    // Aditi links each named candidate to the page the tool returned.
+    for (const x of a.best) expect(x.page).toBe(`/candidates/${x.candidateId}`);
   });
 });

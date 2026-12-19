@@ -88,6 +88,7 @@ export async function talentAvailability(
     best: res.rows.map((m) => ({
       candidateId: m.candidateId,
       name: m.name,
+      page: `/candidates/${m.candidateId}`,
       coverage: `${Math.round(m.coverage * 100)}%`,
       experienceYears: m.experienceYears,
       internal: m.internal,
