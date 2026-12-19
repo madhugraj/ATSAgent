@@ -7,6 +7,7 @@
  * honestly until the Job Posting product answers 200 — the feed-post designer
  * on the requisition page remains the always-available fallback.
  */
+import { yearBandLabel } from "../../lib/year-band";
 import { safeFetch } from "../safe-fetch";
 import type { LinkedinCapability } from "../../lib/linkedin.server";
 import {
@@ -44,7 +45,7 @@ export function listingDescription(
   const lines: string[] = [];
   if (requisition.location) lines.push(`Location: ${requisition.location}`);
   lines.push(
-    `Experience: ${requisition.experienceMin}–${requisition.experienceMax} years`,
+    `Experience: ${yearBandLabel(requisition.experienceMin, requisition.experienceMax)}`,
     "",
     "Must have:",
     ...requisition.mustHaveSkills.map((s) => `• ${s}`),

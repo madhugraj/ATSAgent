@@ -1,3 +1,4 @@
+import { yearBand, yearBandLabel } from "@/lib/year-band";
 import { Link, useRouter } from "@tanstack/react-router";
 import { createFileRoute } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -397,7 +398,7 @@ function Matching() {
   /** The experience band chosen in the pool panel, in years. */
   const expBand = useMemo((): [number, number] => {
     if (expMode === "jd" && requisition)
-      return [requisition.experience_min, requisition.experience_max];
+      return yearBand(requisition.experience_min, requisition.experience_max);
     if (expMode === "custom")
       return [expMin === "" ? 0 : Number(expMin), expMax === "" ? Infinity : Number(expMax)];
     return [0, Infinity];
@@ -1002,7 +1003,7 @@ function Matching() {
             {requisition ? (
               <div className="mt-4 space-y-3 text-sm">
                 <div className="num text-xs text-muted-foreground">
-                  {requisition.experience_min}–{requisition.experience_max} yrs ·{" "}
+                  {yearBandLabel(requisition.experience_min, requisition.experience_max, "yrs")} ·{" "}
                   {requisition.location}
                 </div>
                 <details className="group">
@@ -1088,7 +1089,12 @@ function Matching() {
                     <SelectContent>
                       <SelectItem value="any">Any experience</SelectItem>
                       <SelectItem value="jd">
-                        JD {requisition.experience_min}–{requisition.experience_max} yrs
+                        JD{" "}
+                        {yearBandLabel(
+                          requisition.experience_min,
+                          requisition.experience_max,
+                          "yrs",
+                        )}
                       </SelectItem>
                       <SelectItem value="custom">Custom years</SelectItem>
                     </SelectContent>

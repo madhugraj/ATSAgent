@@ -7,6 +7,7 @@
  * Only what a candidate may see goes out: never the budget, the pay band,
  * the scoring weights or anything from the approval trail.
  */
+import { yearBandLabel } from "../../lib/year-band";
 
 export type DistributableJob = {
   id: string;
@@ -372,7 +373,7 @@ export function packText(job: DistributableJob, applyUrl: string | null): string
     job.title,
     [
       locationLine(job),
-      `${job.experienceMin}–${job.experienceMax} years`,
+      yearBandLabel(job.experienceMin, job.experienceMax),
       `${job.openings} opening${job.openings === 1 ? "" : "s"}`,
     ]
       .filter(Boolean)

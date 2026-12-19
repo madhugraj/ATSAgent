@@ -4,6 +4,7 @@
  * whatever comes back onto the shared career ladder so the UI always renders
  * the full table.
  */
+import { yearBandLabel } from "./year-band";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
@@ -77,7 +78,7 @@ function buildPrompt(input: BenchmarkResearchInput) {
 
 Role: ${input.title}
 Location: ${input.location?.trim() || "not specified — use the national market"}
-Experience required: ${input.experienceMin}–${input.experienceMax} years
+Experience required: ${yearBandLabel(input.experienceMin, input.experienceMax)}
 Currency: ${input.currency} per year (annual gross CTC — fixed pay plus typical variable)
 
 Use web search to consult public salary sources (e.g. Glassdoor, AmbitionBox, Payscale, LinkedIn, Levels.fyi, recruiting-firm salary guides). Prefer data from the last 12–18 months, and adjust for the location's market when sources report a different city.

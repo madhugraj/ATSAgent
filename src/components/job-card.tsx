@@ -1,3 +1,4 @@
+import { yearBandLabel } from "@/lib/year-band";
 import { useEffect, useRef } from "react";
 import { Download } from "lucide-react";
 
@@ -329,7 +330,7 @@ export function JobCard({
               : zone.slot === "org"
                 ? orgName
                 : zone.slot === "experience"
-                  ? `${experienceMin}–${experienceMax} yrs${openings > 1 ? ` · ${openings} openings` : ""}`
+                  ? `${yearBandLabel(experienceMin, experienceMax, "yrs")}${openings > 1 ? ` · ${openings} openings` : ""}`
                   : zone.slot === "location"
                     ? (location ?? "").trim()
                     : zone.slot === "contact"
@@ -386,7 +387,7 @@ export function JobCard({
       const meta =
         [
           location || null,
-          `${experienceMin}–${experienceMax} yrs`,
+          yearBandLabel(experienceMin, experienceMax, "yrs"),
           openings > 1 ? `${openings} openings` : null,
         ]
           .filter(Boolean)

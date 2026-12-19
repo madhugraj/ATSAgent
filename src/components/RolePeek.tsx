@@ -1,3 +1,4 @@
+import { yearBandLabel } from "@/lib/year-band";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, FileText } from "lucide-react";
 
@@ -52,7 +53,10 @@ export function RolePeek({ requisition }: { requisition: Requisition }) {
         </DialogHeader>
 
         <div className="grid gap-3 sm:grid-cols-3">
-          <Fact label="Experience" value={`${r.experience_min}–${r.experience_max} yrs`} />
+          <Fact
+            label="Experience"
+            value={yearBandLabel(r.experience_min, r.experience_max, "yrs")}
+          />
           <Fact
             label="Budget"
             value={

@@ -1,3 +1,4 @@
+import { yearBand } from "@/lib/year-band";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -166,7 +167,8 @@ export function MarketBenchmark({
             <TableBody>
               {(shown.payload?.levels ?? []).map((level) => {
                 const overlaps =
-                  level.expBand.min <= experienceMax && level.expBand.max >= experienceMin;
+                  level.expBand.min <= yearBand(experienceMin, experienceMax)[1] &&
+                  level.expBand.max >= experienceMin;
                 const usable = level.median > 0 && !running;
                 return (
                   <TableRow
