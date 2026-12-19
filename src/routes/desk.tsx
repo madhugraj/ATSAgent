@@ -1,3 +1,4 @@
+import { yearBandLabel } from "@/lib/year-band";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
@@ -996,7 +997,16 @@ function RequisitionApprovalCard({
       ["Type", str(q["req_type"]).replace(/_/g, " ")],
       ["Openings", str(q["openings"])],
       ["Location", [str(q["location"]), str(q["work_mode"])].filter(Boolean).join(" · ")],
-      ["Experience", `${str(q["experience_min"])}–${str(q["experience_max"])} yrs`],
+      [
+        "Experience",
+        str(q["experience_min"]) === ""
+          ? "—"
+          : yearBandLabel(
+              Number(q["experience_min"]) || 0,
+              Number(q["experience_max"]) || 0,
+              "yrs",
+            ),
+      ],
       [
         "CTC band",
         payHidden(q)

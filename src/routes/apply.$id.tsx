@@ -1,3 +1,4 @@
+import { yearBandLabel } from "@/lib/year-band";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { CheckCircle2, Loader2, MapPin, Upload } from "lucide-react";
@@ -139,9 +140,7 @@ function ApplyPage() {
                   <MapPin className="size-4" /> {j.location}
                 </span>
               ) : null}
-              <span>
-                {j.experienceMin}–{j.experienceMax} years experience
-              </span>
+              <span>{yearBandLabel(j.experienceMin, j.experienceMax)} experience</span>
               <span>
                 {j.openings} opening{j.openings === 1 ? "" : "s"}
               </span>

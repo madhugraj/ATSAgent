@@ -5,6 +5,7 @@
  * to the role's own hiring manager). Nothing here changes the role: the brief
  * and its interview-plan changes apply only when a person approves.
  */
+import { yearBandLabel } from "@/lib/year-band";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 
@@ -56,7 +57,7 @@ export function registerExpertTools(): void {
         status: r.status,
         location: r.location,
         workMode: r.workMode,
-        experience: `${r.experienceMin}–${r.experienceMax} years`,
+        experience: yearBandLabel(r.experienceMin, r.experienceMax),
         mustHaveSkills: r.mustHaveSkills,
         goodToHaveSkills: r.goodToHaveSkills,
         responsibilities: r.responsibilities,

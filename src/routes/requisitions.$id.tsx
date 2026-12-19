@@ -1,3 +1,4 @@
+import { yearBandLabel } from "@/lib/year-band";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { jdIncompleteReason } from "@/lib/jd-quality";
 import { requireRouteCapability } from "@/lib/route-guard";
@@ -801,7 +802,7 @@ function RequisitionDetail() {
       <PageHeader
         eyebrow={r.code}
         title={r.title}
-        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${r.experience_min}–${r.experience_max} yrs · ${payHidden(r) ? PAY_HIDDEN_NOTE : budgetLabel(r, (n) => money(n, (r as { pay_currency?: string }).pay_currency)).replace(/^Not set$/, "Budget not set")}`}
+        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${yearBandLabel(r.experience_min, r.experience_max, "yrs")} · ${payHidden(r) ? PAY_HIDDEN_NOTE : budgetLabel(r, (n) => money(n, (r as { pay_currency?: string }).pay_currency)).replace(/^Not set$/, "Budget not set")}`}
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={r.status} />

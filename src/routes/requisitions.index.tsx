@@ -1,3 +1,4 @@
+import { yearBandLabel } from "@/lib/year-band";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -918,7 +919,7 @@ function Requisitions() {
                     <div>
                       <dt className="text-xs text-muted-foreground">Experience</dt>
                       <dd className="font-semibold">
-                        {r.experience_min}–{r.experience_max} yrs
+                        {yearBandLabel(r.experience_min, r.experience_max, "yrs")}
                       </dd>
                     </div>
                     <div>

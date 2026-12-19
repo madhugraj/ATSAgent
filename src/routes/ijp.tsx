@@ -1,3 +1,4 @@
+import { yearBandLabel } from "@/lib/year-band";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -149,8 +150,8 @@ function Ijp() {
                     <p className="num text-xs text-muted-foreground">{r.code}</p>
                     <h3 className="truncate font-semibold">{r.title}</h3>
                     <p className="num text-xs text-muted-foreground">
-                      {dept?.name ?? "Unassigned"} · {r.location ?? "—"} · {r.experience_min}–
-                      {r.experience_max} yrs ·{" "}
+                      {dept?.name ?? "Unassigned"} · {r.location ?? "—"} ·{" "}
+                      {yearBandLabel(r.experience_min, r.experience_max, "yrs")} ·{" "}
                       {payHidden(r)
                         ? PAY_HIDDEN_NOTE
                         : budgetLabel(r, (n) =>

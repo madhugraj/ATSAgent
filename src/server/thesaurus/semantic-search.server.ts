@@ -22,7 +22,7 @@ import { normTerm } from "@/lib/term-norm";
 import { db } from "../db";
 import { log } from "../log";
 import { MEANING } from "./meaning.server";
-import { resolveText, rowsOf } from "./thesaurus.server";
+import { resolveTyped, rowsOf } from "./thesaurus.server";
 
 /**
  * Similarity bars: the bar the concept index links CV terms to concepts at
@@ -114,7 +114,7 @@ export async function semanticMatch(orgId: string, text: string): Promise<Semant
   };
   if (asked.length < 2) return out;
   try {
-    const named = await resolveText(orgId, asked);
+    const named = await resolveTyped(orgId, asked);
     if (named) {
       out.named = named.label;
       for (const id of named.concepts) out.concepts.push({ id, label: named.label, similarity: 1 });

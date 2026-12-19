@@ -3,6 +3,7 @@
  * Used to suggest who to pull into a requisition BEFORE spending AI calls;
  * the real scoring still runs through the AI matching pipeline.
  */
+import { inYearBand } from "@/lib/year-band";
 import type { Candidate, Requisition } from "@/lib/data";
 
 /** Words as skills are written: c++, c#, .net and node.js stay whole. */
@@ -76,7 +77,7 @@ export function rankPool(
       const goodPart = good.length ? (goodHits.length / good.length) * 15 : 10;
 
       const years = Number(c.experience_years) || 0;
-      const experienceOk = years >= req.experience_min && years <= req.experience_max;
+      const experienceOk = inYearBand(years, req.experience_min, req.experience_max);
       const expPart = experienceOk
         ? 15
         : years < req.experience_min
