@@ -776,6 +776,27 @@ export async function resolveRequirements(
 }
 
 /** The concept a search word or phrase names, with its search terms (for search and the copilot). */
+/**
+ * The concept a person typed: as written, else — for a short word typed
+ * without capitals ("noc", "Lte", "5g") — through its capitals, because the
+ * glossary often knows an abbreviation only as a case-sensitive label. The
+ * abbreviation still matches CVs as written, so "ran" in a sentence is never
+ * Radio Access Network; only what a person types reads past the case. Used by
+ * Aditi's counts (expandKeyword) and the talent pool box (semantic-search).
+ */
+export async function resolveTyped(
+  orgId: string,
+  text: string,
+): Promise<(Resolved & { label: string }) | null> {
+  const k = text.trim();
+  return (
+    (await resolveText(orgId, k)) ??
+    (/^[a-z0-9][a-z0-9&/-]{1,4}$/i.test(k) && /[a-z]/.test(k)
+      ? await resolveText(orgId, k.toUpperCase())
+      : null)
+  );
+}
+
 export async function resolveText(
   orgId: string,
   text: string,
@@ -1763,7 +1784,7 @@ export async function expandKeyword(orgId: string, keyword: string): Promise<Key
     ? { asked: k, concept: null, exact: [k], texts: [] }
     : { asked: k, concept: null, exact: [], texts: [k] };
   try {
-    const r = await resolveText(orgId, k);
+    const r = await resolveTyped(orgId, k);
     if (!r) return own;
     return {
       asked: k,

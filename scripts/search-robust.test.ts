@@ -221,7 +221,27 @@ beforeAll(async () => {
       cv("Sean O’Brien", "Read O’Reilly books on Go.", ["Go"]),
       cv("Kavya Pool", "Kotlin services on Android.", ["Kotlin"]),
       { ...cv("Rohan Portal", "Kotlin backend at a bank.", ["Kotlin"]), poolUse: "role_only" },
+      cv("Nora Shift", "NOC shift lead: alarms and tickets.", ["Monitoring"]),
+      cv("Omar Centre", "Analyst in the Network Operations Centre.", ["Telecom"]),
     ] as never);
+});
+
+beforeAll(async () => {
+  // The glossary knows NOC only as a case-sensitive abbreviation.
+  const [c] = await db
+    .insert(S.thesaurusConcepts)
+    .values({ label: "Network Operations Centre", orgId } as never)
+    .returning();
+  await db.insert(S.thesaurusLabels).values(
+    [
+      { text: "NOC", textNorm: "noc", caseSensitive: true },
+      {
+        text: "Network Operations Centre",
+        textNorm: "network operations centre",
+        caseSensitive: false,
+      },
+    ].map((l) => ({ ...l, conceptId: c!.id, orgId, trust: "approved", source: "person" })) as never,
+  );
 });
 
 afterAll(async () => {
@@ -247,6 +267,11 @@ describe("Aditi keyword counts on real rows", () => {
   test("c++ and .net are found as whole words", async () => {
     expect(await countFor("c++")).toEqual(["Ravi Kumar"]);
     expect(await countFor(".net")).toEqual(["Anita Rao"]);
+  });
+  test("a short word typed in lower case finds its abbreviation", async () => {
+    const both = ["Nora Shift", "Omar Centre"];
+    expect(await countFor("NOC")).toEqual(both);
+    for (const q of ["noc", "Noc", '"noc"']) expect(await countFor(q)).toEqual(both);
   });
   test("a keyword of quote marks alone matches no one", async () => {
     for (const q of ['"', '""', "''", "“”"]) expect(await countFor(q)).toEqual([]);
