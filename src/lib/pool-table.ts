@@ -242,15 +242,25 @@ export type TextMode = "semantic" | "boolean";
 export function wordsOf(text: string): string[] {
   const out: string[] = [];
   let cur = "";
-  for (const ch of text.toLowerCase()) {
+  // c++, c#, .net and node.js stay one word; a sentence's full stop does not
+  // join the word ("Pune." is "pune").
+  const push = () => {
+    const w = cur.replace(/\.+$/, "");
+    if (w && w !== "+" && w !== "#") out.push(w);
+    cur = "";
+  };
+  const s = text.toLowerCase();
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
     const letter = ch.toUpperCase() !== ch.toLowerCase() || (ch >= "0" && ch <= "9");
+    const next = s[i + 1] ?? "";
+    const nextLetter = next.toUpperCase() !== next.toLowerCase() || (next >= "0" && next <= "9");
     if (letter) cur += ch;
-    else if (cur) {
-      out.push(cur);
-      cur = "";
-    }
+    else if ((ch === "+" || ch === "#") && cur) cur += ch;
+    else if (ch === "." && nextLetter) cur += ch;
+    else push();
   }
-  if (cur) out.push(cur);
+  push();
   return out;
 }
 
@@ -260,6 +270,15 @@ export function hasWords(text: string | null | undefined, query: string[]): bool
   const w = wordsOf(text);
   for (let i = 0; i + query.length <= w.length; i++)
     if (query.every((q, j) => w[i + j] === q)) return true;
+  return false;
+}
+
+/** Every query word starts some word of the name, in order ("sri ra" → Srinivas Rao). */
+export function namePrefix(name: string | null | undefined, query: string[]): boolean {
+  if (!name || !query.length) return false;
+  const w = wordsOf(name);
+  for (let i = 0; i + query.length <= w.length; i++)
+    if (query.every((q, j) => w[i + j]!.startsWith(q))) return true;
   return false;
 }
 
@@ -286,6 +305,12 @@ export function filterPoolRows(
   // skills were read by thesaurus and meaning on the server.
   const fieldWords = (c: PoolCandidate) =>
     hasWords(c.full_name, qWords) ||
+    // The start of a name ("Sri" for Srinivas) still finds the person when a
+    // CV elsewhere has the word "Sri" and the search ran by meaning.
+    namePrefix(c.full_name, qWords) ||
+    // A skill on the profile counts even before the CV has been read into the
+    // search index (a manual add, an extraction still queued), as Aditi counts it.
+    (c.skills ?? []).some((s) => hasWords(s, qWords)) ||
     hasWords(c.current_employer, qWords) ||
     hasWords(c.location, qWords) ||
     hasWords(c.education, qWords) ||

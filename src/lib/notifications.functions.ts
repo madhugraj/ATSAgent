@@ -1,4 +1,4 @@
-import { and, asc, eq, ilike, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 
 import { isPanelOnly, type AppRole, requireIdentityInOrg } from "./auth.middleware";
@@ -19,6 +19,7 @@ import {
   requisitions,
   userRoles,
 } from "@db/schema";
+import { sameEmail } from "../server/same-email";
 
 /**
  * Action inbox for the signed-in user. Everything here is derived live from the
@@ -88,7 +89,7 @@ export const myNotifications = createServerFn({ method: "GET" })
       const [isSuper] = await db
         .select({ id: platformAdmins.id })
         .from(platformAdmins)
-        .where(ilike(platformAdmins.email, email))
+        .where(sameEmail(platformAdmins.email, email))
         .limit(1);
       if (isSuper) {
         const pending = await db

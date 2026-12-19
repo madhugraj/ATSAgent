@@ -28,7 +28,12 @@ We credit reporters in release notes on request.
   account menu hides the option and the change/reset endpoints refuse it.
 - Authorization contract: every tenant-scoped server function uses `requireOrg`, `requireRole`,
   `requireOrgOwner` or `requirePlatformAdmin`, and every query carries an explicit `orgId`
-  predicate. Server middleware and query scope are the mandatory tenant boundary. Row-level
+  predicate.
+- Identity lookups are exact: platform-admin, member, careers-address and inbound-inbox lookups
+  compare `lower(column) = lower(value)` (`sameEmail`, src/server/same-email.ts), never
+  `ilike(column, value)`, so an `_` or `%` in an address cannot match someone else's address or
+  another organisation's inbox. User search text inside ILIKE is escaped (`escapeLike`,
+  src/lib/search-text.ts). Server middleware and query scope are the mandatory tenant boundary. Row-level
   security is being added as a fail-closed backstop (`docs/security/rls-design.md`): the tenant
   middleware runs each handler inside `withOrg` (`src/server/org-scope.ts`), and every statement
   then runs in a short transaction that sets the transaction-local `app.org_id`. Database roles

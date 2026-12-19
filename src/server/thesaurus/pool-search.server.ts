@@ -20,6 +20,7 @@ import {
   hasNot,
   isBooleanQuery,
   parseSearchQuery,
+  poolQueryText,
   searchTerms,
 } from "@/lib/search-query";
 import { db } from "../db";
@@ -74,13 +75,49 @@ function noticesOf(parts: Iterable<SearchPart>, boolean = false): SearchNotice[]
   return NOTICE_ORDER.filter((n) => set.has(n));
 }
 
+/** Relevance of a CV found only by the word itself (below any meaning match). */
+const WORD_ONLY_RELEVANCE = 0.5;
+
+/**
+ * Add the people whose CV text or profile skills contain the phrase as whole
+ * words — the same test Aditi's counts use (keywordSql) — so a CV the search
+ * index has not read yet (extraction queued or failed, a manual add) is still
+ * found, and the pool page and Aditi agree on who mentions a word.
+ */
+async function withWordHits(
+  orgId: string,
+  phrase: string,
+  relevance: Map<string, number>,
+): Promise<Map<string, number>> {
+  const { keywordSql, typedAbbreviation } = await import("./thesaurus.server");
+  const k = typedAbbreviation(phrase)
+    ? { asked: phrase, concept: null, exact: [phrase], texts: [] }
+    : { asked: phrase, concept: null, exact: [], texts: [phrase] };
+  let rows: { id: string }[];
+  try {
+    rows = await db
+      .select({ id: candidates.id })
+      .from(candidates)
+      .where(and(eq(candidates.orgId, orgId), isNull(candidates.mergedIntoId), keywordSql(k)));
+  } catch (e) {
+    // The word scan is extra recall: when it fails, the meaning hits stand.
+    log.warn("pool_search.word_hits_failed", { org_id: orgId, error: e as Error });
+    return relevance;
+  }
+  if (!rows.length) return relevance;
+  const out = new Map(relevance);
+  for (const { id } of rows) if (!out.has(id)) out.set(id, WORD_ONLY_RELEVANCE);
+  return out;
+}
+
 /**
  * Read the search box. Undefined when there is nothing to search (fewer than
  * two characters, or a boolean query with no phrase). Never throws: a failure
  * comes back as an empty result with the "search_failed" notice.
  */
 export async function poolSearch(orgId: string, q: string): Promise<PoolSearch | undefined> {
-  const text = q.trim();
+  // `"java"`, “java” and `java ` search like `java` (src/lib/search-text.ts).
+  const text = poolQueryText(q);
   if (text.length < 2) return undefined;
   const failed = (mode: PoolSearch["mode"], phrases: number): PoolSearch => ({
     mode,
@@ -93,10 +130,11 @@ export async function poolSearch(orgId: string, q: string): Promise<PoolSearch |
     const { semanticMatch } = await import("./semantic-search.server");
     if (!isBooleanQuery(text)) {
       const m = await semanticMatch(orgId, text);
+      const relevance = await withWordHits(orgId, text, m.relevance);
       return {
         mode: "semantic",
-        ids: m.candidateIds,
-        relevance: m.relevance,
+        ids: new Set([...m.candidateIds, ...relevance.keys()]),
+        relevance,
         notices: noticesOf(m.unavailable),
         phrases: 1,
       };
@@ -111,7 +149,7 @@ export async function poolSearch(orgId: string, q: string): Promise<PoolSearch |
       while (next < terms.length) {
         const t = terms[next++]!;
         const m = await semanticMatch(orgId, t);
-        hits.set(t, m.relevance);
+        hits.set(t, await withWordHits(orgId, t, m.relevance));
         for (const p of m.unavailable) parts.add(p);
       }
     };

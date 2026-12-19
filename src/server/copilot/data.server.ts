@@ -41,6 +41,7 @@ import {
   type MarketSignal,
 } from "@/lib/demand-outlook";
 import { loadOntology } from "../org-ontology.server";
+import { escapeLike, plainSearch } from "@/lib/search-text";
 
 export type CopilotCtx = {
   orgId: string;
@@ -168,8 +169,10 @@ export async function findRequisitions(
 ) {
   const where = [reqScope(ctx)];
   if (i.status) where.push(sql`${requisitions.status}::text = ${i.status}`);
-  if (i.query) {
-    const like = `%${i.query.replace(/[%_\\]/g, "\\$&")}%`;
+  // `"java "`, “Java” read as Java (src/lib/search-text.ts).
+  const query = plainSearch(i.query);
+  if (query) {
+    const like = `%${escapeLike(query)}%`;
     where.push(
       or(
         sql`${requisitions.title} ilike ${like}`,
@@ -777,7 +780,7 @@ export async function rankedShortlist(
     .where(and(reqScope(ctx), sql`lower(${requisitions.code}) = lower(${input.code.trim()})`))
     .limit(1);
   if (!r) return { found: false, note: "No requisition with that code that this person can see." };
-  const { loadShortlist } = await import("@/lib/shortlist.functions");
+  const { loadShortlist } = await import("@/lib/shortlist.server");
   const out = await loadShortlist(ctx.orgId, r.id, input.decision ?? "all", input.limit ?? 10);
   if (!out.run)
     return {

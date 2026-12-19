@@ -4,8 +4,10 @@
  *
  * Email rules (v1):
  *  - only shortlisted / l1 / l2 / l3 send a stage email
- *  - AI transitions only email on shortlisted (ai_screened reads as an
- *    automated rejection and stays silent)
+ *  - AI transitions never email the candidate: a scoring run's auto-shortlist
+ *    (or ai_screened, which reads as an automated rejection) stays silent until
+ *    a person moves the candidate on, so nobody is told "you stood out" by a
+ *    machine with no one having looked
  *  - interview_scheduled transitions stay silent (the invite email covers them)
  */
 import { eq, inArray } from "drizzle-orm";
@@ -129,7 +131,7 @@ export async function recordStageTransitions(inputs: RecordStageTransitionInput[
       if (!eventId) return false;
       if (!STAGE_EMAIL_COPY[input.toStage]) return false;
       if (input.fromStage && input.fromStage === input.toStage) return false;
-      if (input.source === "ai" && input.toStage !== "shortlisted") return false;
+      if (input.source === "ai") return false;
       if (input.cause === "interview_scheduled") return false;
       return true;
     });

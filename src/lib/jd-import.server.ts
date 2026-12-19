@@ -482,6 +482,11 @@ export async function createFromProfile(
 
   const { createRequisitionCore, saveJobDescriptionCore } = await import("./requisitions.server");
   const location = [p.location.city, p.location.country].filter(Boolean).join(", ");
+  // Pay the JD states in the organisation's currency becomes the role's band,
+  // so the "expected pay above the band" check works for imported roles too.
+  const { requisitionBandFromJd } = await import("./jd-requirements");
+  const { orgCurrency } = await import("../server/org-currency");
+  const band = requisitionBandFromJd(p.pay, await orgCurrency(actor.orgId));
   const { id: requisitionId, code } = await createRequisitionCore(
     actor,
     {
@@ -492,8 +497,8 @@ export async function createFromProfile(
       experienceMin: Math.round(p.experienceYears?.min ?? 0),
       experienceMax: Math.round(p.experienceYears?.max ?? 0),
       budgetCtc: 0,
-      ctcBandMin: null,
-      ctcBandMax: null,
+      ctcBandMin: band?.ctcBandMin ?? null,
+      ctcBandMax: band?.ctcBandMax ?? null,
       maxNoticePeriodDays: null,
       workAuthorizationRequired: p.rightToWork,
       hiringManager: null,
@@ -509,7 +514,11 @@ export async function createFromProfile(
     },
     "pending_dh",
     // Bulk import decides duplicates itself (Duplicate / Variant / Distinct).
-    { autoApprove, externalJobCode: p.jobCode, allowSameTitle: true },
+    {
+      autoApprove,
+      externalJobCode: p.jobCode,
+      allowSameTitle: true,
+    },
   );
   const jd = await saveJobDescriptionCore(
     actor,

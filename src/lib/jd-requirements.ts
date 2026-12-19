@@ -438,3 +438,47 @@ export function titleSimilarity(a: string, b: string): number {
 export const PASTED_JD_FILE = "pasted.txt";
 /** The most JD text one import takes (the import server function's limit). */
 export const JD_TEXT_MAX = 200_000;
+
+/** An annual figure below this is not a full annual amount (e.g. "12–18 LPA" read as 12 and 18). */
+const MIN_ANNUAL_PAY = 10_000;
+/** Above this a figure is junk (and would not fit the band column). */
+const MAX_ANNUAL_PAY = 1_000_000_000;
+
+/**
+ * The pay band an imported JD's stated pay gives its requisition: a range as
+ * is, "up to" as a ceiling, an exact figure as both ends. Only when the JD
+ * shows its currency and it is the organisation's (all requisition pay is in
+ * the organisation's currency, and pay is never defaulted), states the pay
+ * per year (every place that compares a band reads it as annual CTC), and the
+ * figures are whole annual amounts. Otherwise nothing: the stated pay stays on
+ * the requirement profile and the band is left for a person. The budget is
+ * left for the approver.
+ */
+export function requisitionBandFromJd(
+  pay: Pay,
+  orgCurrency: string,
+): { ctcBandMin: number; ctcBandMax: number } | null {
+  if (pay.status !== "known" || !pay.currency) return null;
+  if (pay.currency.toUpperCase() !== orgCurrency.toUpperCase()) return null;
+  if (pay.period !== "year") return null;
+  const pos = (n: number | null) =>
+    n != null && Number.isFinite(n) && n >= MIN_ANNUAL_PAY && n <= MAX_ANNUAL_PAY ? n : null;
+  const given = [pay.min, pay.max, pay.exact].filter((n) => n != null);
+  // One figure out of range (lakh units, a typo) means none of them is trusted.
+  if (given.some((n) => pos(n) == null)) return null;
+  let lo: number | null;
+  let hi: number | null;
+  if (pay.bound === "exact" || (pos(pay.exact) && !pos(pay.min) && !pos(pay.max))) {
+    lo = hi = pos(pay.exact) ?? pos(pay.max) ?? pos(pay.min);
+  } else if (pay.bound === "up_to") {
+    lo = null;
+    hi = pos(pay.max) ?? pos(pay.exact) ?? pos(pay.min);
+  } else {
+    lo = pos(pay.min);
+    hi = pos(pay.max);
+  }
+  if (lo != null && hi != null && lo > hi) [lo, hi] = [hi, lo];
+  // A band needs a ceiling; "from X" alone is not one.
+  if (hi == null) return null;
+  return { ctcBandMin: lo ?? 0, ctcBandMax: hi };
+}

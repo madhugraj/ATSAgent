@@ -94,6 +94,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { matchesSearch } from "@/lib/search-text";
 
 export const Route = createFileRoute("/requisitions/$id")({
   beforeLoad: requireRouteCapability,
@@ -319,12 +320,7 @@ function RequisitionDetail() {
   const poolRanked = rankPool(
     (cands.data ?? []).filter((c) => {
       if (inPipeline.has(c.id)) return false;
-      const q = poolSearch.trim().toLowerCase();
-      if (!q) return true;
-      return [c.full_name, c.location ?? "", (c.skills ?? []).join(" ")]
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
+      return matchesSearch(poolSearch, [c.full_name, c.location, ...(c.skills ?? [])]);
     }),
     r,
   ).slice(0, 60);

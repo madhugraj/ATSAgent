@@ -7,11 +7,12 @@
  * the attached CV is parsed straight into the talent pool. HR configures nothing.
  */
 import { channelForSender } from "./job-channels";
-import { and, desc, eq, ilike, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { db } from "../server/db";
 import { inboxMessages, organizations, requisitions } from "@db/schema";
 import { ingestCandidate, parseCv } from "./intake.server";
+import { sameEmail } from "../server/same-email";
 
 export const INBOX_DOMAIN = process.env["INBOUND_EMAIL_DOMAIN"] ?? "careers.atsiq.yavar.ai";
 
@@ -154,7 +155,7 @@ export async function receiveMail(mail: InboundMail): Promise<InboundResult> {
     const [row] = await db
       .select({ id: organizations.id, status: organizations.status })
       .from(organizations)
-      .where(ilike(organizations.inboxSlug, slug))
+      .where(sameEmail(organizations.inboxSlug, slug))
       .limit(1);
     org = row ?? null;
   }

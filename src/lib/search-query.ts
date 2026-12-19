@@ -8,6 +8,8 @@
  * after a phrase reads as AND NOT. Pure, character by character: the server reads each phrase by
  * thesaurus and meaning (src/server/thesaurus/semantic-search.server.ts).
  */
+import { normaliseSearch, plainSearch } from "./search-text";
+
 export type SearchNode =
   | { kind: "term"; text: string }
   | { kind: "not"; node: SearchNode }
@@ -193,4 +195,15 @@ export function hasNot(n: SearchNode): boolean {
   if (n.kind === "term") return false;
   if (n.kind === "not") return true;
   return n.nodes.some(hasNot);
+}
+
+/**
+ * The search box text as the pool reads it: curly quotes and odd spaces
+ * normalised; a plain search (no AND / OR / NOT or brackets) also loses its
+ * quote marks, so `"java"` searches like `java`. A boolean search keeps them:
+ * there "quoted text" is one phrase.
+ */
+export function poolQueryText(q: string | null | undefined): string {
+  const n = normaliseSearch(q);
+  return isBooleanQuery(n) ? n : plainSearch(n);
 }

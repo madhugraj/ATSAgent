@@ -26,7 +26,9 @@ import { and, eq, sql } from "drizzle-orm";
 
 const { db } = await import("../src/server/db");
 const S = await import("../drizzle/schema");
-const { scoreAndSaveRow, persistMatchCore } = await import("../src/lib/match-persist.server");
+const { scoreAndSaveRow, persistMatchCore, applicationSubject, withApplicationSubject } =
+  await import("../src/lib/match-persist.server");
+const { currentAiSubject } = await import("../src/server/agents/context");
 const { persistDataFor } = await import("../src/lib/match-persist");
 const { scoringInProgressFor } = await import("../src/lib/scoring-lease.server");
 const { addApplicationsCore, CLOSED_ROLE_ADD_MESSAGE } = await import("../src/lib/pipeline.server");
@@ -321,5 +323,35 @@ describe("a closed role takes no new candidates (TC-44)", () => {
       .from(S.applications)
       .where(eq(S.applications.requisitionId, closedReqId));
     expect(rows.length).toBe(0);
+  });
+});
+
+describe("matching-page AI cost is attributed to the role and candidate", () => {
+  test("the scoring call sees the application's role and candidate as its subject", async () => {
+    const subject = await applicationSubject(orgId, appId, reqId);
+    expect(subject).toEqual({ applicationId: appId, requisitionId: reqId, candidateId: candId });
+    let seen: unknown = null;
+    await withApplicationSubject(subject, () =>
+      scoreAndSaveRow(orgId, appId, inputs("Java 9 years attribution"), async () => {
+        seen = currentAiSubject();
+        return wire(61);
+      }),
+    );
+    expect(seen).toMatchObject({ applicationId: appId, requisitionId: reqId, candidateId: candId });
+    // Outside the scope nothing is attributed.
+    expect(currentAiSubject()).toBeUndefined();
+  });
+
+  test("another organisation's or another role's application is refused", async () => {
+    await expect(applicationSubject(otherOrgId, appId)).rejects.toThrow("Application not found");
+    await expect(applicationSubject(orgId, appId, closedReqId)).rejects.toThrow(
+      "Application not found",
+    );
+  });
+
+  test("both matching-page scoring paths run inside the subject", () => {
+    const src = readFileSync("src/lib/matching.functions.ts", "utf8");
+    expect(src.match(/withApplicationSubject\(subject, \(\) =>/g)?.length).toBe(2);
+    expect(src).not.toContain("assertApplicationInOrg");
   });
 });

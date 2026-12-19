@@ -1,4 +1,4 @@
-import { and, eq, ilike, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { z } from "zod";
 
@@ -42,6 +42,7 @@ import {
   applyWorkflowProfileCore,
   providedSettings,
 } from "./workflow-profile.functions";
+import { sameEmail } from "../server/same-email";
 
 /**
  * Platform (product owner) layer. A super user is anyone whose email address is on the
@@ -102,7 +103,7 @@ export const platformState = createServerFn({ method: "GET" })
     const [existing] = await db
       .select({ id: platformAdmins.id })
       .from(platformAdmins)
-      .where(ilike(platformAdmins.email, email))
+      .where(sameEmail(platformAdmins.email, email))
       .limit(1);
     return {
       isSuperUser: Boolean(existing),
@@ -430,7 +431,7 @@ const purgeOrphanAccounts = createServerOnlyFn(async function purgeOrphanAccount
       const [isSuper] = await db
         .select({ id: platformAdmins.id })
         .from(platformAdmins)
-        .where(ilike(platformAdmins.email, email))
+        .where(sameEmail(platformAdmins.email, email))
         .limit(1);
       if (isSuper) continue; // never delete a product owner's own login
     }

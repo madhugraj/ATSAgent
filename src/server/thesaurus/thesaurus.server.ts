@@ -29,6 +29,7 @@ import { normTerm } from "@/lib/term-norm";
 import { minePairs, spellsAbbreviation } from "@/lib/thesaurus-pairs";
 import { db } from "../db";
 import { log } from "../log";
+import { plainSearch } from "../../lib/search-text";
 
 /** A pair seen in at least this many documents is trusted for matching. */
 export const PAIR_TRUST_DOCS = 3;
@@ -55,6 +56,24 @@ const ABBR = /^[A-Z][A-Za-z0-9&/-]{1,7}$/;
  */
 export function isAbbreviation(s: string): boolean {
   return ABBR.test(s) && s.replace(/[^A-Z]/g, "").length >= 2 && !/[a-z]/.test(s.replace(/s$/, ""));
+}
+
+/**
+ * Short words that are also initialisms, matched as written when typed in
+ * capitals (REST is not "the rest", LEAN not "lean").
+ */
+const CAPS_WORDS = new Set(["REST", "LEAN", "SAFE", "SOAP", "CORE", "BASE", "SPARK"]);
+
+/**
+ * A keyword someone typed, read as an initialism (matched exactly as written)
+ * only when it is short (2–3 capitals: IT, SAP, RAN, AWS) or a known
+ * word-like initialism. A longer word typed in capitals (JAVA, KAFKA, PYTHON)
+ * is the ordinary name in loud letters and matches in any case.
+ */
+export function typedAbbreviation(s: string): boolean {
+  if (!isAbbreviation(s)) return false;
+  const letters = s.replace(/s$/, "").replace(/[^A-Za-z]/g, "");
+  return letters.length <= 3 || /[0-9&/-]/.test(s) || CAPS_WORDS.has(s.toUpperCase());
 }
 
 /* ---------------------------------------------------------------- writes */
@@ -1738,8 +1757,9 @@ export type Keyword = {
  * thesaurus does not know it. Abbreviations always match as written.
  */
 export async function expandKeyword(orgId: string, keyword: string): Promise<Keyword> {
-  const k = keyword.trim();
-  const own: Keyword = isAbbreviation(k)
+  // `"java"`, “java” and `java ` are the keyword java (src/lib/search-text.ts).
+  const k = plainSearch(keyword);
+  const own: Keyword = typedAbbreviation(k)
     ? { asked: k, concept: null, exact: [k], texts: [] }
     : { asked: k, concept: null, exact: [], texts: [k] };
   try {
@@ -1761,6 +1781,14 @@ export async function expandKeyword(orgId: string, keyword: string): Promise<Key
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
+ * The keyword as a whole word. \m and \M only stand next to a letter or
+ * digit, so a keyword that starts or ends with another character (c++, c#,
+ * .net) is bounded by "not a letter or digit" instead.
+ */
+const wholeWord = (s: string) =>
+  `${/^\w/.test(s) ? "\\m" : "(^|[^[:alnum:]_])"}${reEscape(s).replace(/'/g, "['‘’]")}${/\w$/.test(s) ? "\\M" : "($|[^[:alnum:]_])"}`;
+
+/**
  * Search reads the concept index alongside words (a hit either way). On by
  * default since 2026-12-06: words + index find every good CV words find for
  * +3% reviews (docs/search-meaning-study.md §9). CONCEPT_INDEX=off falls back
@@ -1778,14 +1806,19 @@ export function keywordSql(k: Keyword) {
           sql`exists (select 1 from candidate_concepts cc where cc.candidate_id = ${candidates.id} and cc.org_id = ${candidates.orgId} and cc.source <> 'competency' and cc.concept_id = any(${`{${k.concepts.join(",")}}`}::uuid[]))`,
         ]
       : []),
-    ...k.exact.map(
-      (a) =>
-        sql`(${candidates.resumeText} ~ ${`\\m${reEscape(a)}\\M`} or exists (select 1 from unnest(${candidates.skills}) s where s ~ ${`\\m${reEscape(a)}\\M`}))`,
-    ),
-    ...k.texts.map(
-      (t) =>
-        sql`(${candidates.resumeText} ~* ${`\\m${reEscape(t)}\\M`} or exists (select 1 from unnest(${candidates.skills}) s where s ~* ${`\\m${reEscape(t)}\\M`}))`,
-    ),
+    ...k.exact
+      .filter(Boolean)
+      .map(
+        (a) =>
+          sql`(${candidates.resumeText} ~ ${wholeWord(a)} or exists (select 1 from unnest(${candidates.skills}) s where s ~ ${wholeWord(a)}))`,
+      ),
+    // A keyword of quote marks only reads as nothing, and nothing matches no CV.
+    ...k.texts
+      .filter(Boolean)
+      .map(
+        (t) =>
+          sql`(${candidates.resumeText} ~* ${wholeWord(t)} or exists (select 1 from unnest(${candidates.skills}) s where s ~* ${wholeWord(t)}))`,
+      ),
   ];
   return parts.length ? sql`(${sql.join(parts, sql` or `)})` : sql`false`;
 }

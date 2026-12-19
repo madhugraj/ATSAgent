@@ -10,7 +10,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-const src = readFileSync("src/lib/shortlist.functions.ts", "utf8");
+// The RPC module and its server-only helpers (decisions, CSV) read as one.
+const src =
+  readFileSync("src/lib/shortlist.functions.ts", "utf8") +
+  readFileSync("src/lib/shortlist.server.ts", "utf8");
 
 describe("shortlist server functions", () => {
   test("every function is gated on matching.shortlist after requireOrg", () => {
@@ -32,8 +35,13 @@ describe("shortlist server functions", () => {
       src.indexOf("export const rerankFn"),
     );
     expect(decide).toContain("assertRole(context.userId, context.orgId, RECRUITER_SIDE)");
-    expect(decide).toContain("writeAudit(");
-    expect(decide).toContain("captureFeedback(");
+    expect(decide).toContain("recordShortlistDecision(context, data)");
+    const record = src.slice(
+      src.indexOf("export async function recordShortlistDecision("),
+      src.indexOf("export async function shortlistCsv("),
+    );
+    expect(record).toContain("writeAudit(");
+    expect(record).toContain("captureFeedback(");
     const rerank = src.slice(
       src.indexOf("export const rerankFn"),
       src.indexOf("export const shortlistCsvFn"),
@@ -51,7 +59,11 @@ describe("shortlist server functions", () => {
 });
 
 describe("one shortlist, on screen and in the CSV (Phase 2)", () => {
-  const csv = src.slice(src.indexOf("export const shortlistCsvFn"));
+  const csv =
+    src.slice(
+      src.indexOf("export const shortlistCsvFn"),
+      src.indexOf("export const evaluateShortlistFn"),
+    ) + src.slice(src.indexOf("export async function shortlistCsv("));
   test("the CSV reads the page's rows through loadShortlist, with the page's view", () => {
     expect(csv).toContain("ShortlistView.parse(d)");
     expect(csv).toContain("await loadShortlist(");

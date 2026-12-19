@@ -956,7 +956,7 @@ function ToolPicker({
             const shown = g.tools.filter(
               (t) =>
                 !filter ||
-                t.name.includes(filter.toLowerCase()) ||
+                t.name.toLowerCase().includes(filter.toLowerCase()) ||
                 t.description.toLowerCase().includes(filter.toLowerCase()),
             );
             if (!shown.length) return null;

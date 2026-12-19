@@ -69,6 +69,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
+import { matchesSearch } from "@/lib/search-text";
 
 /** The pool list carries only a CV preview; scoring reads the candidate's full CV. */
 async function fullResumeText(candidateId: string): Promise<string | null> {
@@ -468,7 +469,6 @@ function Matching() {
 
   /** Only the probable CVs: above the fit floor, optionally narrowed by a keyword. */
   const poolMatches = useMemo(() => {
-    const q = poolQuery.trim().toLowerCase();
     const floor = Number(minFit) || 0;
     const [lo, hi] = expBand;
     return poolRanked
@@ -483,16 +483,11 @@ function Matching() {
           .every((s) => row.mustHits.includes(s) || row.goodHits.includes(s)),
       )
       .filter((row) =>
-        q
-          ? [
-              row.candidate.full_name,
-              row.candidate.location ?? "",
-              (row.candidate.skills ?? []).join(" "),
-            ]
-              .join(" ")
-              .toLowerCase()
-              .includes(q)
-          : true,
+        matchesSearch(poolQuery, [
+          row.candidate.full_name,
+          row.candidate.location,
+          ...(row.candidate.skills ?? []),
+        ]),
       );
   }, [poolRanked, poolQuery, minFit, expBand, skillFilter, poolSkills, evidence.data]);
   /** The list shows the first POOL_PAGE until "Show all"; the counter counts everyone. */

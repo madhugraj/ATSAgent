@@ -258,7 +258,7 @@ export function registerPhase2Tools(): void {
     run: async (ctx, i) => {
       const { assertRequisitionInOrg } = await import("../guards");
       await assertRequisitionInOrg(i.requisitionId, ctx.orgId);
-      const { loadShortlist } = await import("@/lib/shortlist.functions");
+      const { loadShortlist } = await import("@/lib/shortlist.server");
       const r = await loadShortlist(ctx.orgId, i.requisitionId, "all", i.limit);
       return {
         ranked: Boolean(r.run && r.rows.length),

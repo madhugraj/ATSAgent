@@ -207,6 +207,50 @@ describe("pure rules", () => {
     });
   });
 
+  test("a requisition band only from annual pay stated in the organisation's currency", () => {
+    const known = (p: Raw) =>
+      ({
+        status: "known",
+        currency: "INR",
+        period: "year",
+        bound: "range",
+        min: null,
+        max: null,
+        exact: null,
+        ...p,
+      }) as never;
+    const band = req.requisitionBandFromJd;
+    expect(band({ status: "unknown" }, "INR")).toBeNull();
+    expect(band(known({ min: 1200000, max: 1800000 }), "INR")).toEqual({
+      ctcBandMin: 1200000,
+      ctcBandMax: 1800000,
+    });
+    expect(band(known({ bound: "up_to", max: 2400000 }), "INR")).toEqual({
+      ctcBandMin: 0,
+      ctcBandMax: 2400000,
+    });
+    expect(band(known({ bound: "exact", exact: 2000000 }), "INR")).toEqual({
+      ctcBandMin: 2000000,
+      ctcBandMax: 2000000,
+    });
+    expect(band(known({ min: 3000000, max: 2000000 }), "INR")).toEqual({
+      ctcBandMin: 2000000,
+      ctcBandMax: 3000000,
+    });
+    // Another currency, or none shown: never converted or relabelled.
+    expect(band(known({ currency: "EUR", min: 40000, max: 50000 }), "INR")).toBeNull();
+    expect(band(known({ currency: null, min: 1200000, max: 1800000 }), "INR")).toBeNull();
+    // Not per year, or no period: every band comparison reads annual CTC.
+    expect(band(known({ period: "month", min: 60000, max: 80000 }), "INR")).toBeNull();
+    expect(band(known({ period: "hour", exact: 45 }), "INR")).toBeNull();
+    expect(band(known({ period: null, min: 40000, max: 60000 }), "INR")).toBeNull();
+    // "12–18 LPA" read as 12 and 18, or junk figures: no band.
+    expect(band(known({ min: 12, max: 18 }), "INR")).toBeNull();
+    expect(band(known({ min: 1200000, max: 1e13 }), "INR")).toBeNull();
+    // "From X" has no ceiling: no band.
+    expect(band(known({ min: 1200000 }), "INR")).toBeNull();
+  });
+
   test("hard differences cap a near-identical pair at variant", () => {
     const a = req.normaliseProfile(raw() as never);
     const b = req.normaliseProfile(raw({ location: { country: "Germany" } }) as never);
@@ -287,7 +331,11 @@ describe("import", () => {
     const [row] = await db.select().from(requisitions).where(eq(requisitions.id, r.requisitionId));
     expect(row!.status).toBe("pending_dh");
     expect(row!.externalJobCode).toBe("SA_TEST_1");
-    expect(row!.payCurrency).toBe("INR"); // the column default — never written from extraction
+    expect(row!.payCurrency).toBe("INR"); // the organisation's — never written from extraction
+    // EUR pay on an INR organisation: no band (no conversion, no relabelling).
+    expect(row!.ctcBandMin).toBeNull();
+    expect(row!.ctcBandMax).toBeNull();
+    expect(Number(row!.budgetCtc)).toBe(0);
     const [jd] = await db
       .select()
       .from(jobDescriptions)
@@ -300,6 +348,48 @@ describe("import", () => {
     expect(prof!.jobDescriptionId).toBe(jd!.id);
     expect(prof!.profile.pay).toMatchObject({ status: "known", currency: "EUR" });
     expect(calls["jd_duplicate_check"] ?? 0).toBe(0);
+  });
+
+  test("annual pay stated in the organisation's currency becomes the band", async () => {
+    for (const [pay, band, basis] of [
+      [
+        { bound: "range", min: 1200000, max: 1800000, period: "year" },
+        ["1200000", "1800000"],
+        "annual",
+      ],
+      [{ bound: "up_to", max: 2400000, period: "year" }, ["0", "2400000"], "annual"],
+      [{ bound: "exact", exact: 2000000, period: "year" }, ["2000000", "2000000"], "annual"],
+    ] as const) {
+      profiles.push(
+        raw({
+          title: `Band role ${basis} ${band[1]}`,
+          job_code: `BAND_${band[1]}`,
+          role_family: `band family ${band[1]}`,
+          pay: { stated: true, currency: "INR", ...pay },
+        }),
+      );
+      // Any earlier role it is compared with is a different job.
+      comparisons.length = 0;
+      for (let i = 0; i < 20; i++) comparisons.push({ similarity: 0.1, reasons: ["Different"] });
+      const r = await core.importJdFileCore(actor(), {
+        importId: newImport(),
+        fileName: "b.pdf",
+        text: TEXT,
+      });
+      expect(r.status).toBe("created");
+      if (r.status !== "created") continue;
+      const [row] = await db
+        .select()
+        .from(requisitions)
+        .where(eq(requisitions.id, r.requisitionId));
+      expect([Number(row!.ctcBandMin).toString(), Number(row!.ctcBandMax).toString()]).toEqual([
+        ...band,
+      ]);
+      expect(row!.payBasis).toBe(basis);
+      expect(row!.payCurrency).toBe("INR");
+      // The budget is the approver's to set.
+      expect(Number(row!.budgetCtc)).toBe(0);
+    }
   });
 
   test("same job code as a live requisition proposes duplicate with no AI comparison", async () => {

@@ -1,7 +1,7 @@
 /**
  * A role's matching funnel, drawn the same way wherever it appears (Shortlists,
  * a role's shortlist, the matching page's pool) from the one server-side count
- * (matchFunnels in src/lib/shortlist.functions.ts).
+ * (matchFunnels in src/lib/shortlist.server.ts).
  */
 import { formatDistanceToNow } from "date-fns";
 import { Loader2 } from "lucide-react";

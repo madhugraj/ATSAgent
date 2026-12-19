@@ -67,6 +67,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { matchesSearch } from "@/lib/search-text";
 
 export const Route = createFileRoute("/team")({
   head: () => ({
@@ -187,14 +188,12 @@ function Team() {
   const rolesOf = (m: OrgMember) => (m.userId ? m.roles : m.invitedRole ? [m.invitedRole] : []);
 
   const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase();
     return all.filter((m) => {
       if (statusFilter !== "all" && m.status !== statusFilter) return false;
       const rs = rolesOf(m);
       if (roleFilter === "none" && rs.length) return false;
       if (roleFilter !== "all" && roleFilter !== "none" && !rs.includes(roleFilter)) return false;
-      if (!needle) return true;
-      return [m.fullName, m.email, m.title].some((v) => (v ?? "").toLowerCase().includes(needle));
+      return matchesSearch(q, [m.fullName, m.email, m.title]);
     });
   }, [all, q, statusFilter, roleFilter]);
 

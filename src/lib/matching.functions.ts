@@ -589,30 +589,6 @@ function withServerBand<J extends { constraints?: Record<string, unknown> | null
   return { ...jd, constraints: { ...(jd.constraints ?? {}), ...band } };
 }
 
-/**
- * The application belongs to this organisation (a claim is only taken on its
- * own rows) and, when a requisition is named, to that requisition — a row is
- * never scored against another role's JD and saved.
- */
-async function assertApplicationInOrg(
-  orgId: string,
-  applicationId: string,
-  requisitionId?: string | null,
-) {
-  const [a] = await db
-    .select({ id: applications.id })
-    .from(applications)
-    .where(
-      and(
-        eq(applications.id, applicationId),
-        eq(applications.orgId, orgId),
-        ...(requisitionId ? [eq(applications.requisitionId, requisitionId)] : []),
-      ),
-    )
-    .limit(1);
-  if (!a) throw new Error("Application not found");
-}
-
 export const matchJdToCv = createServerFn({ method: "POST" })
   .middleware([requireOrg, requireCapability("matching.pool")])
   .validator((data: unknown) => MatchInput.parse(data))
@@ -638,21 +614,24 @@ export const matchJdToCv = createServerFn({ method: "POST" })
     if (!data.applicationId)
       return { ...(await score()), reused: false, current: false, fingerprint: null };
     const applicationId = data.applicationId;
-    await assertApplicationInOrg(context.orgId, applicationId, data.requisitionId);
+    const { applicationSubject, withApplicationSubject } = await import("./match-persist.server");
+    const subject = await applicationSubject(context.orgId, applicationId, data.requisitionId);
     // Nothing changed since a kept score: return it instead of asking the model again.
     const { withScoreReuse } = await import("./score-reuse.server");
     const run = await withScoringClaim(context.orgId, applicationId, () =>
-      withScoreReuse(
-        context.orgId,
-        applicationId,
-        {
-          jd,
-          candidate: data.candidate,
-          weights: data.weights,
-          customDimensions,
-          includeSocial: data.includeSocial,
-        },
-        score,
+      withApplicationSubject(subject, () =>
+        withScoreReuse(
+          context.orgId,
+          applicationId,
+          {
+            jd,
+            candidate: data.candidate,
+            weights: data.weights,
+            customDimensions,
+            includeSocial: data.includeSocial,
+          },
+          score,
+        ),
       ),
     );
     if (run.busy) throw new Error(SCORING_IN_FLIGHT_MESSAGE);
@@ -725,35 +704,43 @@ export const matchPipeline = createServerFn({ method: "POST" })
       data.weights,
     );
     const jd = withServerBand(data.jd, band);
-    const { scoreAndSaveRow } = await import("./match-persist.server");
+    const { scoreAndSaveRow, applicationSubject, withApplicationSubject } =
+      await import("./match-persist.server");
     return mapWithConcurrency(data.rows, data.concurrency, async (row) => {
       try {
         // A row that is not one of this organisation's applications, or that
         // another run is scoring right now, is refused on its own.
-        await assertApplicationInOrg(context.orgId, row.applicationId, data.requisitionId);
-        // Scored and saved here, inside the claim: the page only displays, so
-        // a closed tab, a lost connection or an expired session loses nothing.
-        const out = await scoreAndSaveRow(
+        const subject = await applicationSubject(
           context.orgId,
           row.applicationId,
-          {
-            jd,
-            candidate: row.candidate,
-            weights: data.weights,
-            customDimensions,
-            includeSocial: data.includeSocial,
-          },
-          async () => {
-            const { model: _model, ...wire } = await scoreCandidate({
-              orgId: context.orgId,
+          data.requisitionId,
+        );
+        // Scored and saved here, inside the claim: the page only displays, so
+        // a closed tab, a lost connection or an expired session loses nothing.
+        // Its AI calls are attributed to this role and candidate.
+        const out = await withApplicationSubject(subject, () =>
+          scoreAndSaveRow(
+            context.orgId,
+            row.applicationId,
+            {
               jd,
-              candidate: row.candidate as never,
+              candidate: row.candidate,
               weights: data.weights,
               customDimensions,
               includeSocial: data.includeSocial,
-            });
-            return wire;
-          },
+            },
+            async () => {
+              const { model: _model, ...wire } = await scoreCandidate({
+                orgId: context.orgId,
+                jd,
+                candidate: row.candidate as never,
+                weights: data.weights,
+                customDimensions,
+                includeSocial: data.includeSocial,
+              });
+              return wire;
+            },
+          ),
         );
         if (out.busy)
           return {

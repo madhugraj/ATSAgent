@@ -58,7 +58,7 @@ describe("a run that does nothing says why", () => {
     expect(read("src/server/candidates/profile-match.server.ts")).toContain(
       "else 'no_profile' end",
     );
-    expect(read("src/lib/shortlist.functions.ts")).toContain("rankingProblem(run.lastError)");
+    expect(read("src/lib/shortlist.server.ts")).toContain("rankingProblem(run.lastError)");
     expect(read("src/routes/shortlists.$requisitionId.tsx")).toContain("q.data.run.problem");
   });
   test("a closed role is not promised a ranking once approved", () => {
