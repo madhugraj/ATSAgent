@@ -5,7 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 
-import { PageHeader } from "@/components/ats";
+import { PageHeader, STATUS_LABEL } from "@/components/ats";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,8 +100,13 @@ function JdImportPage() {
           text = await extractResumeText(file);
         } catch (e) {
           // A broken or renamed file: say what was wrong and what is accepted.
-          const why =
-            e instanceof Error && e.message.length < 160 ? `${e.message.replace(/\.$/, "")}. ` : "";
+          // Library errors (zip internals, links to their docs) are not for people.
+          const msg = e instanceof Error ? e.message : "";
+          const why = /central directory|zip|https?:\/\/|stack|undefined/i.test(msg)
+            ? `This file is not a real ${file.name.split(".").pop()?.toUpperCase() ?? ""} document — it may have been renamed. `
+            : msg && msg.length < 160
+              ? `${msg.replace(/\.$/, "")}. `
+              : "";
           return refuse(file.name, `${why}Upload a readable ${JD_TYPES_LABEL} file.`);
         }
         await importFile({ data: { importId, fileName: file.name, text } });
@@ -293,7 +298,7 @@ function ImportRow({ row, session }: { row: ImportItemView; session: string }) {
           <Compare
             left={row.profile}
             right={row.matchProfile}
-            rightLabel={`${row.match.code} · ${row.match.status}`}
+            rightLabel={`${row.match.code} · ${STATUS_LABEL[row.match.status] ?? row.match.status.replace(/_/g, " ")}`}
             hard={row.hardDifferences}
           />
           {(row.reasons.length > 0 || row.jobCodeMatch || row.notCompared) && (

@@ -4,6 +4,7 @@
  * no database, no AI — the server modules build on these.
  */
 import { z } from "zod";
+import { yearBandLabel } from "./year-band";
 
 const loose = <T extends z.ZodTypeAny>(inner: T) => inner.nullish().catch(null);
 const list = z
@@ -404,7 +405,7 @@ export function profileRows(p: RequirementProfile): { label: string; value: stri
     {
       label: "Experience",
       value: p.experienceYears
-        ? `${p.experienceYears.min ?? 0}–${p.experienceYears.max ?? "+"} yrs`
+        ? yearBandLabel(p.experienceYears.min ?? 0, p.experienceYears.max ?? Infinity, "yrs")
         : "—",
     },
     { label: "Hiring client", value: p.hiringClient ?? "—" },

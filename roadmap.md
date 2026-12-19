@@ -46,6 +46,14 @@ Candidate Identification platform work, rows 0 and 5 (`docs/candidate-identifica
 
 # Roadmap
 
+## Tester sheet replay on Manning Global data (2026-12-19)
+
+- [x] NEW-R4: after a new JD version, scores made against the earlier one are labelled on the matching page and plain Score judges them again.
+- [x] TC-57: an archive item that finished is never overwritten by a late retry (it showed "Failed — staged file is no longer available" for CVs that had been imported).
+- [x] NEW-R19: imported CVs without an address get no e-mail queued; the profile, pool panel and pool CSV show no stand-in address.
+- [x] TC-60 / TC-64 / TC-49 / TC-X1 / TC-40 / TC-62: matching filters kept in the URL; status and billing codes shown as words; open experience bands read "10+ yrs" (also in the pool-ranking prompt); impossible candidate ids show "Candidate not found"; raised titles 2–200 characters like edits; nonce hydration warning silenced on the two head scripts.
+- Follow-ups noted: free-text gender / date-of-birth lines still reach the scorer (the scorer is told to ignore them); TokenPicker fast-click race; prefilled default budget on Raise requisition.
+
 ## Requisition access fixes (2026-12-18, recruiter test findings)
 
 - [x] TC-43: budget and pay band reach only the requisition's creator, its hiring manager, department heads, HR heads, the CBO and owners; others get nulls and `pay_hidden` from the server and see "Pay band visible to the role's owner and approvers". Scoring reads the band from the database by `requisitionId`, never from the browser. Requisition cards show "Budget: Hidden" to them, and "Not set" when a role has no budget, never ₹0. Follow-up: agent tools and the screening kit still read the band server-side for whoever runs them.

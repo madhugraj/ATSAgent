@@ -3,7 +3,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { createFileRoute } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { requireRouteCapability } from "@/lib/route-guard";
@@ -54,6 +54,7 @@ import {
   PageHeader,
   ScoreBar,
   ScoreChip,
+  STATUS_LABEL,
   SkillPills,
   educationLabel,
 } from "@/components/ats";
@@ -82,7 +83,15 @@ async function fullResumeText(candidateId: string): Promise<string | null> {
 
 export const Route = createFileRoute("/matching")({
   beforeLoad: requireRouteCapability,
-  validateSearch: z.object({ req: z.string().optional() }),
+  // The pool filters live in the address too, so back, forward and refresh keep them (TC-60).
+  validateSearch: z.object({
+    req: z.string().optional(),
+    fit: z
+      .union([z.literal(75), z.literal(60), z.literal(40), z.literal(0)])
+      .optional()
+      .catch(undefined),
+    exp: z.enum(["any", "jd"]).optional().catch(undefined),
+  }),
   head: () => ({
     meta: [
       { title: "JD ↔ CV Matching Engine with Social Profiling — ATS" },
@@ -147,7 +156,7 @@ function runFailure(e: unknown): "auth" | "network" | "other" {
 
 function Matching() {
   const router = useRouter();
-  const { req } = Route.useSearch();
+  const { req, fit, exp } = Route.useSearch();
   const navigate = Route.useNavigate();
   const { leadership } = useNavCtx();
   const qc = useQueryClient();
@@ -189,8 +198,19 @@ function Matching() {
   const [addingFromPool, setAddingFromPool] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [poolQuery, setPoolQuery] = useState("");
-  const [minFit, setMinFit] = useState("60");
-  const [expMode, setExpMode] = useState<"any" | "jd" | "custom">("any");
+  const [minFit, setMinFitState] = useState<string>(fit === undefined ? "60" : String(fit));
+  const [expMode, setExpModeState] = useState<"any" | "jd" | "custom">(exp ?? "any");
+  const setMinFit = (v: string) => {
+    setMinFitState(v);
+    void navigate({ search: (s) => ({ ...s, fit: Number(v) as 75 | 60 | 40 | 0 }), replace: true });
+  };
+  const setExpMode = (v: "any" | "jd" | "custom") => {
+    setExpModeState(v);
+    void navigate({
+      search: (s) => ({ ...s, exp: v === "custom" ? undefined : v }),
+      replace: true,
+    });
+  };
   const [expMin, setExpMin] = useState("");
   const [expMax, setExpMax] = useState("");
   const [skillFilter, setSkillFilter] = useState<string[]>([]);
@@ -217,6 +237,16 @@ function Matching() {
   });
   // While this page runs, the claims it holds are its own.
   const scoringElsewhere = bulk || running ? 0 : (inProgress.data?.count ?? 0);
+  // When a run this page did not drive finishes, show the scores it saved.
+  const [sawScoringElsewhere, setSawScoringElsewhere] = useState(false);
+  useEffect(() => {
+    if (scoringElsewhere > 0) setSawScoringElsewhere(true);
+    else if (sawScoringElsewhere) {
+      setSawScoringElsewhere(false);
+      void qc.invalidateQueries({ queryKey: ["match_scores"] });
+      void qc.invalidateQueries({ queryKey: ["applications"] });
+    }
+  }, [scoringElsewhere, sawScoringElsewhere, qc]);
   const roleClosed = requisition?.status === "closed";
 
   function toggleSelected(applicationId: string, on: boolean) {
@@ -330,6 +360,13 @@ function Matching() {
       return ys - xs;
     });
   }, [apps.data, cands.data, scoreMap, results, activeId]);
+
+  // A stored score computed before the latest JD version was filed was judged
+  // against an earlier JD: it is labelled, and plain Score runs it again (NEW-R4).
+  const jdFiledAt = jd?.created_at ? Date.parse(jd.created_at) : null;
+  const outdated = (stored: { computed_at: string } | undefined, live: unknown) =>
+    Boolean(stored && !live && jdFiledAt && Date.parse(stored.computed_at) < jdFiledAt);
+  const outdatedCount = pipeline.filter((r) => outdated(r.stored, r.live)).length;
 
   /**
    * The evidence ranking for this role (the same scores as its shortlist, from
@@ -668,7 +705,10 @@ function Matching() {
     const explicit = applicationIds?.length ? new Set(applicationIds) : null;
     const targets = pipeline.filter(
       (r) =>
-        r.candidate && (explicit ? explicit.has(r.app.id) : rescoreAll || (!r.live && !r.stored)),
+        r.candidate &&
+        (explicit
+          ? explicit.has(r.app.id)
+          : rescoreAll || (!r.live && !r.stored) || outdated(r.stored, r.live)),
     );
     if (!targets.length) {
       toast.info(
@@ -897,7 +937,7 @@ function Matching() {
 
     setOverrideReason("");
     if (returned) {
-      toast.success("Override recorded — candidate returned to Shortlisted", {
+      toast.success("Override recorded — candidate moved to Shortlisted", {
         action: {
           label: "Schedule interview",
           onClick: () => router.navigate({ to: "/interviews" }),
@@ -984,7 +1024,7 @@ function Matching() {
             <Label className="mb-1.5 block text-xs text-muted-foreground">Requisition</Label>
             <Select
               value={activeId}
-              onValueChange={(v) => navigate({ search: { req: v } })}
+              onValueChange={(v) => navigate({ search: (s) => ({ ...s, req: v }) })}
               onOpenChange={(open) => {
                 if (open) void reqs.refetch();
               }}
@@ -1024,9 +1064,14 @@ function Matching() {
                 </details>
                 <p className="text-xs text-muted-foreground">
                   {jd
-                    ? `Scoring against JD v${jd.version} (${jd.status})`
+                    ? `Scoring against JD v${jd.version} (${STATUS_LABEL[jd.status] ?? jd.status.replace(/_/g, " ")})`
                     : "No JD drafted — scoring against requisition inputs"}
                 </p>
+                {outdatedCount > 0 && jd ? (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    {`${outdatedCount} ${outdatedCount === 1 ? "score was" : "scores were"} made against an earlier JD version. Score whole pipeline judges them again against v${jd.version}.`}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </section>
@@ -1406,6 +1451,11 @@ function Matching() {
                           {candidate?.experience_years} yrs ·{" "}
                           {educationLabel(candidate?.education) || "education not captured"}
                         </p>
+                        {outdated(stored, live) ? (
+                          <p className="text-xs text-amber-700 dark:text-amber-400">
+                            Scored against an earlier JD version
+                          </p>
+                        ) : null}
 
                         <div className="mt-2 flex items-center gap-3 text-muted-foreground">
                           {candidate?.linkedin_url ? <Linkedin className="size-4" /> : null}
@@ -1770,6 +1820,10 @@ function Matching() {
                               override.
                             </p>
                           ) : null}
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Select moves the candidate to Shortlisted, which e-mails them a stage
+                            update when stage e-mails are on. Hold and reject send nothing.
+                          </p>
                         </div>
                       </div>
                     )}

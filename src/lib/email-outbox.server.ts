@@ -19,6 +19,7 @@ import {
   type EmailOutboxStatus,
 } from "@db/schema";
 import { sendTemplateEmail } from "./email-templates/send-email";
+import { isPlaceholderEmail } from "./candidates/identity-normalise";
 import { DEFAULT_EMAIL_SETTINGS, type EmailSettingsEffective } from "./email-settings.shared";
 
 const MAX_ATTEMPTS = 5;
@@ -325,7 +326,9 @@ export async function dropHeldEmails(orgId: string, keyPrefix: string): Promise<
 
 export async function enqueueEmail(input: EnqueueEmailInput): Promise<void> {
   const to = input.toEmail.trim().toLowerCase();
-  if (!to) return;
+  // A CV without an address gets a stand-in one; never "send" to it (it would bounce
+  // while the outbox reports it sent).
+  if (!to || isPlaceholderEmail(to)) return;
 
   const settings = await getOrgEmailSettings(input.orgId);
   const toggle = KIND_TOGGLE[input.kind];
@@ -408,7 +411,7 @@ export async function enqueueStageUpdates(
   rows: StageUpdateEmailRow[],
   ctx: { orgId: string; settings?: EmailSettingsEffective },
 ): Promise<void> {
-  const valid = rows.filter((r) => r.toEmail && r.toEmail.trim());
+  const valid = rows.filter((r) => r.toEmail && r.toEmail.trim() && !isPlaceholderEmail(r.toEmail));
   if (!valid.length) return;
 
   const settings = ctx.settings ?? (await getOrgEmailSettings(ctx.orgId));
