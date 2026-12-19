@@ -1390,7 +1390,9 @@ function Matching() {
                           —
                         </div>
                       )}
-                      <div className="min-w-0 flex-1">
+                      {/* min width: on a phone the buttons wrap below rather than
+                          squeezing the name to one letter (TC-61). */}
+                      <div className="min-w-[9rem] flex-1">
                         <h3 className="truncate font-semibold">
                           {candidate?.full_name ?? "Unknown candidate"}
                         </h3>

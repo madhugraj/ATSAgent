@@ -350,6 +350,7 @@ function Candidates() {
   );
   const total = firstPage?.total ?? 0;
   const matchedCount = firstPage?.matched ?? 0;
+  const roleOnlyCount = firstPage?.roleOnly ?? 0;
   // The full match list (bulk select across pages) loads only once a row is selected.
   const matchesQuery = {
     queryKey: ["candidates", "pool-matches", filters],
@@ -840,6 +841,14 @@ function Candidates() {
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span className="num text-muted-foreground">
           {matchedCount} of {total} candidates
+          {roleOnlyCount > 0 ? (
+            <span
+              title="A job portal's terms limit these CVs to the role they came for. They are listed here, but Aditi's counts and matching for other roles leave them out."
+              className="cursor-help underline decoration-dotted"
+            >
+              {` · ${roleOnlyCount} role only`}
+            </span>
+          ) : null}
           {firstPage?.search ? " · ranked by relevance" : ""}
           {selectedIds.length > 0 ? ` · ${selectedIds.length} selected` : ""}
         </span>
@@ -1107,6 +1116,14 @@ function Candidates() {
                       <span className="text-[0.6875rem] text-muted-foreground">
                         {sourceLabel(c.source)}
                       </span>
+                      {c.pool_use === "role_only" ? (
+                        <span
+                          className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[0.625rem] font-medium text-amber-700 dark:text-amber-400"
+                          title="This CV may be used only for the role it came for, so Aditi's counts leave it out."
+                        >
+                          Role only
+                        </span>
+                      ) : null}
                       {v ? (
                         <span
                           className={
