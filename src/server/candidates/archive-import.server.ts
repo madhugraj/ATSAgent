@@ -376,7 +376,8 @@ async function processItem(
   return status;
 }
 
-async function finishItem(
+/** Exported for tests: the late-attempt race (TC-57) is not reachable through the queue alone. */
+export async function finishItem(
   it: Pick<Claimed, "id" | "staged_path">,
   status: ArchiveItemStatus,
   extra: { detail?: string; candidateId?: string | null; trial?: Record<string, unknown> } = {},

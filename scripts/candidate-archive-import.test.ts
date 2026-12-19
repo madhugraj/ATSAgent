@@ -330,6 +330,46 @@ describe("trial and real import", () => {
   });
 });
 
+describe("a late attempt after its lease ran out (TC-57)", () => {
+  test("a finished item keeps its result when the slower attempt reports the file gone", async () => {
+    const imp = await mkImport(false);
+    const staged = await archive.stageArchiveFile({
+      orgId: orgA,
+      importId: imp.id,
+      fileName: "late.txt",
+      bytes: cv(57),
+    });
+    expect(staged.status).toBe("staged");
+    const [before] = await db
+      .select()
+      .from(candidateArchiveItems)
+      .where(
+        and(
+          eq(candidateArchiveItems.importId, imp.id),
+          eq(candidateArchiveItems.fileName, "late.txt"),
+        ),
+      );
+    // The second attempt finishes first and imports the CV.
+    await run(imp.id);
+    const [done] = await db
+      .select()
+      .from(candidateArchiveItems)
+      .where(eq(candidateArchiveItems.id, before!.id));
+    expect(done!.status).toBe("done");
+    // The first attempt wakes up holding the old staged path, now deleted.
+    await archive.finishItem({ id: before!.id, staged_path: before!.stagedPath }, "failed", {
+      detail: archive.ARCHIVE_REASON.missing,
+    });
+    const [after] = await db
+      .select()
+      .from(candidateArchiveItems)
+      .where(eq(candidateArchiveItems.id, before!.id));
+    expect(after!.status).toBe("done");
+    expect(after!.candidateId).toBe(done!.candidateId);
+    expect(after!.detail).toBe(done!.detail);
+  });
+});
+
 describe("unreadable files (TC-58)", () => {
   test("an empty or tiny file is refused at staging with a plain reason", async () => {
     const imp = await mkImport(true, 10);
