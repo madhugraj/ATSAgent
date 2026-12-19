@@ -16,7 +16,7 @@
  * Staged files hold personal data with no owning candidate row, so every
  * terminal state deletes them and a finished import sweeps its whole prefix.
  */
-import { and, eq, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lt, lte, notInArray, sql } from "drizzle-orm";
 
 import {
   candidateCvVersions,
@@ -182,7 +182,12 @@ export async function drainArchiveImports(
             await db
               .update(candidateArchiveItems)
               .set({ status: "pending", leaseUntil: null, updatedAt: new Date() })
-              .where(eq(candidateArchiveItems.id, it.id));
+              .where(
+                and(
+                  eq(candidateArchiveItems.id, it.id),
+                  notInArray(candidateArchiveItems.status, TERMINAL),
+                ),
+              );
             return "retry" as const;
           },
         );
@@ -388,7 +393,12 @@ async function finishItem(
       ...(extra.candidateId !== undefined ? { candidateId: extra.candidateId } : {}),
       ...(extra.trial !== undefined ? { trial: extra.trial } : {}),
     })
-    .where(eq(candidateArchiveItems.id, it.id));
+    // A slow attempt can finish after its lease ran out and a second attempt took
+    // the item: the first result stands, so a late "file is gone" never turns a
+    // finished item into a failure.
+    .where(
+      and(eq(candidateArchiveItems.id, it.id), notInArray(candidateArchiveItems.status, TERMINAL)),
+    );
 }
 
 /**

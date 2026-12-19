@@ -117,8 +117,16 @@ function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: REACT_DEVTOOLS_HOOK_SHIM }} />
-        <script dangerouslySetInnerHTML={{ __html: APPEARANCE_BOOT_SCRIPT }} />
+        {/* src/server.ts stamps a CSP nonce on these after render and browsers hide
+            it from the DOM, so React would report a harmless attribute mismatch. */}
+        <script
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: REACT_DEVTOOLS_HOOK_SHIM }}
+        />
+        <script
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: APPEARANCE_BOOT_SCRIPT }}
+        />
         <HeadContent />
       </head>
       <body>

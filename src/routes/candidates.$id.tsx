@@ -1,4 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { sourceLabel } from "@/lib/job-channels";
+import { isPlaceholderEmail } from "@/lib/candidates/identity-normalise";
 import { CvPreviewButton } from "@/components/CvPreview";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -55,6 +57,8 @@ import {
 } from "@/components/ats";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const Route = createFileRoute("/candidates/$id")({
   beforeLoad: requireRouteCapability,
@@ -120,6 +124,8 @@ function CandidateDetail() {
   const appIds = myApps.map((a) => a.id);
   const events = useQuery({ ...stageEventsQuery(appIds), enabled: appIds.length > 0 });
 
+  // An id that cannot be a candidate (typed or tampered with) is simply not found.
+  if (!UUID_RE.test(id)) return <EmptyState title="Candidate not found" />;
   if (cand.isLoading) return <p className="text-sm text-muted-foreground">Loading candidate…</p>;
   if (cand.isError) return <LoadError onRetry={() => void cand.refetch()} />;
   if (!c) return <EmptyState title="Candidate not found" />;
@@ -212,9 +218,15 @@ function CandidateDetail() {
       </Link>
 
       <PageHeader
-        eyebrow={`${c.source} · ${c.experience_years} yrs experience`}
+        eyebrow={`${sourceLabel(c.source)} · ${c.experience_years} yrs experience`}
         title={c.full_name}
-        description={[c.email, c.location, educationLabel(c.education)].filter(Boolean).join(" · ")}
+        description={[
+          isPlaceholderEmail(c.email) ? "No e-mail on the CV" : c.email,
+          c.location,
+          educationLabel(c.education),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
       />
 
       {c.resume_file_path || c.resume_text ? (

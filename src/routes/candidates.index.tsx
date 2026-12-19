@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { isPlaceholderEmail } from "@/lib/candidates/identity-normalise";
 import { candidateEmailProblem } from "@/lib/candidates/email";
 import { CvPreviewButton } from "@/components/CvPreview";
 import {
@@ -596,7 +597,7 @@ function Candidates() {
       const v = r.verification;
       return [
         c.full_name,
-        c.email,
+        isPlaceholderEmail(c.email) ? "" : c.email,
         c.phone ?? "",
         c.location ?? "",
         sourceLabel(c.source),
@@ -1458,7 +1459,7 @@ function Candidates() {
                           Contact &amp; record
                         </h3>
                         <div className="space-y-1.5 text-sm">
-                          {c.email ? (
+                          {c.email && !isPlaceholderEmail(c.email) ? (
                             <a
                               href={`mailto:${c.email}`}
                               className="block break-all hover:underline"

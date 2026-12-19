@@ -49,6 +49,21 @@ const rows = (to: string) =>
     .where(and(eq(emailOutbox.orgId, orgId), eq(emailOutbox.toEmail, to)))
     .orderBy(emailOutbox.createdAt);
 
+describe("CVs without an address", () => {
+  test("nothing is queued to the stand-in address an import gives them", async () => {
+    const { enqueueStageUpdates } = await import("../src/lib/email-outbox.server");
+    const to = `mgcv-1415.${stamp}@no-email.atsiq.local`;
+    await send(to, "interview_slots", 0);
+    await enqueueStageUpdates(
+      [
+        { applicationId: null, toEmail: to, templateData: {}, idempotencyKey: `cap-${stamp}-ph` },
+      ] as never,
+      { orgId },
+    );
+    expect(await rows(to)).toEqual([]);
+  });
+});
+
 describe("per-candidate email cap", () => {
   test("limits read plainly", () => {
     expect(capReason(0, 0)).toBeNull();

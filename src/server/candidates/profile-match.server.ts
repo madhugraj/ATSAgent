@@ -29,6 +29,7 @@
  * Scores are display and ranking only: nothing here moves a candidate, rejects
  * anyone or contacts anyone. Recruiters decide on the shortlist page.
  */
+import { yearBandLabel } from "@/lib/year-band";
 import { createHash } from "node:crypto";
 import { type CandidateFacts, factRule, factsFor, meetsRule } from "./cv-facts.server";
 
@@ -727,7 +728,7 @@ async function judgeCandidate(
     `Title: ${req.title}`,
     req.sector && req.sector !== "unknown" ? `Sector: ${req.sector}` : "",
     req.experienceYears
-      ? `Experience: ${req.experienceYears.min ?? "?"}–${req.experienceYears.max ?? "?"} years`
+      ? `Experience: ${yearBandLabel(req.experienceYears.min ?? 0, req.experienceYears.max ?? Infinity)}`
       : "",
     `Location: ${[req.location.city, req.location.country].filter(Boolean).join(", ") || "unknown"} (${req.location.remotePolicy})`,
     req.rightToWork ? `Right to work: ${req.rightToWork}` : "",

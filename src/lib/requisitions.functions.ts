@@ -373,7 +373,7 @@ export const createRequisition = createServerFn({ method: "POST" })
   .validator((data: unknown) =>
     z
       .object({
-        title: z.string().min(1),
+        title: z.string().trim().min(2).max(200),
         departmentId: z.string().uuid().nullish(),
         location: z.string(),
         openings: z.string(),

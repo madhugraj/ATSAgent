@@ -99,6 +99,20 @@ type TrailEntry = {
   at?: string;
 };
 
+/** Roles from JD import and the agents keep the stored codes (non_billable, internal); show words. */
+const CODE_WORDS: Record<string, string> = {
+  non_billable: "Non-billable",
+  billable: "Billable",
+  internal: "Internal",
+};
+function codeWords(v: string | null | undefined): string {
+  if (!v) return "";
+  return (
+    CODE_WORDS[v] ??
+    (/^[a-z]+(_[a-z]+)+$/.test(v) ? v[0]!.toUpperCase() + v.slice(1).replace(/_/g, " ") : v)
+  );
+}
+
 /** Mirrors APPROVALS on requisitions.$id.tsx — whose desk each parked status sits on. */
 const WAITING_ON: Partial<Record<string, string>> = {
   draft: "Job description, then sending for approval",
@@ -333,6 +347,12 @@ function Requisitions() {
   async function create() {
     if (!form.title.trim()) {
       toast.error("Role title is required");
+      return;
+    }
+    // Same rule as editing a requisition (2–200 characters), so a title that can be
+    // raised can also be corrected later.
+    if (form.title.trim().length < 2 || form.title.trim().length > 200) {
+      toast.error("Role title must be 2 to 200 characters");
       return;
     }
     if (duplicates.length && !dupAck) {
@@ -790,15 +810,15 @@ function Requisitions() {
                       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
                         <span
                           className={
-                            r.billing_type === "Billable"
+                            codeWords(r.billing_type) === "Billable"
                               ? "rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary"
                               : "rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground"
                           }
                         >
-                          {r.billing_type}
+                          {codeWords(r.billing_type)}
                         </span>
                         <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
-                          {r.engagement_type}
+                          {codeWords(r.engagement_type)}
                         </span>
                         {r.client_name ? (
                           <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">

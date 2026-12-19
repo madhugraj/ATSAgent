@@ -1,4 +1,5 @@
 import { yearBandLabel } from "@/lib/year-band";
+import { sourceLabel } from "@/lib/job-channels";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { jdIncompleteReason } from "@/lib/jd-quality";
 import { requireRouteCapability } from "@/lib/route-guard";
@@ -75,6 +76,7 @@ import {
   ScoreChip,
   SkillPills,
   StageBadge,
+  STATUS_LABEL,
   StatusBadge,
   money,
 } from "@/components/ats";
@@ -396,7 +398,7 @@ function RequisitionDetail() {
     }
     setBusy(false);
     setComment("");
-    toast.success(`Requisition moved to ${landed.replace("_", " ")}`);
+    toast.success(`Requisition is now: ${STATUS_LABEL[landed] ?? landed.replace(/_/g, " ")}`);
     qc.invalidateQueries({ queryKey: ["requisition", id] });
     qc.invalidateQueries({ queryKey: ["requisitions"] });
   }
@@ -802,7 +804,18 @@ function RequisitionDetail() {
       <PageHeader
         eyebrow={r.code}
         title={r.title}
-        description={`${dept?.name ?? "Unassigned"} · ${placeLabel(r.location, (r as { work_mode?: string | null }).work_mode)} · ${r.openings} opening(s) · ${yearBandLabel(r.experience_min, r.experience_max, "yrs")} · ${payHidden(r) ? PAY_HIDDEN_NOTE : budgetLabel(r, (n) => money(n, (r as { pay_currency?: string }).pay_currency)).replace(/^Not set$/, "Budget not set")}`}
+        description={[
+          dept?.name ?? "Unassigned",
+          placeLabel(r.location, (r as { work_mode?: string | null }).work_mode) ||
+            "Location not set",
+          `${r.openings} opening(s)`,
+          yearBandLabel(r.experience_min, r.experience_max, "yrs"),
+          payHidden(r)
+            ? PAY_HIDDEN_NOTE
+            : budgetLabel(r, (n) =>
+                money(n, (r as { pay_currency?: string }).pay_currency),
+              ).replace(/^Not set$/, "Budget not set"),
+        ].join(" · ")}
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={r.status} />
@@ -897,7 +910,7 @@ function RequisitionDetail() {
                 <h2 className="font-semibold">Job description</h2>
                 <p className="text-xs text-muted-foreground">
                   {latestJd
-                    ? `Version ${latestJd.version} · ${latestJd.status}${
+                    ? `Version ${latestJd.version} · ${STATUS_LABEL[latestJd.status] ?? latestJd.status.replace(/_/g, " ")}${
                         latestJd.template_name ? ` · Format: ${latestJd.template_name}` : ""
                       }`
                     : "No JD drafted yet"}
@@ -1607,7 +1620,13 @@ function RequisitionDetail() {
                       >
                         <div className="truncate font-medium">{c?.full_name}</div>
                         <div className="truncate text-xs text-muted-foreground">
-                          {c?.experience_years} yrs · {c?.location} · via {a.source}
+                          {[
+                            `${c?.experience_years ?? 0} yrs`,
+                            c?.location,
+                            `via ${sourceLabel(a.source)}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </div>
                       </Link>
                       <StageBadge stage={a.stage} />
